@@ -42,6 +42,11 @@ def release_version(tag):
     return match["version"]
 
 
+def package_name(version, platform_tag):
+    suffix = ".tar.gz" if platform_tag == "linux-x64" else ".zip"
+    return f"{APP_NAME}-{version}-{platform_tag}{suffix}"
+
+
 def executable_path(dist_root):
     if sys.platform == "darwin":
         return dist_root / f"{APP_NAME}.app" / "Contents" / "MacOS" / APP_NAME
@@ -222,8 +227,7 @@ def build(version, platform_tag, root=ROOT, output_root=None):
     if not package.is_relative_to(output_root):
         raise ValueError(f"发布文件目录超出构建输出目录：{package}")
     info = build_info(root, version)
-    suffix = ".tar.gz" if platform_tag.startswith("linux") else ".zip"
-    artifact = package / f"{APP_NAME}-{version}-{platform_tag}{suffix}"
+    artifact = package / package_name(version, platform_tag)
 
     output_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(

@@ -87,7 +87,9 @@ class StroopEfficacyExp:
         self.build_info = bundled_build_info(required=True)
 
         self.archive_root = (
-            Path(archive_root) if archive_root is not None else default_archive_root()
+            Path(archive_root)
+            if archive_root is not None
+            else default_archive_root(source_root=entrypoint.parent)
         )
         self.started_at = datetime.now().astimezone().isoformat(timespec="seconds")
         self.finished_at = ""

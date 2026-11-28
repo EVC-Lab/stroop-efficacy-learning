@@ -6,9 +6,11 @@ Pull request、`main` 推送和手动 CI 会在四种目标 runner 上构建并�
 
 1. 在 `main` 合并已通过常规测试的代码，并完成该版本要求的预测试和设备验收。独立版不替代 Issue #7 的协议锁定。
 2. 确定版本号后，以目标提交创建并发布 GitHub Release，标签使用 `standalone-v1.0.0` 这样的格式。不要复用或移动已经发布的标签。
-3. `Standalone package build and release` 工作流从该标签检出同一提交，安装 `packaging/requirements-standalone.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
-4. 四个平台任务全部成功后，工作流把压缩包和对应 SHA-256 文件上传到原 Release。任一平台失败时，发布附件步骤会跳过。临时 runner 故障可重跑失败任务。改动源码或工作流后，应使用新版本标签发布包含修复的提交。
-5. 下载目标平台包，核对 SHA-256，并在实际采集设备完成下述人工验收后才投入使用。
+3. `Standalone package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，安装 `packaging/requirements-standalone.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
+4. 四个平台通过后，发布任务核对标签、包内源码提交和 SHA-256，只上传缺失附件。八个附件都通过远端摘要核对后，最后上传 `release-manifest.json`，标记整套附件齐备。
+5. 等发布清单出现后再下载目标平台包，核对 SHA-256，并在实际采集设备完成下述人工验收后才投入使用。
+
+上传中断可重跑本次失败的发布任务，继续使用该次构建产物。若已有同名附件的摘要不同，工作流会报错并保留已有附件。改动源码或工作流后，请用新版本标签发布包含修复的提交。
 
 自动生成的目标为：
 
@@ -37,7 +39,7 @@ Pull request、`main` 推送和手动 CI 会在四种目标 runner 上构建并�
 - macOS：`~/Library/Application Support/EVC-Lab/StroopEfficacyLearning/data`
 - Linux：`${XDG_DATA_HOME:-~/.local/share}/EVC-Lab/stroop-efficacy-learning/data`
 
-因此重新解压或升级程序不会覆盖已有场次。登记页显示实际路径。需要统一采集目录时，可在启动前设置 `STROOP_EFFICACY_DATA_DIR`；该位置必须可写，并按项目要求控制访问和备份。源码／Studio 模式仍使用仓库的 `data/`。
+因此重新解压或升级程序不会覆盖已有场次。登记页显示实际路径。需要统一采集目录时，可在启动前设置 `STROOP_EFFICACY_DATA_DIR`；该位置必须可写，并按项目要求控制访问和备份。源码／Studio 模式使用入口脚本旁的 `data/`。
 
 ## 发布验收边界
 

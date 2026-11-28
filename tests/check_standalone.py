@@ -1,24 +1,22 @@
 """独立版路径、发布标签、冻结版本信息和启动自检的纯逻辑测试。"""
 
 import hashlib
-import importlib.util
 import json
 import os
 import sys
+import tarfile
+import zipfile
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from stroop_efficacy import runtime, session_data  # noqa: E402
-
-
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location(
-    "build_standalone", ROOT / "packaging" / "build_standalone.py"
-)
-builder = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(builder)
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "packaging"))
+import build_standalone as builder  # noqa: E402
+import publish_standalone as publisher  # noqa: E402
+from stroop_efficacy import runtime, session_data  # noqa: E402
 
 
 def check_release_versions():
@@ -198,6 +196,106 @@ def check_invalid_platform(root):
     raise AssertionError("未经支持的平台可以创建构建输出。")
 
 
+def check_publish_retry(directory):
+    directory.mkdir()
+    tag = "standalone-v1.2.3"
+    commit = "a" * 40
+    version = builder.release_version(tag)
+    metadata = json.dumps({"source_commit": commit, "bundle_version": version}).encode()
+    member = f"{builder.APP_NAME}/build-info.json"
+    for platform_tag in builder.PLATFORM_TAGS:
+        archive = directory / builder.package_name(version, platform_tag)
+        if archive.suffix == ".gz":
+            with tarfile.open(archive, "w:gz") as bundle:
+                info = tarfile.TarInfo(member)
+                info.size = len(metadata)
+                bundle.addfile(info, BytesIO(metadata))
+        else:
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr(member, metadata)
+        archive.with_name(archive.name + ".sha256").write_text(
+            f"{builder.sha256(archive)}  {archive.name}\n", encoding="ascii"
+        )
+
+    try:
+        publisher.verified_files(directory, version, "b" * 40)
+    except RuntimeError as exc:
+        assert "源码提交" in str(exc)
+    else:
+        raise AssertionError("允许上传其他提交的程序包。")
+
+    remote = {}
+    uploads = []
+
+    def upload(_repository, _tag, paths):
+        if not paths:
+            return
+        uploads.append([path.name for path in paths])
+        if paths[0].name == publisher.MANIFEST_NAME:
+            assert len(remote) == 8
+            marker = json.loads(paths[0].read_text(encoding="utf-8"))
+            assert marker["source_commit"] == commit
+            assert len(marker["sha256"]) == 8
+        for path in paths:
+            assert path.name not in remote
+            remote[path.name] = {
+                "state": "uploaded",
+                "digest": f"sha256:{builder.sha256(path)}",
+            }
+            if len(uploads) == 1:
+                raise OSError("interrupted upload")
+
+    with (
+        patch.object(publisher, "verify_release_target"),
+        patch.object(publisher, "release_assets", side_effect=lambda _: dict(remote)),
+        patch.object(publisher, "upload", side_effect=upload),
+    ):
+        args = directory, "test/repo", 123, tag, commit
+        try:
+            publisher.publish(*args)
+        except OSError:
+            assert len(remote) == 1 and publisher.MANIFEST_NAME not in remote
+        else:
+            raise AssertionError("模拟上传中断未生效。")
+
+        publisher.publish(*args)
+        assert [len(batch) for batch in uploads] == [8, 7, 1]
+        assert publisher.MANIFEST_NAME in remote
+        publisher.publish(*args)
+        assert len(uploads) == 3
+
+        first = next(iter(remote))
+        remote[first]["digest"] = "sha256:mismatch"
+        try:
+            publisher.publish(*args)
+        except RuntimeError as exc:
+            assert first in str(exc) and len(uploads) == 3
+        else:
+            raise AssertionError("同名附件发生冲突时仍继续上传。")
+
+
+def check_release_target():
+    repo, release, tag = (
+        "test/repo",
+        "repos/test/repo/releases/123",
+        "standalone-v1.2.3",
+    )
+    commit = "a" * 40
+    for actual in (commit, "b" * 40):
+        responses = [
+            {"tag_name": tag, "draft": False},
+            {"object": {"type": "tag", "sha": "c" * 40}},
+            {"object": {"type": "commit", "sha": actual}},
+        ]
+        with patch.object(publisher, "gh_json", side_effect=responses):
+            try:
+                publisher.verify_release_target(repo, release, tag, commit)
+            except RuntimeError:
+                assert actual != commit
+            else:
+                assert actual == commit
+
+
 def main():
     check_release_versions()
     with TemporaryDirectory() as directory:
@@ -208,7 +306,9 @@ def main():
         check_frozen_metadata(root)
         check_smoke_test(root)
         check_missing_info(root)
-    print("Standalone release metadata, paths, and smoke checks passed.")
+        check_publish_retry(root / "release-assets")
+        check_release_target()
+    print("Standalone metadata, paths, smoke tests, and release retry checks passed.")
 
 
 if __name__ == "__main__":
