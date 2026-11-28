@@ -7,6 +7,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
 
 from build_standalone import (
     APP_NAME,
@@ -89,10 +90,22 @@ def release_assets(release):
     return {asset["name"]: asset for page in pages for asset in page}
 
 
-def upload(repository, tag, paths):
-    if paths:
+def upload(release, paths):
+    for path in paths:
+        query = urlencode({"name": path.name})
         subprocess.run(
-            ["gh", "release", "upload", tag, "--repo", repository, *map(str, paths)],
+            [
+                "gh",
+                "api",
+                f"https://uploads.github.com/{release}/assets?{query}",
+                "--method",
+                "POST",
+                "--header",
+                "Content-Type: application/octet-stream",
+                "--input",
+                str(path),
+                "--silent",
+            ],
             check=True,
         )
 
@@ -120,15 +133,16 @@ def publish(directory, repository, release_id, tag, commit):
         complete = {**files, manifest: sha256(manifest)}
         verify_release_target(repository, release, tag, commit)
         pending = missing_assets(complete, release_assets(release))
-        upload(repository, tag, [path for path in pending if path != manifest])
+        upload(release, [path for path in pending if path != manifest])
         if missing_assets(files, release_assets(release)):
             raise RuntimeError("附件上传后未找到所有程序包和校验文件。")
 
         verify_release_target(repository, release, tag, commit)
         if manifest in pending:
-            upload(repository, tag, [manifest])
+            upload(release, [manifest])
         if missing_assets(complete, release_assets(release)):
             raise RuntimeError("Release 附件清单未通过最终核对。")
+        verify_release_target(repository, release, tag, commit)
         print(f"{tag} 的四个平台附件和发布清单已核验。")
 
 

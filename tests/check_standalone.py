@@ -227,7 +227,8 @@ def check_publish_retry(directory):
     remote = {}
     uploads = []
 
-    def upload(_repository, _tag, paths):
+    def upload(release, paths):
+        assert release == "repos/test/repo/releases/123"
         if not paths:
             return
         uploads.append([path.name for path in paths])
@@ -274,6 +275,20 @@ def check_publish_retry(directory):
             raise AssertionError("同名附件发生冲突时仍继续上传。")
 
 
+def check_upload_address(directory):
+    artifact = directory / "standalone.zip"
+    with patch.object(publisher.subprocess, "run") as command:
+        publisher.upload("repos/test/repo/releases/123", [artifact])
+    (argv,) = command.call_args.args
+    assert argv[:3] == [
+        "gh",
+        "api",
+        "https://uploads.github.com/repos/test/repo/releases/123/assets?name=standalone.zip",
+    ]
+    assert argv[argv.index("--method") + 1] == "POST"
+    assert argv[argv.index("--input") + 1] == str(artifact)
+
+
 def check_release_target():
     repo, release, tag = (
         "test/repo",
@@ -308,6 +323,7 @@ def main():
         check_missing_info(root)
         check_publish_retry(root / "release-assets")
         check_release_target()
+        check_upload_address(root)
     print("Standalone metadata, paths, smoke tests, and release retry checks passed.")
 
 
