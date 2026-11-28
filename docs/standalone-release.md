@@ -8,7 +8,7 @@ Pull request、`main` 推送和手动 CI 会在四种目标 runner 上构建并�
 2. 确定版本号后，以目标提交创建并发布 GitHub Release，标签使用 `standalone-v1.0.0` 这样的格式。不要复用或移动已经发布的标签。
 3. `Standalone package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，安装 `packaging/requirements-standalone.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
 4. 四个平台通过后，发布任务核对标签、包内源码提交和 SHA-256，再按发布事件的 Release ID 上传缺失附件。八个附件都通过远端摘要核对后，最后上传 `release-manifest.json`，标记整套附件齐备。
-5. 核对发布清单与目标平台的程序包和校验文件都在，再下载并核对 SHA-256。发布清单记录上传完成时的摘要。若发布页的附件有过手工调整，以当前文件校验结果为准。在实际采集设备完成下述人工验收后才投入使用。
+5. 从同一个 Release 下载 `release-manifest.json`、目标平台的程序包及其 `.sha256` 文件。分别计算程序包和 `.sha256` 文件本身的 SHA-256，按文件名逐项与发布清单的 `sha256` 条目比对。若附件或清单条目缺失，或任一摘要不一致，暂停使用并联系发布者核对。在实际采集设备完成下述人工验收后才投入使用。
 
 上传中断可重跑本次失败的发布任务，继续使用该次构建产物。如果 GitHub 留下状态为 `starter` 的同名空占位附件，由发布者确认是零字节的失败占位后，移除该占位再重跑。[GitHub 附件上传状态](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
 
