@@ -30,6 +30,8 @@ Pull request、`main` 推送和手动 CI 会构建并测试四个平台各自的
 3. 启动器检查默认位置。Windows 从 `%APPDATA%`、macOS 从 `~/Library/Application Support`、Linux 从 `$XDG_CONFIG_HOME`（默认 `~/.config`）查找 `psychopy4/.python/2026.2.5`。将环境安装在自定义位置时，在提示窗口选择其中的 `Scripts/python.exe` 或 `bin/python`。Linux 可用 Zenity 或 KDialog 选择，也可在终端用 `--python /完整路径` 指定。启动前检查 Python 3.11、处理器架构、实际 PsychoPy 版本、Qt 和 PTB 键盘。
 4. 没有可用环境时，下载同一 Release 中对应平台的完整 Bundle。两种发行形式共用实验代码和持久数据目录。轻量版在会话元数据中记录实际 Python、PsychoPy 和 Psychtoolbox 版本。
 
+Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、源码和对应的 AppImage 运行时构建材料。使用 `--appimage-extract` 可在解出的 `usr/share/doc/appimage-runtime/` 目录中查看。
+
 ## 源码适配
 
 - `stroop_efficacy/runtime.py` 区分源码／Studio 与 PyInstaller 运行，读取包内 `build-info.json`，并解析持久数据目录。

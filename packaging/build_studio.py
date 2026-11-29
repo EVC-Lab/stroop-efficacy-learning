@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
@@ -36,6 +37,32 @@ APPIMAGE_TOOLS = {
         "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
     ),
 }
+
+APPIMAGE_SOURCES = {
+    "fuse-3.15.0.tar.xz": (
+        "https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz",
+        "70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0",
+    ),
+    "type2-runtime-20251108.tar.gz": (
+        "https://codeload.github.com/AppImage/type2-runtime/tar.gz/dd6cebedcbddde9c82f89b011e8e1d40b6e43868",
+        "f5fec23be76e50e2445ed2d018bac49b367490fc483c62c4637e99ec705d27ba",
+    ),
+}
+APPIMAGE_NOTICES = Path("usr/share/doc/appimage-runtime")
+
+
+def download_verified(destination, url, digest):
+    with urlopen(url, timeout=60) as download, destination.open("wb") as file:
+        shutil.copyfileobj(download, file)
+    if sha256(destination) != digest:
+        raise RuntimeError(f"AppImage 依赖文件摘要不一致：{destination.name}")
+
+
+def libfuse_notices(source_dir):
+    with tarfile.open(source_dir / "fuse-3.15.0.tar.xz") as archive:
+        for name in ("LGPL2.txt", "LICENSE", "AUTHORS"):
+            with archive.extractfile(f"fuse-3.15.0/{name}") as notice:
+                yield f"libfuse-{name}", notice.read()
 
 
 def build_windows(payload, artifact, work):
@@ -113,6 +140,12 @@ def build_linux(payload, artifact, work):
     app_dir = work / f"{APP_NAME}.AppDir"
     shutil.copytree(payload, app_dir / "payload")
     copy_shell_launcher(app_dir / "AppRun")
+    notices = app_dir / APPIMAGE_NOTICES
+    notices.mkdir(parents=True)
+    for name, (url, digest) in APPIMAGE_SOURCES.items():
+        download_verified(notices / name, url, digest)
+    for name, contents in libfuse_notices(notices):
+        (notices / name).write_bytes(contents)
     shutil.copy2(
         ROOT / "packaging" / "appimage-runtime-LICENSE.txt",
         app_dir / "appimage-runtime-LICENSE.txt",
@@ -136,13 +169,7 @@ def build_linux(payload, artifact, work):
     tools = []
     for name, (url, digest) in APPIMAGE_TOOLS.items():
         destination = work / name
-        with (
-            urlopen(url + name, timeout=60) as download,
-            destination.open("wb") as file,
-        ):
-            shutil.copyfileobj(download, file)
-        if sha256(destination) != digest:
-            raise RuntimeError(f"AppImage 构建工具摘要不一致：{name}")
+        download_verified(destination, url + name, digest)
         tools.append(destination)
     appimagetool, runtime = tools
     appimagetool.chmod(0o755)
@@ -196,7 +223,26 @@ def check_application(launcher, info, work):
     return embedded
 
 
+def check_appimage_notices(artifact, work):
+    subprocess.run(
+        [str(artifact), "--appimage-extract", f"{APPIMAGE_NOTICES.as_posix()}/*"],
+        cwd=work,
+        stdout=subprocess.DEVNULL,
+        check=True,
+        timeout=45,
+    )
+    notices = work / "squashfs-root" / APPIMAGE_NOTICES
+    for name, (_, digest) in APPIMAGE_SOURCES.items():
+        if sha256(notices / name) != digest:
+            raise RuntimeError(f"AppImage 内的源码摘要不一致：{name}")
+    for name, contents in libfuse_notices(notices):
+        if (notices / name).read_bytes() != contents:
+            raise RuntimeError(f"AppImage 内的许可文件不一致：{name}")
+
+
 def check_artifact(artifact, info, work):
+    if sys.platform == "linux":
+        check_appimage_notices(artifact, work)
     if sys.platform != "darwin":
         return check_application(artifact, info, work)
     mount = work / "解压的程序"

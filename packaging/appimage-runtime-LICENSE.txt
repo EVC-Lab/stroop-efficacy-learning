@@ -34,3 +34,18 @@ the following terms:
   https://github.com/facebook/zstd/blob/dev/LICENSE
 * zlib, licensed under the terms of
   https://zlib.net/zlib_license.html
+
+The x86_64 AppImage runtime (release 20251108) statically links libfuse
+3.15.0 under the GNU Lesser General Public License, version 2.1.
+The runtime build applies patches/libfuse/mount.c.diff from the
+type2-runtime source archive. The following materials are included under
+usr/share/doc/appimage-runtime in this AppImage:
+
+* libfuse-LGPL2.txt, libfuse-LICENSE and libfuse-AUTHORS from libfuse 3.15.0.
+* fuse-3.15.0.tar.xz, the original source used by the runtime build.
+* type2-runtime-20251108.tar.gz, containing the patch, runtime source and
+  build instructions (BUILD.md).
+
+To use a modified libfuse, rebuild the runtime using that source and build
+recipe. Extract the AppDir with --appimage-extract and repackage it with
+appimagetool --runtime-file pointing to the rebuilt runtime.
