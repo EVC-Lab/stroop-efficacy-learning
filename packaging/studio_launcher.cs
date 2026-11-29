@@ -30,8 +30,9 @@ internal static class StudioLauncher
                     json = reader.ReadToEnd();
                 if (reportOnly)
                 {
-                    Console.OutputEncoding = new UTF8Encoding(false);
-                    Console.WriteLine(json);
+                    byte[] bytes = Encoding.UTF8.GetBytes(json);
+                    using (var stdout = Console.OpenStandardOutput())
+                        stdout.Write(bytes, 0, bytes.Length);
                     return 0;
                 }
                 Directory.CreateDirectory(Root);

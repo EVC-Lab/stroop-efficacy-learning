@@ -2,7 +2,7 @@
 # Run the shipped code with a compatible PsychoPy Studio interpreter.
 set -eu
 
-base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 os=$(uname -s)
 case "$os" in
   Darwin)
