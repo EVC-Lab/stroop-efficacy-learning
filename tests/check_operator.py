@@ -123,13 +123,17 @@ def verify_archive(root):
         patch.object(task.core, "wait", clock.wait),
         patch.object(task, "MouseClass", return_value=mouse),
     ):
-        with patch.dict(task.CFG, {"DEBUG_FAST": True}):
+        custom_entrypoint = root / "external" / "run.py"
+        with (
+            patch.dict(task.CFG, {"DEBUG_FAST": True}),
+            patch.object(task, "code_version", return_value=("unknown", "", {})),
+        ):
             inferred = task.StroopEfficacyExp(
                 INFO,
                 keyboard=keyboard,
-                entrypoint=launcher.ENTRYPOINT,
-                archive_root=root,
+                entrypoint=custom_entrypoint,
             )
+        assert inferred.archive_root == custom_entrypoint.parent.resolve() / "data"
         assert (
             inferred.mode == "quick" and inferred.main_schedule.windows == (1.0,) * 12
         )

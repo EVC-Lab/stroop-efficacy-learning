@@ -4,6 +4,8 @@
 
 ## 在 PsychoPy Studio 运行
 
+已初始化 PsychoPy Studio 2026.2.5 的电脑可从 Releases 下载对应平台的单文件轻量版。Windows 用 EXE，macOS 用 DMG，Linux 用 AppImage。启动器会检查默认环境，也可以手动选择环境里的 Python 解释器。没有可用 Studio 环境的电脑可下载对应平台的完整 Bundle。详见[独立版与轻量版发布说明](docs/standalone-release.md)。
+
 在 PsychoPy Studio 打开 **Coder**，打开仓库根目录的 [run.py](run.py)，点击 **Run**。保留脚本旁的 `stroop_efficacy/` 和 `ui/` 目录。在实验员登记页填写参与者编码、选择模式，核对序列和保存位置后启动。任务中可按 Esc 中断并保存已有记录。场次结束或启动出错后回到同一登记窗口，可以从这里重试或开始下一场。关闭登记窗口即结束本次运行。
 
 - **快跑**以窗口模式运行 12 个区段，单段作答窗口为 1 秒。
@@ -59,6 +61,10 @@ python tests/check_timing.py --ptb-keyboard --fullscreen
 每次运行在脚本旁的 `data/<模式>/<参与者编码>/<会话编号>/` 写出 `trials.csv`、`intervals.csv`、`probes.csv` 和 `meta.json`。目录中的模式分别为 `formal`、`pilot` 和 `quick`。同一编码重跑有新的会话编号。单题 RT 以秒保存，并区分有效作答、截止未答与中断。元数据记录模式、时间、状态、调度、代码和参数版本、各表行数及 SHA-256。若当前文件校验失败，查找场次会标出是否有可恢复的上一份快照。
 
 [行为数据导出与分析说明](docs/behavior-analysis.md)包含字段、合表键、旧数据导入、反馈前模型预期和 DDM 筛选。真实被试数据保存在采集端。`data/` 已由 Git 忽略。
+
+## 独立版发布
+
+源码支持 PyInstaller 独立运行。PR、`main` 推送和手动 CI 会在 Windows、Linux、macOS Intel 与 Apple Silicon runner 上构建并运行启动自检；发布标签采用 `standalone-vX.Y.Z` 或 `standalone-vX.Y.Z-rc.N` 时，各平台构建与解压自检均通过后才上传程序包和 SHA-256 校验文件。独立版会话默认写入各操作系统的用户数据目录，升级程序不会覆盖既有场次，登记页显示实际保存位置。版本发布、包名、数据目录和设备验收边界见[独立版发布机制](docs/standalone-release.md)。
 
 可在 PsychoPy Studio 的 Python 环境运行 `python tests/check_operator.py --studio-ui`，使用合成数据复测登记、查询和重跑确认。
 

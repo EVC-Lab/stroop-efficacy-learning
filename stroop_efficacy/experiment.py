@@ -82,10 +82,14 @@ class StroopEfficacyExp:
             CFG if mode is None and self.mode == "pilot" else run_settings(self.mode)
         )
         entrypoint = Path(entrypoint).resolve()
+        from .runtime import bundled_build_info, default_archive_root
+
+        self.build_info = bundled_build_info(required=True)
+
         self.archive_root = (
             Path(archive_root)
             if archive_root is not None
-            else entrypoint.parent / "data"
+            else default_archive_root(source_root=entrypoint.parent)
         )
         self.started_at = datetime.now().astimezone().isoformat(timespec="seconds")
         self.finished_at = ""
@@ -261,6 +265,11 @@ class StroopEfficacyExp:
         main_trials = [r for r in self.rows_trials if r["阶段"] == "main"]
         inks = tuple(self.settings["KEYS"])
         words = tuple(self.settings["WORD"].values())
+        package_kind = (
+            self.build_info.get("package_kind", "standalone")
+            if self.build_info
+            else "source"
+        )
         meta = dict(
             会话编号=self.session_id,
             导出版本=EXPORT_VERSION,
@@ -293,7 +302,13 @@ class StroopEfficacyExp:
             正式刺激作答计数=stimulus_counts(
                 (r for r in main_trials if r["反应键"]), inks, words
             ),
-            版本="stroop-efficacy-dev",
+            版本=(
+                f"stroop-efficacy-{package_kind}-{self.build_info['bundle_version']}"
+                if self.build_info
+                else "stroop-efficacy-dev"
+            ),
+            运行形态=package_kind,
+            独立版构建信息=(self.build_info or ""),
             代码版本=self.code_commit,
             脚本SHA256=self.script_hash,
             模块SHA256=self.module_hashes,
@@ -302,6 +317,17 @@ class StroopEfficacyExp:
             实测刷新率Hz=self.refresh_hz,
             出题估计帧长s=self.frame_period,
         )
+        if package_kind == "studio":
+            import platform
+
+            import psychopy
+            import psychtoolbox
+
+            meta["运行环境"] = {
+                "python": platform.python_version(),
+                "psychopy": psychopy.__version__,
+                "psychtoolbox": getattr(psychtoolbox, "__version__", "unknown"),
+            }
         if orphan_trials:
             meta["异常未关联试次"] = orphan_trials
         tables = (
