@@ -20,12 +20,17 @@ from pathlib import Path
 
 
 APP_NAME = "StroopEfficacyLearning"
-STUDIO_PLATFORM_TAG = "windows-x64-studio"
 PLATFORM_TAGS = {
     "windows-x64": ("win32", "x64"),
     "linux-x64": ("linux", "x64"),
     "macos-x64": ("darwin", "x64"),
     "macos-arm64": ("darwin", "arm64"),
+}
+STUDIO_SUFFIXES = {
+    "windows-x64": ".exe",
+    "linux-x64": ".AppImage",
+    "macos-x64": ".dmg",
+    "macos-arm64": ".dmg",
 }
 RELEASE_PATTERN = re.compile(
     r"standalone-v(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"
@@ -46,6 +51,10 @@ def release_version(tag):
 def package_name(version, platform_tag):
     suffix = ".tar.gz" if platform_tag == "linux-x64" else ".zip"
     return f"{APP_NAME}-{version}-{platform_tag}{suffix}"
+
+
+def studio_package_name(version, platform_tag):
+    return f"{APP_NAME}-{version}-{platform_tag}-studio{STUDIO_SUFFIXES[platform_tag]}"
 
 
 def executable_path(dist_root):

@@ -2,31 +2,52 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.Reflection;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 internal static class StudioLauncher
 {
-    private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
+    private static readonly string Root = Path.Combine(
+        Path.GetFullPath(Path.GetTempPath()), "EVC-Studio-" + Guid.NewGuid().ToString("N"));
     private const string Title = "Stroop 实验 · Studio 轻量版";
 
     [STAThread]
     private static int Main(string[] args)
     {
+        bool reportOnly = args.Length == 1 && args[0] == "--build-info";
         bool checkOnly = args.Length > 0 && args[0] == "--check-environment";
+        bool unpacked = false;
         try
         {
-            var metadata = new JavaScriptSerializer().DeserializeObject(
-                File.ReadAllText(Path.Combine(Root, "build-info.json"), Encoding.UTF8)
-            ) as System.Collections.Generic.Dictionary<string, object>;
+            string json;
+            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("StudioPayload"))
+            using (var zip = new ZipArchive(resource, ZipArchiveMode.Read))
+            {
+                using (var reader = new StreamReader(zip.GetEntry("build-info.json").Open(), Encoding.UTF8))
+                    json = reader.ReadToEnd();
+                if (reportOnly)
+                {
+                    Console.OutputEncoding = new UTF8Encoding(false);
+                    Console.WriteLine(json);
+                    return 0;
+                }
+                Directory.CreateDirectory(Root);
+                unpacked = true;
+                zip.ExtractToDirectory(Root);
+            }
+            var metadata = new JavaScriptSerializer().DeserializeObject(json)
+                as System.Collections.Generic.Dictionary<string, object>;
             string version = (string)metadata["psychopy_version"];
             Version parsedVersion;
             if (!Version.TryParse(version, out parsedVersion))
                 throw new InvalidDataException("程序包的 PsychoPy 版本无效。");
 
             string defaultPython = Path.Combine(
-                Environment.GetEnvironmentVariable("APPDATA") ??
+                Environment.GetEnvironmentVariable("STROOP_STUDIO_APPDATA_DIR") ??
+                    Environment.GetEnvironmentVariable("APPDATA") ??
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "psychopy4", ".python", version, "Scripts", "python.exe"
             );
@@ -69,11 +90,20 @@ internal static class StudioLauncher
         }
         catch (Exception error)
         {
-            if (checkOnly)
+            if (checkOnly || reportOnly)
                 Console.Error.WriteLine(error.Message);
             else
                 MessageBox.Show(error.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
+        }
+        finally
+        {
+            if (unpacked)
+            {
+                try { Directory.Delete(Root, true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
     }
 

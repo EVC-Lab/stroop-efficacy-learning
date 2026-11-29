@@ -1,4 +1,4 @@
-"""由 Windows 启动器执行。使用本机 Studio 环境验证及运行实验。"""
+"""由轻量版启动器执行。使用本机 Studio 环境验证及运行实验。"""
 
 import platform
 import sys
@@ -13,12 +13,17 @@ def launch():
     if info is None or info.get("package_kind") != "studio":
         raise RuntimeError("缺少 Studio 轻量版构建信息。请重新解压整个程序包。")
     expected = info["psychopy_version"]
+    machine = platform.machine().lower()
+    expected_machine = info["target_machine"].lower()
+    aliases = {"amd64": "x86_64", "aarch64": "arm64"}
     if (
         sys.version_info[:2] != (3, 11)
         or sys.maxsize <= 2**32
-        or platform.machine().lower() != "amd64"
+        or sys.platform != info["target_platform"]
+        or aliases.get(machine, machine)
+        != aliases.get(expected_machine, expected_machine)
     ):
-        raise RuntimeError("请选择 Windows x64 的 Python 3.11 环境。")
+        raise RuntimeError(f"请选择 {expected_machine} 平台的 Python 3.11 环境。")
 
     import psychopy
 

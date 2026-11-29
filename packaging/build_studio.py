@@ -1,33 +1,49 @@
-"""构建 Windows Studio 轻量版，并用解压后的启动器检查环境。"""
+"""构建 Windows EXE、macOS DMG 和 Linux AppImage 轻量版并自检。"""
 
 import argparse
 import json
 import os
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
 import sysconfig
 import tempfile
+import zipfile
 from pathlib import Path
+from urllib.request import urlopen
 
 from build_standalone import (
     APP_NAME,
+    PLATFORM_TAGS,
     ROOT,
-    STUDIO_PLATFORM_TAG,
-    archive_package,
     build_info,
-    extract_package,
-    package_name,
     release_version,
     sha256,
+    studio_package_name,
 )
 
 
-LAUNCHER_NAME = "Start-StroopEfficacyLearning.exe"
+LAUNCHER_NAME = "Start-StroopEfficacyLearning"
+APPIMAGE_TOOLS = {
+    "appimagetool-x86_64.AppImage": (
+        "https://github.com/AppImage/appimagetool/releases/download/1.9.1/",
+        "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0",
+    ),
+    "runtime-x86_64": (
+        "https://github.com/AppImage/type2-runtime/releases/download/20251108/",
+        "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
+    ),
+}
 
 
-def compile_launcher(destination):
+def build_windows(payload, artifact, work):
+    resource = work / "payload.zip"
+    with zipfile.ZipFile(resource, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(payload.rglob("*")):
+            if path.is_file():
+                archive.write(path, path.relative_to(payload))
     compiler = (
         Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     )
@@ -41,46 +57,173 @@ def compile_launcher(destination):
             "/optimize+",
             "/reference:System.Windows.Forms.dll",
             "/reference:System.Web.Extensions.dll",
-            f"/out:{destination}",
+            "/reference:System.IO.Compression.dll",
+            "/reference:System.IO.Compression.FileSystem.dll",
+            f"/resource:{resource},StudioPayload",
+            f"/out:{artifact}",
             str(ROOT / "packaging" / "studio_launcher.cs"),
         ],
         check=True,
     )
 
 
-def check_extracted(extracted, work, psychopy_version):
-    launcher = extracted / LAUNCHER_NAME
+def copy_shell_launcher(destination):
+    # Git on Windows may check out CRLF. The app must execute as a POSIX script.
+    source = (ROOT / "packaging" / "studio_launcher.sh").read_text(encoding="utf-8")
+    destination.write_text(source, encoding="utf-8", newline="\n")
+    destination.chmod(0o755)
+
+
+def build_macos(payload, artifact, work, version):
+    contents = work / "disk-image" / f"{APP_NAME}.app" / "Contents"
+    (contents / "MacOS").mkdir(parents=True)
+    shutil.copytree(payload, contents / "Resources")
+    copy_shell_launcher(contents / "MacOS" / LAUNCHER_NAME)
+    (contents / "Info.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "CFBundleExecutable": LAUNCHER_NAME,
+                "CFBundleIdentifier": "org.evc-lab.stroop-efficacy-learning.studio",
+                "CFBundleName": "Stroop Efficacy Studio",
+                "CFBundlePackageType": "APPL",
+                "CFBundleShortVersionString": version.split("-", 1)[0],
+                "CFBundleVersion": version.split("-", 1)[0],
+                "NSHighResolutionCapable": True,
+            }
+        )
+    )
+    subprocess.run(
+        [
+            "hdiutil",
+            "create",
+            "-format",
+            "UDZO",
+            "-volname",
+            "Stroop Efficacy Studio",
+            "-srcfolder",
+            str(work / "disk-image"),
+            str(artifact),
+        ],
+        check=True,
+        timeout=120,
+    )
+
+
+def build_linux(payload, artifact, work):
+    app_dir = work / f"{APP_NAME}.AppDir"
+    shutil.copytree(payload, app_dir / "payload")
+    copy_shell_launcher(app_dir / "AppRun")
+    (app_dir / "stroop-studio.desktop").write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Stroop Efficacy Studio\n"
+        "Exec=AppRun\n"
+        "Icon=stroop-studio\n"
+        "Categories=Science;Education;\n",
+        encoding="utf-8",
+    )
+    (app_dir / "stroop-studio.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128">'
+        '<rect width="128" height="128" rx="20" fill="#1e293b"/>'
+        '<circle cx="42" cy="64" r="19" fill="#e11d48"/>'
+        '<circle cx="86" cy="64" r="19" fill="#60a5fa"/></svg>\n',
+        encoding="utf-8",
+    )
+    tools = []
+    for name, (url, digest) in APPIMAGE_TOOLS.items():
+        destination = work / name
+        with (
+            urlopen(url + name, timeout=60) as download,
+            destination.open("wb") as file,
+        ):
+            shutil.copyfileobj(download, file)
+        if sha256(destination) != digest:
+            raise RuntimeError(f"AppImage 构建工具摘要不一致：{name}")
+        tools.append(destination)
+    appimagetool, runtime = tools
+    appimagetool.chmod(0o755)
+    subprocess.run(
+        [
+            str(appimagetool),
+            "--no-appstream",
+            "--runtime-file",
+            str(runtime),
+            str(app_dir),
+            str(artifact),
+        ],
+        env={**os.environ, "APPIMAGE_EXTRACT_AND_RUN": "1", "ARCH": "x86_64"},
+        check=True,
+        timeout=120,
+    )
+
+
+def check_application(launcher, info, work):
     appdata = work / "CI Studio 环境"
-    environment = appdata / "psychopy4" / ".python" / psychopy_version
-    env = {**os.environ, "APPDATA": str(appdata), "QT_QPA_PLATFORM": "offscreen"}
+    environment = appdata / "psychopy4" / ".python" / info["psychopy_version"]
+    env = {
+        **os.environ,
+        "STROOP_STUDIO_APPDATA_DIR": str(appdata),
+        "QT_QPA_PLATFORM": "offscreen",
+        "APPIMAGE_EXTRACT_AND_RUN": "1",
+    }
+    embedded = json.loads(
+        subprocess.check_output([str(launcher), "--build-info"], env=env, timeout=30)
+    )
+    if embedded != info:
+        raise RuntimeError("轻量版包内构建信息不一致。")
+
     check = [str(launcher), "--check-environment"]
     missing = subprocess.run(check, env=env, capture_output=True, timeout=75)
     if missing.returncode != 1:
         raise RuntimeError("缺少默认环境时，启动器未报告失败。")
 
-    # CI 用已安装锁定依赖的 Python 模拟 Studio 的解释器布局。
+    # 用锁定依赖模拟 Studio 的解释器目录，在 CI 测试实际运行的产物。
     subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "venv",
-            "--without-pip",
-            str(environment),
-        ],
+        [sys.executable, "-m", "venv", "--without-pip", str(environment)],
         check=True,
         timeout=60,
     )
-    (environment / "Lib/site-packages/ci-dependencies.pth").write_text(
-        sysconfig.get_path("purelib") + "\n", encoding="locale"
+    deps = next(environment.rglob("site-packages")) / "ci-dependencies.pth"
+    deps.write_text(sysconfig.get_path("purelib") + "\n", encoding="locale")
+    for command in (check, [*check, sys.executable]):
+        result = subprocess.run(command, env=env, capture_output=True, timeout=75)
+        if result.returncode:
+            raise RuntimeError(result.stderr.decode("utf-8", errors="replace"))
+    return embedded
+
+
+def check_artifact(artifact, info, work):
+    if sys.platform != "darwin":
+        return check_application(artifact, info, work)
+    mount = work / "解压的程序"
+    mount.mkdir()
+    subprocess.run(
+        [
+            "hdiutil",
+            "attach",
+            str(artifact),
+            "-readonly",
+            "-nobrowse",
+            "-mountpoint",
+            str(mount),
+        ],
+        check=True,
+        timeout=90,
     )
-    subprocess.run(check, env=env, timeout=75, check=True)
-    subprocess.run(check + [sys.executable], env=env, timeout=75, check=True)
+    try:
+        launcher = mount / f"{APP_NAME}.app" / "Contents" / "MacOS" / LAUNCHER_NAME
+        return check_application(launcher, info, work)
+    finally:
+        subprocess.run(["hdiutil", "detach", str(mount)], check=True, timeout=60)
 
 
-def build(tag, output_root):
+def build(tag, platform_tag, output_root):
     version = release_version(tag)
-    if sys.platform != "win32" or platform.machine().lower() != "amd64":
-        raise RuntimeError("Studio 轻量版需要 Windows x64 构建环境。")
+    machine = platform.machine().lower()
+    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(machine, machine)
+    if (sys.platform, arch) != PLATFORM_TAGS[platform_tag]:
+        raise RuntimeError(f"{platform_tag} 需要对应平台的构建环境。")
+
     info = build_info(ROOT, version)
     del info["pyinstaller_version"]
     info["package_kind"] = "studio"
@@ -92,35 +235,42 @@ def build(tag, output_root):
     output_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="studio-", dir=output_root) as directory:
         work = Path(directory)
-        staging = work / "staging" / APP_NAME
-        staging.mkdir(parents=True)
+        payload = work / "app"
         for name in ["run.py", *info["module_sha256"]]:
-            target = staging / name
+            target = payload / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, target)
-        shutil.copy2(ROOT / "packaging" / "launch_studio.py", staging)
-        (staging / "build-info.json").write_text(
+        shutil.copy2(ROOT / "packaging" / "launch_studio.py", payload)
+        (payload / "build-info.json").write_text(
             json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        (staging / "START-HERE.txt").write_text(
-            "解压整个 ZIP，双击 Start-StroopEfficacyLearning.exe。\n"
-            f"需要已初始化的 PsychoPy Studio {info['psychopy_version']}（Windows x64）。\n"
-            "启动器会检查默认位置，也可以手动选择 Studio 环境里的 python.exe。\n"
-            "没有兼容环境时，从同一 Release 下载 windows-x64.zip 完整 Bundle。\n",
-            encoding="utf-8-sig",
+        (payload / "studio-version.txt").write_text(
+            info["psychopy_version"] + "\n", encoding="ascii"
         )
-        compile_launcher(staging / LAUNCHER_NAME)
-        candidate = work / package_name(version, STUDIO_PLATFORM_TAG)
-        archive_package(staging, candidate, STUDIO_PLATFORM_TAG)
-        restored = work / "解压的程序"
-        extract_package(candidate, restored, STUDIO_PLATFORM_TAG)
-        check_extracted(restored / APP_NAME, work, info["psychopy_version"])
+
+        isolated = work / "下载的程序"
+        isolated.mkdir()
+        candidate = isolated / studio_package_name(version, platform_tag)
+        if sys.platform == "win32":
+            build_windows(payload, candidate, work)
+        elif sys.platform == "darwin":
+            build_macos(payload, candidate, work, version)
+        else:
+            build_linux(payload, candidate, work)
+
+        embedded = check_artifact(candidate, info, work)
         digest = sha256(candidate)
         checksum = candidate.with_name(candidate.name + ".sha256")
         checksum.write_text(f"{digest}  {candidate.name}\n", encoding="ascii")
+        # 发布任务在 Linux 上核对各平台自检所得信息及同一个文件的摘要。
+        proof = candidate.with_name(candidate.name + ".build.json")
+        proof.write_text(
+            json.dumps({"sha256": digest, "build_info": embedded}, ensure_ascii=False),
+            encoding="utf-8",
+        )
         package.mkdir(parents=True, exist_ok=True)
-        candidate.replace(package / candidate.name)
-        checksum.replace(package / checksum.name)
+        for path in (candidate, checksum, proof):
+            path.replace(package / path.name)
     result = package / candidate.name
     print(f"{result.name}: {result.stat().st_size} bytes")
     return result
@@ -129,6 +279,7 @@ def build(tag, output_root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
+    parser.add_argument("--platform-tag", required=True, choices=PLATFORM_TAGS)
     parser.add_argument("--output-root", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
-    build(args.tag, args.output_root)
+    build(args.tag, args.platform_tag, args.output_root)

@@ -239,33 +239,49 @@ def check_publish_retry(directory):
     tag = "standalone-v1.2.3"
     commit = "a" * 40
     version = builder.release_version(tag)
-    tags = (*builder.PLATFORM_TAGS, builder.STUDIO_PLATFORM_TAG)
-    asset_count = len(tags) * 2
+    asset_count = len(builder.PLATFORM_TAGS) * 4
     member = f"{builder.APP_NAME}/build-info.json"
-    for platform_tag in tags:
-        metadata = json.dumps(
-            {
-                "source_commit": commit,
-                "bundle_version": version,
-                "package_kind": (
-                    "studio"
-                    if platform_tag == builder.STUDIO_PLATFORM_TAG
-                    else "standalone"
-                ),
-            }
-        ).encode()
+    info = {"source_commit": commit, "bundle_version": version}
+    for platform_tag, (system, machine) in builder.PLATFORM_TAGS.items():
+        metadata = json.dumps(info).encode()
         archive = directory / builder.package_name(version, platform_tag)
         if archive.suffix == ".gz":
             with tarfile.open(archive, "w:gz") as bundle:
-                info = tarfile.TarInfo(member)
-                info.size = len(metadata)
-                bundle.addfile(info, BytesIO(metadata))
+                entry = tarfile.TarInfo(member)
+                entry.size = len(metadata)
+                bundle.addfile(entry, BytesIO(metadata))
         else:
             with zipfile.ZipFile(archive, "w") as bundle:
                 bundle.writestr(member, metadata)
         archive.with_name(archive.name + ".sha256").write_text(
             f"{builder.sha256(archive)}  {archive.name}\n", encoding="ascii"
         )
+        launcher = directory / builder.studio_package_name(version, platform_tag)
+        launcher.write_bytes(b"fixture standalone launcher")
+        digest = builder.sha256(launcher)
+        launcher.with_name(launcher.name + ".sha256").write_text(
+            f"{digest}  {launcher.name}\n", encoding="ascii"
+        )
+        proof = launcher.with_name(launcher.name + ".build.json")
+        proof_info = {
+            "sha256": digest,
+            "build_info": {
+                **info,
+                "package_kind": "studio",
+                "target_platform": system,
+                "target_machine": machine,
+            },
+        }
+        proof.write_text(json.dumps(proof_info), encoding="utf-8")
+
+    proof.write_text(json.dumps({**proof_info, "sha256": "f" * 64}), encoding="utf-8")
+    try:
+        publisher.verified_files(directory, version, commit)
+    except RuntimeError as exc:
+        assert "构建自检" in str(exc)
+    else:
+        raise AssertionError("允许上传与自检记录不匹配的轻量版。")
+    proof.write_text(json.dumps(proof_info), encoding="utf-8")
 
     try:
         publisher.verified_files(directory, version, "b" * 40)

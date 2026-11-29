@@ -12,10 +12,10 @@ from urllib.parse import urlencode
 from build_standalone import (
     APP_NAME,
     PLATFORM_TAGS,
-    STUDIO_PLATFORM_TAG,
     package_name,
     release_version,
     sha256,
+    studio_package_name,
 )
 
 
@@ -33,27 +33,43 @@ def package_info(package):
 
 
 def verified_files(directory, version, commit):
-    tags = (*PLATFORM_TAGS, STUDIO_PLATFORM_TAG)
-    packages = [directory / package_name(version, tag) for tag in tags]
-    checksums = [path.with_name(path.name + ".sha256") for path in packages]
-    expected = set(packages + checksums)
+    bundles = {directory / package_name(version, tag): tag for tag in PLATFORM_TAGS}
+    studio = {
+        directory / studio_package_name(version, tag): tag for tag in PLATFORM_TAGS
+    }
+    packages = {**bundles, **studio}
+    checksums = {path: path.with_name(path.name + ".sha256") for path in packages}
+    proofs = {path: path.with_name(path.name + ".build.json") for path in studio}
+    expected = set(packages) | set(checksums.values()) | set(proofs.values())
     if set(directory.iterdir()) != expected or not all(p.is_file() for p in expected):
-        raise RuntimeError(
-            "附件目录必须包含四个平台的独立版、Studio 轻量版及各自的 SHA-256 文件。"
-        )
+        raise RuntimeError("附件目录必须包含两套四平台程序、校验文件和轻量版自检记录。")
 
     files = {}
-    for tag, package, checksum in zip(tags, packages, checksums, strict=True):
+    for package, tag in packages.items():
+        checksum = checksums[package]
         digest = sha256(package)
         if checksum.read_text(encoding="ascii").strip().split() != [
             digest,
             package.name,
         ]:
             raise RuntimeError(f"{package.name} 与其 SHA-256 文件不一致。")
-        info = package_info(package)
+        expected_kind = "standalone"
+        if package in studio:
+            expected_kind = "studio"
+            proof = json.loads(proofs[package].read_text(encoding="utf-8"))
+            if proof["sha256"] != digest:
+                raise RuntimeError(f"{package.name} 与构建自检的 SHA-256 不一致。")
+            info = proof["build_info"]
+            machine = info["target_machine"].lower()
+            target = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(
+                machine, machine
+            )
+            if (info["target_platform"], target) != PLATFORM_TAGS[tag]:
+                raise RuntimeError(f"{package.name} 的目标平台与附件名不一致。")
+        else:
+            info = package_info(package)
         if info.get("source_commit") != commit or info.get("bundle_version") != version:
             raise RuntimeError(f"{package.name} 的源码提交或版本与本次发布不一致。")
-        expected_kind = "studio" if tag == STUDIO_PLATFORM_TAG else "standalone"
         if info.get("package_kind", "standalone") != expected_kind:
             raise RuntimeError(f"{package.name} 的构建类型与附件名不一致。")
         files[package] = digest
