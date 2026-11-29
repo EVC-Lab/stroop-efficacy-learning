@@ -113,6 +113,10 @@ def build_linux(payload, artifact, work):
     app_dir = work / f"{APP_NAME}.AppDir"
     shutil.copytree(payload, app_dir / "payload")
     copy_shell_launcher(app_dir / "AppRun")
+    shutil.copy2(
+        ROOT / "packaging" / "appimage-runtime-LICENSE.txt",
+        app_dir / "appimage-runtime-LICENSE.txt",
+    )
     (app_dir / "stroop-studio.desktop").write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
