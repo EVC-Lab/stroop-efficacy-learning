@@ -49,7 +49,7 @@ Pull request、`main` 推送和手动 CI 会构建并测试四种完整 Bundle �
 - macOS：`~/Library/Application Support/EVC-Lab/StroopEfficacyLearning/data`
 - Linux：`${XDG_DATA_HOME:-~/.local/share}/EVC-Lab/stroop-efficacy-learning/data`
 
-因此重新解压或升级程序不会覆盖已有场次。登记页显示实际路径。需要统一采集目录时，可在启动前设置 `STROOP_EFFICACY_DATA_DIR`；该位置必须可写，并按项目要求控制访问和备份。源码／Studio 模式使用入口脚本旁的 `data/`。
+因此重新解压或升级程序不会覆盖已有场次。登记页显示实际路径。需要统一采集目录时，可在启动前设置 `STROOP_EFFICACY_DATA_DIR`；该位置必须可写，并按项目要求控制访问和备份。从源码直接运行时，使用入口脚本旁的 `data/`。
 
 ## 发布验收边界
 
