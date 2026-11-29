@@ -21,6 +21,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --build-info ]; then
 fi
 
 version=$(cat "$payload/studio-version.txt")
+display="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
 appdata="${STROOP_STUDIO_APPDATA_DIR:-$appdata}"
 python="$appdata/psychopy4/.python/$version/bin/python"
 cd -- "$payload"
@@ -45,10 +46,12 @@ on run argv
     display alert "Stroop 实验 · Studio 轻量版" message (item 1 of argv)
 end run
 APPLESCRIPT
-  elif command -v zenity >/dev/null 2>&1; then
+  elif [ -n "$display" ] && command -v zenity >/dev/null 2>&1; then
     zenity --error --text="$1"
-  elif command -v kdialog >/dev/null 2>&1; then
+  elif [ -n "$display" ] && command -v kdialog >/dev/null 2>&1; then
     kdialog --error "$1"
+  elif [ -n "${DISPLAY:-}" ] && command -v xmessage >/dev/null 2>&1; then
+    xmessage -center "$1"
   elif command -v notify-send >/dev/null 2>&1; then
     notify-send 'Stroop 实验 · Studio 轻量版' "$1"
   fi
@@ -66,16 +69,16 @@ on run argv
     end try
 end run
 APPLESCRIPT
-  elif command -v zenity >/dev/null 2>&1; then
+  elif [ -n "$display" ] && command -v zenity >/dev/null 2>&1; then
     zenity --file-selection --title="$prompt"
-  elif command -v kdialog >/dev/null 2>&1; then
+  elif [ -n "$display" ] && command -v kdialog >/dev/null 2>&1; then
     kdialog --getopenfilename "$appdata" --title "$prompt"
   elif [ -t 0 ]; then
     printf '%s\n' "$prompt" >&2
     IFS= read -r selection && printf '%s\n' "$selection"
   else
-    message "$prompt 也可以在终端以 --python /完整路径 启动。" || :
-    return 1
+    message "$prompt 图形文件选择需要 Zenity 或 KDialog。也可在终端以 --python /完整路径/bin/python 启动。" || :
+    return 2
   fi
 }
 
@@ -92,8 +95,13 @@ esac
 
 while ! problem=$(check_python "$python" 2>&1); do
   printf '%s\n' "$problem" >&2
-  python=$(pick_python) || exit 0
-  [ -n "$python" ] || exit 0
+  if python=$(pick_python); then
+    [ -n "$python" ] || exit 0
+  else
+    status=$?
+    if [ "$os" = Linux ] && [ "$status" -eq 1 ]; then exit 0; fi
+    exit "$status"
+  fi
 done
 if ! problem=$("$python" -E -s -X utf8 launch_studio.py 2>&1); then
   message "$problem" || :
