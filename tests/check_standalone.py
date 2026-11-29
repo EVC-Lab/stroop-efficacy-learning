@@ -141,6 +141,44 @@ def check_frozen_metadata(root):
         assert "1.2.3" in version and info["source_commit"][:12] in version
 
 
+def check_studio_metadata(root):
+    entrypoint = root / "run.py"
+    module = root / "stroop_efficacy" / "session_data.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("# module fixture", encoding="utf-8")
+    entrypoint.write_text("# entry fixture", encoding="utf-8")
+    with (
+        patch.object(runtime, "SOURCE_ROOT", root),
+        patch.object(session_data, "__file__", str(module)),
+    ):
+        assert runtime.bundled_build_info(required=True) is None
+        info = write_build_info(root)
+        _, entry_hash, module_hashes = session_data.code_version(entrypoint)
+        info.update(
+            package_kind="studio",
+            entrypoint_sha256=entry_hash,
+            module_sha256=module_hashes,
+        )
+        (root / runtime.BUILD_INFO_NAME).write_text(json.dumps(info), encoding="utf-8")
+        assert runtime.bundled_build_info(required=True) == info
+        assert session_data.code_version(entrypoint) == (
+            info["source_commit"],
+            entry_hash,
+            module_hashes,
+        )
+        assert "Studio" in runtime.display_version(entrypoint)
+
+        data = root.parent / "studio-data"
+        assert (
+            runtime.default_archive_root(environ={runtime.DATA_DIR_ENV: str(data)})
+            == data.resolve()
+        )
+        module.write_text("# modified fixture", encoding="utf-8")
+        commit, _, actual_hashes = session_data.code_version(entrypoint)
+        assert commit == info["source_commit"] + "-dirty"
+        assert actual_hashes != module_hashes
+
+
 def check_smoke_test(root):
     bundle = root / "bundle"
     info = write_build_info(bundle, version="2.0.0-rc.1")
@@ -201,9 +239,21 @@ def check_publish_retry(directory):
     tag = "standalone-v1.2.3"
     commit = "a" * 40
     version = builder.release_version(tag)
-    metadata = json.dumps({"source_commit": commit, "bundle_version": version}).encode()
+    tags = (*builder.PLATFORM_TAGS, builder.STUDIO_PLATFORM_TAG)
+    asset_count = len(tags) * 2
     member = f"{builder.APP_NAME}/build-info.json"
-    for platform_tag in builder.PLATFORM_TAGS:
+    for platform_tag in tags:
+        metadata = json.dumps(
+            {
+                "source_commit": commit,
+                "bundle_version": version,
+                "package_kind": (
+                    "studio"
+                    if platform_tag == builder.STUDIO_PLATFORM_TAG
+                    else "standalone"
+                ),
+            }
+        ).encode()
         archive = directory / builder.package_name(version, platform_tag)
         if archive.suffix == ".gz":
             with tarfile.open(archive, "w:gz") as bundle:
@@ -233,10 +283,10 @@ def check_publish_retry(directory):
             return
         uploads.append([path.name for path in paths])
         if paths[0].name == publisher.MANIFEST_NAME:
-            assert len(remote) == 8
+            assert len(remote) == asset_count
             marker = json.loads(paths[0].read_text(encoding="utf-8"))
             assert marker["source_commit"] == commit
-            assert len(marker["sha256"]) == 8
+            assert len(marker["sha256"]) == asset_count
         for path in paths:
             assert path.name not in remote
             remote[path.name] = {
@@ -260,7 +310,7 @@ def check_publish_retry(directory):
             raise AssertionError("模拟上传中断未生效。")
 
         publisher.publish(*args)
-        assert [len(batch) for batch in uploads] == [8, 7, 1]
+        assert [len(batch) for batch in uploads] == [asset_count, asset_count - 1, 1]
         assert publisher.MANIFEST_NAME in remote
         publisher.publish(*args)
         assert len(uploads) == 3
@@ -319,6 +369,7 @@ def main():
         check_macos_bundle_boundary(root)
         check_invalid_platform(root)
         check_frozen_metadata(root)
+        check_studio_metadata(root / "studio")
         check_smoke_test(root)
         check_missing_info(root)
         check_publish_retry(root / "release-assets")

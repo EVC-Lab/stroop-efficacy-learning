@@ -1,13 +1,13 @@
 # 独立版发布机制
 
-Pull request、`main` 推送和手动 CI 会在四种目标 runner 上构建并测试独立版。若发布采用 `standalone-vX.Y.Z` 或 `standalone-vX.Y.Z-rc.N` 标签的 GitHub Release，四个平台的压缩包均通过解压自检后才上传程序包和 SHA-256 文件。
+Pull request、`main` 推送和手动 CI 会构建并测试四种完整 Bundle 和 Windows x64 Studio 轻量版。若发布采用 `standalone-vX.Y.Z` 或 `standalone-vX.Y.Z-rc.N` 标签的 GitHub Release，五个压缩包均通过解压自检后才上传程序包和 SHA-256 文件。
 
 ## 发布步骤
 
 1. 在 `main` 合并已通过常规测试的代码，并完成该版本要求的预测试和设备验收。独立版不替代 Issue #7 的协议锁定。
 2. 确定版本号后，以目标提交创建并发布 GitHub Release，标签使用 `standalone-v1.0.0` 这样的格式。不要复用或移动已经发布的标签。
-3. `Standalone package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，安装 `packaging/requirements-standalone.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
-4. 四个平台通过后，发布任务核对标签、包内源码提交和 SHA-256，再按发布事件的 Release ID 上传缺失附件。八个附件都通过远端摘要核对后，最后上传 `release-manifest.json`，标记整套附件齐备。
+3. `Standalone package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，安装 `packaging/requirements-standalone.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。Windows CI 同时验证轻量版能自动找到标准位置的环境、使用指定解释器，并在环境缺失时报告失败。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
+4. 五个包通过后，发布任务核对标签、包内源码提交和 SHA-256，再按发布事件的 Release ID 上传缺失附件。十个附件都通过远端摘要核对后，最后上传 `release-manifest.json`，标记整套附件齐备。
 5. 从同一个 Release 下载 `release-manifest.json`、目标平台的程序包及其 `.sha256` 文件。分别计算程序包和 `.sha256` 文件本身的 SHA-256，按文件名逐项与发布清单的 `sha256` 条目比对。若附件或清单条目缺失，或任一摘要不一致，暂停使用并联系发布者核对。在实际采集设备完成下述人工验收后才投入使用。
 
 上传中断可重跑本次失败的发布任务，继续使用该次构建产物。如果 GitHub 留下状态为 `starter` 的同名空占位附件，由发布者确认是零字节的失败占位后，移除该占位再重跑。[GitHub 附件上传状态](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
@@ -18,12 +18,20 @@ Pull request、`main` 推送和手动 CI 会在四种目标 runner 上构建并�
 
 | Runner | 包内目标 | 文件名中的平台标识 |
 | --- | --- | --- |
-| `windows-2025` | Windows x64 | `windows-x64` |
+| `windows-2025` | Windows x64 完整 Bundle | `windows-x64` |
+| `windows-2025` | Windows x64 Studio 轻量版 | `windows-x64-studio` |
 | `ubuntu-24.04` | Linux x64 | `linux-x64` |
 | `macos-15` | macOS Apple Silicon | `macos-arm64` |
 | `macos-15-intel` | macOS Intel | `macos-x64` |
 
 这些不是通用二进制。其他操作系统或处理器架构需要在对应 runner 上单独构建和验证。
+
+## Windows Studio 轻量版
+
+1. 在采集机首次打开 PsychoPy Studio 2026.2.5，等待 Studio 初始化该版本的 Python 环境。
+2. 下载文件名以 `windows-x64-studio.zip` 结尾的程序包。完整解压后双击 `Start-StroopEfficacyLearning.exe`。
+3. 启动器查找 `%APPDATA%\psychopy4\.python\2026.2.5\Scripts\python.exe`。将环境安装在自定义位置时，在提示窗口选择其中的 `python.exe`。启动前检查 Python 3.11 x64、实际 PsychoPy 版本、Qt 导入与 PTB 键盘初始化。
+4. 如果没有可用的环境，下载同一 Release 中以 `windows-x64.zip` 结尾的完整 Bundle。两个包使用同一份实验代码，默认保存到同一个持久数据目录。轻量版在会话元数据中记录实际 Python、PsychoPy 和 Psychtoolbox 版本。
 
 ## 源码适配
 

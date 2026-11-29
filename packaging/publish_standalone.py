@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from build_standalone import (
     APP_NAME,
     PLATFORM_TAGS,
+    STUDIO_PLATFORM_TAG,
     package_name,
     release_version,
     sha256,
@@ -32,14 +33,17 @@ def package_info(package):
 
 
 def verified_files(directory, version, commit):
-    packages = [directory / package_name(version, tag) for tag in PLATFORM_TAGS]
+    tags = (*PLATFORM_TAGS, STUDIO_PLATFORM_TAG)
+    packages = [directory / package_name(version, tag) for tag in tags]
     checksums = [path.with_name(path.name + ".sha256") for path in packages]
     expected = set(packages + checksums)
     if set(directory.iterdir()) != expected or not all(p.is_file() for p in expected):
-        raise RuntimeError("附件目录必须包含四个平台的程序包及各自的 SHA-256 文件。")
+        raise RuntimeError(
+            "附件目录必须包含四个平台的独立版、Studio 轻量版及各自的 SHA-256 文件。"
+        )
 
     files = {}
-    for package, checksum in zip(packages, checksums, strict=True):
+    for tag, package, checksum in zip(tags, packages, checksums, strict=True):
         digest = sha256(package)
         if checksum.read_text(encoding="ascii").strip().split() != [
             digest,
@@ -49,6 +53,9 @@ def verified_files(directory, version, commit):
         info = package_info(package)
         if info.get("source_commit") != commit or info.get("bundle_version") != version:
             raise RuntimeError(f"{package.name} 的源码提交或版本与本次发布不一致。")
+        expected_kind = "studio" if tag == STUDIO_PLATFORM_TAG else "standalone"
+        if info.get("package_kind", "standalone") != expected_kind:
+            raise RuntimeError(f"{package.name} 的构建类型与附件名不一致。")
         files[package] = digest
         files[checksum] = sha256(checksum)
     return files
@@ -143,7 +150,7 @@ def publish(directory, repository, release_id, tag, commit):
         if missing_assets(complete, release_assets(release)):
             raise RuntimeError("Release 附件清单未通过最终核对。")
         verify_release_target(repository, release, tag, commit)
-        print(f"{tag} 的四个平台附件和发布清单已核验。")
+        print(f"{tag} 的全部程序包、校验文件和发布清单已核验。")
 
 
 def main():

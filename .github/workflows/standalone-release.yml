@@ -67,6 +67,10 @@ jobs:
         run: python packaging/build_standalone.py --tag "$RELEASE_TAG" --validate-tag
         shell: bash
 
+      - name: Build and smoke test Studio launcher and package
+        if: runner.os == 'Windows'
+        run: python packaging/build_studio.py --tag "$env:RELEASE_TAG"
+
       - name: Build and smoke test standalone package
         env:
           PLATFORM_TAG: ${{ matrix.platform_tag }}

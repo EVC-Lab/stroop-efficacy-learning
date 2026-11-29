@@ -4,6 +4,8 @@
 
 ## 在 PsychoPy Studio 运行
 
+Windows x64 上已初始化 PsychoPy Studio 2026.2.5 的电脑可从 Releases 下载文件名带有 `windows-x64-studio` 的轻量版。解压整个 ZIP，双击 `Start-StroopEfficacyLearning.exe`。启动器会检查默认环境，也可以手动选择环境里的 `python.exe`。没有可用 Studio 环境的电脑可下载对应平台的完整 Bundle。详见[独立版与轻量版发布说明](docs/standalone-release.md)。
+
 在 PsychoPy Studio 打开 **Coder**，打开仓库根目录的 [run.py](run.py)，点击 **Run**。保留脚本旁的 `stroop_efficacy/` 和 `ui/` 目录。在实验员登记页填写参与者编码、选择模式，核对序列和保存位置后启动。任务中可按 Esc 中断并保存已有记录。场次结束或启动出错后回到同一登记窗口，可以从这里重试或开始下一场。关闭登记窗口即结束本次运行。
 
 - **快跑**以窗口模式运行 12 个区段，单段作答窗口为 1 秒。

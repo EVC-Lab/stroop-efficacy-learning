@@ -115,10 +115,10 @@ def parameter_hash(settings):
 
 def code_version(entrypoint):
     """记录入口及模块的摘要，离开 Git 仓库也可核对运行版本。"""
-    from .runtime import bundled_build_info
+    from .runtime import bundled_build_info, is_frozen
 
     build_info = bundled_build_info()
-    if build_info is not None:
+    if build_info is not None and is_frozen():
         return (
             build_info["source_commit"],
             build_info["entrypoint_sha256"],
@@ -140,6 +140,15 @@ def code_version(entrypoint):
         for p in source_paths
     }
     source_hash = hashes.pop(path.name)
+    if build_info is not None:
+        commit = build_info["source_commit"]
+        if (
+            source_hash != build_info["entrypoint_sha256"]
+            or hashes != build_info["module_sha256"]
+        ):
+            commit += "-dirty"
+        return commit, source_hash, hashes
+
     relative_paths = [p.relative_to(path.parent).as_posix() for p in source_paths]
 
     def git(*args):

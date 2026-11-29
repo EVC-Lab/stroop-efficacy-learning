@@ -39,12 +39,16 @@ def executable_root():
 
 
 def bundled_build_info(required=False):
-    """读取构建时嵌入的版本记录，源码模式没有该记录。"""
-    if not is_frozen():
-        return None
+    """读取独立版或 Studio 轻量版随包提供的版本记录。"""
     path = bundle_root() / BUILD_INFO_NAME
+    if not is_frozen() and not path.is_file():
+        return None
     try:
         info = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(info, dict):
+            raise ValueError("构建信息必须是对象")
+        if not is_frozen() and info.get("package_kind") != "studio":
+            return None
         for key in (
             "bundle_version",
             "source_commit",
@@ -57,7 +61,7 @@ def bundled_build_info(required=False):
             raise TypeError("module_sha256 必须是对象")
     except (OSError, ValueError, TypeError, KeyError) as exc:
         if required:
-            raise RuntimeError(f"独立版构建信息无效：{path}\n{exc}") from exc
+            raise RuntimeError(f"程序包构建信息无效：{path}\n{exc}") from exc
         return None
     return info
 
@@ -66,8 +70,10 @@ def default_archive_root(
     *, environ=None, frozen=None, platform=None, home=None, source_root=None
 ):
     """返回持久数据目录；显式环境变量优先，便于采集机统一管理。"""
-    frozen = is_frozen() if frozen is None else frozen
-    if not frozen:
+    packaged = frozen
+    if packaged is None:
+        packaged = is_frozen() or bundled_build_info() is not None
+    if not packaged:
         root = SOURCE_ROOT if source_root is None else Path(source_root)
         return root / "data"
 
@@ -108,13 +114,16 @@ def default_archive_root(
 
 
 def display_version(entrypoint):
-    """登记页同时显示发布版本和源码提交，Studio 仍沿用源码摘要。"""
-    info = bundled_build_info()
-    if info is not None:
-        return f"独立版 {info['bundle_version']} · {info['source_commit'][:12]}"
+    """登记页同时显示发布版本和源码提交。"""
     from .session_data import code_version
 
+    info = bundled_build_info()
     commit, entry_hash, _ = code_version(entrypoint)
+    if info is not None:
+        edition = "Studio 轻量版" if info.get("package_kind") == "studio" else "独立版"
+        return f"{edition} {info['bundle_version']} · {commit[:12]}" + (
+            "（源码已改动）" if commit.endswith("-dirty") else ""
+        )
     return commit if commit != "unknown" else f"入口 SHA-256 {entry_hash[:12]}"
 
 

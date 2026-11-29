@@ -20,6 +20,7 @@ from pathlib import Path
 
 
 APP_NAME = "StroopEfficacyLearning"
+STUDIO_PLATFORM_TAG = "windows-x64-studio"
 PLATFORM_TAGS = {
     "windows-x64": ("win32", "x64"),
     "linux-x64": ("linux", "x64"),
