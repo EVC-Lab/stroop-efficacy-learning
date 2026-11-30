@@ -345,7 +345,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         direction = info["漂移方向"]
         sequence = "B" if performance_first(code, direction) else "A"
         summary = [
-            "窗口模式，12 个正式区段。"
+            "窗口模式，12 个区段，仅供检查流程。"
             if mode == "quick"
             else "全屏模式，288 个正式区段。",
             f"保存位置  {root / mode / code}",

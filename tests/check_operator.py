@@ -687,6 +687,8 @@ def verify_studio_dialogs(root):
             if title == "确认启动":
                 assert "效能序列 B" in widget.text()
                 assert "已有 5 场" in widget.informativeText()
+                if "快跑" in widget.text():
+                    assert "12 个区段，仅供检查流程" in widget.informativeText()
             pending = next(actions, None)
             if pending:
                 QtCore.QTimer.singleShot(40, tick)
