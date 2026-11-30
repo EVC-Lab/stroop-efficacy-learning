@@ -6,6 +6,7 @@ from psychopy.gui.qtgui import ensureQtApp
 from stroop_efficacy.archive import (
     MODES,
     SNAPSHOT_STATUS,
+    STAGED_MODES,
     STATUS,
     describe_session,
     list_sessions,
@@ -73,11 +74,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     dialog.setMinimumWidth(520)
     layout = QtWidgets.QVBoxLayout(dialog)
 
-    pretest = QtWidgets.QCheckBox("预实验")
-    pretest.setObjectName("pretest_toggle")
-    pretest.setToolTip("使用完整采集流程，进度和数据单独保存。")
-    layout.addWidget(pretest)
-
     form = QtWidgets.QFormLayout()
     code_field = QtWidgets.QLineEdit()
     code_field.setObjectName("participant_code")
@@ -95,11 +91,44 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     form.addRow("任务版本", plain_label(version))
     layout.addLayout(form)
 
-    formal = QtWidgets.QGroupBox("正式采集")
-    formal_layout = QtWidgets.QVBoxLayout(formal)
+    formal_layout = QtWidgets.QVBoxLayout()
+    mode_tabs = QtWidgets.QTabBar()
+    mode_tabs.setObjectName("collection_mode_tabs")
+    mode_tabs.setAccessibleName("采集模式")
+    mode_tabs.setDrawBase(False)
+    mode_tabs.setExpanding(False)
+    mode_tabs.setStyleSheet("""
+        QTabBar::tab {
+            background: palette(button);
+            color: palette(button-text);
+            border: 1px solid palette(mid);
+            padding: 4px 14px;
+        }
+        QTabBar::tab:first {
+            border-top-left-radius: 5px;
+            border-bottom-left-radius: 5px;
+        }
+        QTabBar::tab:last {
+            border-left: 0;
+            border-top-right-radius: 5px;
+            border-bottom-right-radius: 5px;
+        }
+        QTabBar::tab:selected {
+            background: palette(highlight);
+            color: palette(highlighted-text);
+            font-weight: bold;
+        }
+        QTabBar::tab:selected:focus {
+            border-color: palette(highlighted-text);
+        }
+    """)
+    for mode in STAGED_MODES:
+        mode_tabs.setTabData(mode_tabs.addTab(MODES[mode]), mode)
+    formal_layout.addWidget(mode_tabs, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
+
     plan_choice = QtWidgets.QComboBox()
     plan_choice.setObjectName("formal_plan_choice")
-    plan_choice.setAccessibleName("要继续的正式采集场次")
+    plan_choice.setAccessibleName("要继续的采集场次")
     formal_layout.addWidget(plan_choice)
     progress_widget = QtWidgets.QWidget()
     progress_widget.setObjectName("formal_progress")
@@ -120,7 +149,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     retest.setAutoDefault(False)
     formal_buttons.addWidget(retest)
     formal_layout.addLayout(formal_buttons)
-    layout.addWidget(formal)
+    layout.addLayout(formal_layout)
 
     buttons = QtWidgets.QHBoxLayout()
     history = QtWidgets.QPushButton("查找场次")
@@ -171,12 +200,13 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     displayed_code = displayed_plan = next_retest = None
 
     def collection_mode():
-        return "pilot" if pretest.isChecked() else "formal"
+        return mode_tabs.tabData(mode_tabs.currentIndex())
 
     def switch_collection():
         nonlocal last_path
-        formal.setTitle(MODES[collection_mode()])
-        start.setText("开始预实验任务" if pretest.isChecked() else "开始正式任务")
+        start.setText(
+            "开始预实验任务" if collection_mode() == "pilot" else "开始正式任务"
+        )
         last_path = None
         latest.hide()
         notice.clear()
@@ -244,7 +274,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             root,
             code_field.text().strip(),
             dialog,
-            initial_mode="pilot" if pretest.isChecked() else "",
+            initial_mode="pilot" if collection_mode() == "pilot" else "",
         )
         update_preview()
 
@@ -453,7 +483,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             show_result(result, code, "quick")
 
     code_field.textChanged.connect(update_preview)
-    pretest.toggled.connect(switch_collection)
+    mode_tabs.currentChanged.connect(switch_collection)
     plan_choice.currentIndexChanged.connect(update_preview)
     direction_field.currentIndexChanged.connect(update_preview)
     development_toggle.toggled.connect(set_development_visible)

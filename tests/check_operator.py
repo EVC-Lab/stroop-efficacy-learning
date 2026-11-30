@@ -873,6 +873,7 @@ def verify_studio_dialogs(root):
                     panel = widget
                 assert widget is panel and not widget.isMinimized()
                 field = widget.findChild(QtWidgets.QLineEdit, "participant_code")
+                mode_tabs = widget.findChild(QtWidgets.QTabBar, "collection_mode_tabs")
                 quick_start = button(widget, "启动快跑")
                 result = widget.findChild(QtWidgets.QLabel, "session_result")
                 if action.startswith("formal_"):
@@ -896,9 +897,11 @@ def verify_studio_dialogs(root):
                         field.setText(formal_code)
 
                     if action == "formal_initial":
-                        assert not widget.findChild(
-                            QtWidgets.QCheckBox, "pretest_toggle"
-                        ).isChecked()
+                        assert [
+                            mode_tabs.tabText(i) for i in range(mode_tabs.count())
+                        ] == ["正式采集", "预实验"]
+                        assert mode_tabs.isVisible() and mode_tabs.currentIndex() == 0
+                        assert field.y() < mode_tabs.y() < formal_start.y()
                         toggle = widget.findChild(
                             QtWidgets.QToolButton, "development_toggle"
                         )
@@ -921,6 +924,12 @@ def verify_studio_dialogs(root):
                             and widget.height() < expanded_height
                         )
                         field.setText(formal_code.lower())
+                        QtTest.QTest.mouseClick(
+                            mode_tabs,
+                            QtCore.Qt.MouseButton.LeftButton,
+                            pos=mode_tabs.tabRect(0).center(),
+                        )
+                        assert field.text() == formal_code.lower()
                         assert (
                             "第 1 场" in progress_text() and "练习 1" in progress_text()
                         )
@@ -1007,13 +1016,28 @@ def verify_studio_dialogs(root):
                         )
                         action = None
                 elif action in {"pretest_on", "pretest_off"}:
-                    toggle = widget.findChild(QtWidgets.QCheckBox, "pretest_toggle")
-                    toggle.click()
+                    direction = widget.findChild(
+                        QtWidgets.QComboBox, "sequence_assignment"
+                    )
+                    direction.setCurrentIndex(direction.findData("正向"))
+                    if action == "pretest_on":
+                        app.setActiveWindow(widget)
+                        direction.setFocus()
+                        QtTest.QTest.keyClick(direction, QtCore.Qt.Key.Key_Tab)
+                        assert mode_tabs.hasFocus()
+                        QtTest.QTest.keyClick(mode_tabs, QtCore.Qt.Key.Key_Right)
+                    else:
+                        QtTest.QTest.mouseClick(
+                            mode_tabs,
+                            QtCore.Qt.MouseButton.LeftButton,
+                            pos=mode_tabs.tabRect(0).center(),
+                        )
                     assert not field.text()
+                    assert direction.currentData() == "自动"
                     field.setText(repair_code)
                     path = widget.findChild(QtWidgets.QLabel, "archive_path")
                     if action == "pretest_on":
-                        assert toggle.isChecked()
+                        assert mode_tabs.currentIndex() == 1
                         assert path.text() == str(root / "pilot" / repair_code)
                         quick_path = widget.findChild(
                             QtWidgets.QLabel, "development_archive_path"
@@ -1022,7 +1046,7 @@ def verify_studio_dialogs(root):
                         assert not button(widget, "开始预实验任务").isEnabled()
                         action = "练习"
                     else:
-                        assert not toggle.isChecked()
+                        assert mode_tabs.currentIndex() == 0
                         assert path.text() == str(root / "formal" / repair_code)
                         assert button(widget, "开始正式任务").isEnabled()
                         action = None
