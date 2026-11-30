@@ -236,6 +236,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         destination = root / mode if mode else root
         dev_path.setText(str(destination / code if code and mode else destination))
         progress = None
+        sequence = None
         if code is None:
             summary = "输入参与者编码后查看练习进度。"
         else:
@@ -246,7 +247,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             else:
                 direction = direction_field.currentData()
                 sequence = "B" if performance_first(code, direction) else "A"
-                summary = f"效能序列 {sequence}\n{progress.summary()}"
+                summary = f"效能序列 {sequence}\n{progress.summary(sequence=sequence)}"
         lines = summary.splitlines()
         for index, label in enumerate(progress_lines):
             label.setVisible(index < len(lines))
@@ -255,7 +256,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         practice.setEnabled(
             progress is not None and not progress.blocked_reason("prac1")
         )
-        start.setEnabled(progress is not None and not progress.blocked_reason("main"))
+        start.setEnabled(
+            progress is not None
+            and not progress.blocked_reason("main", sequence=sequence)
+        )
         QtCore.QTimer.singleShot(0, fit_content)
 
     def selected_info():
@@ -281,15 +285,14 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         stage = choose_practice(dialog, progress) if choose_stage else "main"
         if stage is None:
             return
-        reason = progress.blocked_reason(stage)
+        sequence = "B" if performance_first(code, info["漂移方向"]) else "A"
+        reason = progress.blocked_reason(stage, sequence=sequence)
         if reason:
             QtWidgets.QMessageBox.warning(dialog, "请核对练习进度", reason)
             return
         retry = None
         if stage == "main":
             retry = progress.main_entry()
-            direction = info["漂移方向"]
-            sequence = "B" if performance_first(code, direction) else "A"
             action, next_step = {
                 "confirmation": (
                     "确认进入正式任务",

@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 
-from stroop_efficacy.archive import MODES, participant_code
+from stroop_efficacy.archive import MODES, participant_code, performance_first
 from stroop_efficacy.device_check import check_devices
 from stroop_efficacy.experiment import SessionInterrupted, StroopEfficacyExp
 from stroop_efficacy.formal_progress import (
@@ -83,7 +83,9 @@ def start_session(info, mode, archive_root, *, plan=None, stage=None, retry=None
         request = FormalRun(plan, stage)
         with lock_formal_run(archive_root, code, request.plan):
             progress = formal_progress(archive_root, code, request.plan)
-            reason = progress.blocked_reason(request.stage)
+            direction = str(info.get("漂移方向", "自动")).strip()
+            sequence = "B" if performance_first(code, direction) else "A"
+            reason = progress.blocked_reason(request.stage, sequence=sequence)
             if reason:
                 return SessionResult("startup_failed", detail=reason)
             formal_run = request

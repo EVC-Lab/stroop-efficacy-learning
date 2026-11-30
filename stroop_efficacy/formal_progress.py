@@ -41,16 +41,31 @@ class FormalProgress:
     attempted: set = field(default_factory=set)
     recovery_needed: bool = False
     unplanned_runs: int = 0
+    confirmed_sequences: set[str] = field(default_factory=set)
 
-    def blocked_reason(self, stage):
+    def blocked_reason(self, stage, *, sequence=None):
         if self.completed["main"]:
             return "本计划场次的正式任务已完成。"
         if stage in ("prac1", "prac2") and "main" in self.attempted:
             return "本计划场次已进入正式任务，练习阶段已结束。"
         if stage in ("prac2", "main") and not self.completed["prac1"]:
             return "请先完成练习 1「颜色与按键」。"
-        if stage == "main" and not self.completed["prac2"]:
-            return "请先完成练习 2「判断字色」。"
+        if stage == "main":
+            if not self.completed["prac2"]:
+                return "请先完成练习 2「判断字色」。"
+            return self.sequence_conflict(sequence)
+        return ""
+
+    def sequence_conflict(self, sequence):
+        if len(self.confirmed_sequences) > 1:
+            return "该计划场次有不同序列的正式记录。请先在「查找场次」核对。"
+        if (
+            sequence
+            and self.confirmed_sequences
+            and sequence not in self.confirmed_sequences
+        ):
+            assigned = next(iter(self.confirmed_sequences))
+            return f"该计划场次已用序列 {assigned} 启动。请选择序列 {assigned} 后重跑。"
         return ""
 
     def main_entry(self):
@@ -58,7 +73,7 @@ class FormalProgress:
             return "retry_main" if "main" in self.attempted else "confirmation"
         return "retry_prac3" if "prac3" in self.attempted else "prac3"
 
-    def summary(self):
+    def summary(self, *, sequence=None):
         lines = []
         for stage, label in STAGE_LABELS.items():
             count = self.completed[stage]
@@ -79,6 +94,9 @@ class FormalProgress:
             next_step = "下一步：选择「开始正式任务」，进入第三轮练习。"
         else:
             next_step = "下一步：选择「开始正式任务」，进入正式任务确认页。"
+        conflict = self.sequence_conflict(sequence)
+        if conflict and not self.completed["main"]:
+            next_step = conflict
         if self.recovery_needed:
             lines.append("有记录使用上一份已校验快照，可在「查找场次」核对。")
         if self.unplanned_runs:
@@ -116,6 +134,8 @@ def formal_progress(root, code, plan):
                 progress.attempted.add("prac3")
             if entry.main_confirmed:
                 progress.attempted.add("main")
+                if entry.sequence:
+                    progress.confirmed_sequences.add(entry.sequence)
             if (
                 entry.verified_status == "completed"
                 and entry.third_completed

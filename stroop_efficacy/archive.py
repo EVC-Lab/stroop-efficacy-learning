@@ -65,6 +65,7 @@ class ArchiveEntry:
     third_completed: bool = False
     main_confirmed: bool = False
     verified_status: str = ""
+    sequence: str = ""
 
 
 def _version_label(meta):
@@ -86,6 +87,8 @@ def describe_session(directory, code, mode):
     status = meta.get("会话状态", "unverified")
     if not isinstance(status, str) or status not in STATUS:
         status = "unverified"
+    schedule = meta.get("正式调度")
+    sequence = schedule.get("来源序列") if isinstance(schedule, dict) else None
     return ArchiveEntry(
         code,
         mode,
@@ -102,6 +105,7 @@ def describe_session(directory, code, mode):
         meta.get("第三轮练习完成") is True,
         meta.get("正式任务已确认") is True,
         status,
+        sequence if sequence in ("A", "B") else "",
     )
 
 
