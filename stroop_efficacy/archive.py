@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from .session_data import read_session_snapshot
 
+RUN_MODES = ("formal", "quick")
+# 场次查询也识别旧版预测试目录。
 MODES = {"formal": "正式采集", "pilot": "预测试", "quick": "快跑"}
 FORMAL_RUN_STAGES = ("prac1", "prac2", "main")
 STATUS = {
@@ -30,6 +32,10 @@ PENDING_FORMAL_PREFIX = ".pending-formal-"
 RESERVED_CODES = {"CON", "PRN", "AUX", "NUL"} | {
     f"{prefix}{i}" for prefix in ("COM", "LPT") for i in range(1, 10)
 }
+
+
+def session_archive_root(root, *, pretest):
+    return root / "pretest" if pretest else root
 
 
 def participant_code(value):

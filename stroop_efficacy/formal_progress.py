@@ -32,6 +32,7 @@ class FormalRun:
     plan: int
     stage: str
     third_completed: bool = False
+    pretest: bool = False
 
     def __post_init__(self):
         if type(self.plan) is not int or self.plan < 1:

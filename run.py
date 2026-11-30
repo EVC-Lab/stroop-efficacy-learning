@@ -7,7 +7,12 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 
-from stroop_efficacy.archive import MODES, participant_code, performance_first
+from stroop_efficacy.archive import (
+    RUN_MODES,
+    participant_code,
+    performance_first,
+    session_archive_root,
+)
 from stroop_efficacy.device_check import check_devices
 from stroop_efficacy.experiment import SessionInterrupted, StroopEfficacyExp
 from stroop_efficacy.formal_progress import (
@@ -79,17 +84,26 @@ def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
 
 
 def start_session(
-    info, mode, archive_root, *, plan=None, stage=None, retry=None, new_plan=False
+    info,
+    mode,
+    archive_root,
+    *,
+    plan=None,
+    stage=None,
+    retry=None,
+    new_plan=False,
+    pretest=False,
 ):
     """登记页的启动入口。在打开实验窗前重新检查存档与前置条件。"""
-    if mode not in MODES:
+    if mode not in RUN_MODES:
         return SessionResult("startup_failed", detail="请选择有效的运行模式。")
     try:
         code = participant_code(info.get("被试编号", ""))
         info = {**info, "被试编号": code}
+        archive_root = session_archive_root(archive_root, pretest=pretest)
         if mode != "formal":
             return _start_registered(info, mode, archive_root)
-        request = FormalRun(plan, stage)
+        request = FormalRun(plan, stage, pretest=pretest)
         with lock_formal_run(archive_root, code, request.plan):
             participant = participant_progress(archive_root, code)
             if new_plan and (

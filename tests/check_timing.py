@@ -23,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run import ENTRYPOINT
 from stroop_efficacy import experiment as task
 from stroop_efficacy import session_data
+from stroop_efficacy.design import CFG, run_settings
+from stroop_efficacy.formal_progress import FormalRun
 
 
 class VirtualClock:
@@ -196,9 +198,7 @@ def check_formal_protocol(exp, color_keys):
         assert Counter(kinds) == {"efficacy": 36, "reward": 36}
         assert all(a != b for a, b in zip(kinds, kinds[1:]))
 
-    with patch.dict(
-        task.CFG, {"DEBUG_FAST": True, "N_INTERVALS": 12, "WINDOW_CHOICES": (1.0,)}
-    ):
+    with patch.object(exp, "settings", run_settings("quick")):
         exp.update_info(a_info)
         fast = exp.main_schedule
         assert fast.version.endswith("-fast")
@@ -282,7 +282,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 row["效能类型"] for row in exp.rows_intervals
             ]
             drawn_icons.reset_mock()
-            assert list(exp.yoke.buf) == list(task.CFG["YOKE_INIT_SCORES"])
+            assert list(exp.yoke.buf) == list(CFG["YOKE_INIT_SCORES"])
             assert exp.total_score == 0
 
             exp.run_main()
@@ -303,7 +303,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
         assert meta["正式调度"]["探测题"] == [
             {"区段": i + 1, "类型": k} for i, k in probe_events
         ]
-        history = deque(task.CFG["YOKE_INIT_SCORES"], maxlen=10)
+        history = deque(CFG["YOKE_INIT_SCORES"], maxlen=10)
         score_rng = random.Random(f"{info['被试编号']}-{group}:score")
         cumulative = 0
         for row, window, source in zip(main_rows, schedule.windows, schedule.sources):
@@ -405,7 +405,7 @@ def check_interval_interruptions(exp):
             if stage == "作答中" and n_targets == 2:
                 exp.timed_input.keyboard.queue("escape", onset + 0.075, released=True)
             else:
-                exp.timed_input.keyboard.queue(task.CFG["KEYS"][ink], onset + 0.12)
+                exp.timed_input.keyboard.queue(CFG["KEYS"][ink], onset + 0.12)
             return onset
 
         def feedback_draw(source):
@@ -465,7 +465,7 @@ def check_interval_interruptions(exp):
                 patch.object(exp.win, "flip", flip),
                 patch.object(exp, "session_status", "running"),
                 patch.object(exp, "finished_at", ""),
-                patch.dict(task.CFG, {"ISI_BETWEEN": 0.25}),
+                patch.dict(exp.settings, {"ISI_BETWEEN": 0.25}),
             ):
                 try:
                     exp.run_interval(36 + index, duration, "performance")
@@ -613,9 +613,12 @@ def check_ptb_clock(keyboard):
 def check_native_keyboard():
     """Observe a live PTB press and one tap released before either poll."""
     exp = task.StroopEfficacyExp(
-        {"被试编号": "QA-PTB", "漂移方向": "正向"}, entrypoint=ENTRYPOINT
+        {"被试编号": "QA-PTB", "漂移方向": "正向"},
+        entrypoint=ENTRYPOINT,
+        mode="formal",
+        formal_run=FormalRun(1, "main"),
     )
-    view = task.visual.TextStim(exp.win, font=task.CFG["FONT"], height=0.04)
+    view = task.visual.TextStim(exp.win, font=CFG["FONT"], height=0.04)
     exp.win.winHandle.set_caption("PsychoPy Studio PTB test")
     try:
         exp.timed_input.keyboard.clearEvents()
@@ -659,7 +662,10 @@ def check_native_keyboard():
 def run_intervals(args):
     if args.studio:
         exp = task.StroopEfficacyExp(
-            {"被试编号": "QA-TIMING", "漂移方向": "正向"}, entrypoint=ENTRYPOINT
+            {"被试编号": "QA-TIMING", "漂移方向": "正向"},
+            entrypoint=ENTRYPOINT,
+            mode="formal",
+            formal_run=FormalRun(1, "main"),
         )
         assert exp.timed_input.keyboard.getBackend() == "ptb"
         check_ptb_clock(exp.timed_input.keyboard)
@@ -686,15 +692,15 @@ def run_intervals(args):
                 {"被试编号": "QA-TIMING", "漂移方向": "正向"},
                 keyboard=ScriptedKeyboard(clock.getTime),
                 entrypoint=ENTRYPOINT,
+                mode="formal",
+                formal_run=FormalRun(1, "main"),
             )
 
     exp.timed_input.keyboard = ScriptedKeyboard(task.psylog.defaultClock.getTime)
     real_flip = window.flip
     real_draw = exp.word.draw
     real_feedback = exp._fb_interval
-    color_keys = {
-        tuple(task.CFG["COLOR_RGB"][ink]): k for ink, k in task.CFG["KEYS"].items()
-    }
+    color_keys = {tuple(CFG["COLOR_RGB"][ink]): k for ink, k in CFG["KEYS"].items()}
     pending_target = False
     first_on = None
     end = None
@@ -790,9 +796,9 @@ def run_intervals(args):
                 tolerance = max(2 * exp.frame_period, 0.025)
                 within_tolerance = (
                     -1e-9 <= feedback_delay <= tolerance
-                    and task.CFG["FB_DUR"] - 1e-9
+                    and CFG["FB_DUR"] - 1e-9
                     <= feedback_duration
-                    <= task.CFG["FB_DUR"] + tolerance
+                    <= CFG["FB_DUR"] + tolerance
                 )
                 if practice:
                     assert (
@@ -877,7 +883,7 @@ def main():
     if args.fullscreen and not (args.studio or args.ptb_keyboard):
         parser.error("--fullscreen requires --studio or --ptb-keyboard")
     if args.ptb_keyboard:
-        with patch.dict(task.CFG, {"FULLSCR": args.fullscreen}):
+        with patch.dict(CFG, {"FULLSCR": args.fullscreen}):
             check_native_keyboard()
         return
     if not math.isfinite(args.isi) or args.isi < 0:
@@ -898,7 +904,7 @@ def main():
         "FIX_CHOICES": (0.08,),
         "ISI_BETWEEN": args.isi,
     }
-    with patch.dict(task.CFG, settings):
+    with patch.dict(CFG, settings):
         if args.studio:
             results = run_intervals(args)
         else:

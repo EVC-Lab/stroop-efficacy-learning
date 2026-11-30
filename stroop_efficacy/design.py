@@ -34,7 +34,7 @@ CFG = {
     "BG_COLOR": rgb255(0, 0, 0),  # 纯黑背景
     "FONT": "Microsoft YaHei",  # 中文必须用中文字体（macOS 改 'PingFang SC'）
     "DEBUG_FAST": False,  # True = 缩短时长/区段数，仅用于跑通流程
-    "SKIP_PRACTICE": False,  # True = 跳过练习，仅供调试
+    "SKIP_PRACTICE": False,  # 保留旧版运行参数的摘要格式
     # ---------- 刺激材料与按键（沿用研究一的色词与映射）----------
     "KEYS": {"red": "d", "green": "f", "blue": "j", "yellow": "k"},
     "COLOR_RGB": {
@@ -72,8 +72,8 @@ CFG = {
 
 
 def run_settings(mode):
-    """为一次登记生成独立的参数，预测试使用完整流程。"""
-    settings = dict(CFG, DEBUG_FAST=mode == "quick", SKIP_PRACTICE=False)
+    """为一次登记生成独立的参数，快跑使用缩短的时长和区段数。"""
+    settings = dict(CFG, DEBUG_FAST=mode == "quick")
     if settings["DEBUG_FAST"]:
         settings.update(
             N_INTERVALS=12,

@@ -12,14 +12,14 @@ from psychopy import visual, core, event
 from psychopy import logging as psylog
 
 from .archive import (
-    MODES,
     PENDING_FORMAL_PREFIX,
+    RUN_MODES,
     describe_session,
     new_session_id,
     participant_code,
     performance_first,
 )
-from .design import CFG, YokeWindow, make_main_schedule, run_settings
+from .design import YokeWindow, make_main_schedule, run_settings
 from .session_data import (
     EXPORT_VERSION,
     code_version,
@@ -130,22 +130,20 @@ class StroopEfficacyExp:
         keyboard=None,
         *,
         entrypoint,
-        mode=None,
+        mode,
         archive_root=None,
         formal_run=None,
     ):
+        if mode not in RUN_MODES:
+            raise ValueError("无法识别运行模式。")
+        if (mode == "formal") != (formal_run is not None):
+            raise ValueError("仅正式采集需要指定场次和阶段。")
         self.outdir = None
         self.formal_run = formal_run
         self.main_confirmed = False
         self.session_id = new_session_id(formal_run.plan if formal_run else None)
-        self.mode = (
-            mode if mode is not None else ("quick" if CFG["DEBUG_FAST"] else "pilot")
-        )
-        if self.mode not in MODES:
-            raise ValueError("无法识别运行模式。")
-        self.settings = (
-            CFG if mode is None and self.mode == "pilot" else run_settings(self.mode)
-        )
+        self.mode = mode
+        self.settings = run_settings(mode)
         entrypoint = Path(entrypoint).resolve()
         from .runtime import bundled_build_info, default_archive_root
 
@@ -398,6 +396,7 @@ class StroopEfficacyExp:
                 for row in self.rows_intervals
             )
             meta.update(
+                预实验=self.formal_run.pretest,
                 计划采集场次=self.formal_run.plan,
                 采集阶段=self.formal_run.stage,
                 第三轮练习完成=(
@@ -998,7 +997,7 @@ class StroopEfficacyExp:
                 self.practice_free_window()
             # 继续已存档的场次时，正式刺激序列与第三轮是否刚完成无关。
             self.rng.seed(f"{self.subj}-{self.group}")
-        elif not self.settings.get("SKIP_PRACTICE", False):
+        else:
             self.practice_mapping()
             self.practice_color_word()
             self.practice_free_window()
