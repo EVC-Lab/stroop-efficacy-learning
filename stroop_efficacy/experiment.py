@@ -301,19 +301,22 @@ class StroopEfficacyExp:
         directory.mkdir(parents=True, exist_ok=False)
         return directory
 
-    def restore_published_formal_state(self):
-        """Use the committed snapshot if an exception followed its publication."""
+    def restore_published_formal_state(self) -> str | None:
+        """Restore the verified current state and distinguish a damaged archive."""
         directory = (
             Path(self.outdir) if self.outdir is not None else self._session_directory()
         )
+        if not directory.exists():
+            return None
+        self.outdir = directory
         entry = describe_session(directory, self.subj, self.mode)
         if entry.snapshot != "current" or entry.stage != self.formal_run.stage:
-            return
-        self.outdir = directory
+            return "unverified"
         self.main_confirmed |= entry.main_confirmed
         if entry.verified_status == "completed":
             self.session_status = entry.verified_status
             self.finished_at = entry.finished_at
+        return entry.verified_status
 
     def save(self, verbose=False):
         if self.outdir is None and self.formal_run is None:

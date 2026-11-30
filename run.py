@@ -34,6 +34,7 @@ def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
     exp = None
     detail = ""
     save_failed = False
+    verified_completion = False
     try:
         with ExitStack() as cleanup:
             cleanup.callback(keyboard.stop)
@@ -55,9 +56,14 @@ def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
         if exp is None:
             return SessionResult("startup_failed", detail=f"无法启动实验窗口。{detail}")
         try:
-            if formal_run is not None:
-                exp.restore_published_formal_state()
-            if formal_run is None or exp.session_status != "completed":
+            archive_status = (
+                exp.restore_published_formal_state() if formal_run is not None else None
+            )
+            verified_completion = archive_status == "completed"
+            if archive_status == "unverified":
+                save_failed = True
+                detail += "\n当前存档无法核验，已保留原始快照供核对。"
+            elif not verified_completion:
                 exp.finish("error")
         except (Exception, KeyboardInterrupt):
             save_failed = True
@@ -68,9 +74,7 @@ def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
                 (exp.outdir / "error.log").write_text(log, encoding="utf-8")
             except OSError:
                 traceback.print_exc()
-    status = exp.session_status
-    if detail and not (formal_run is not None and status == "completed"):
-        status = "error"
+    status = "error" if detail and not verified_completion else exp.session_status
     return SessionResult(status, exp.outdir, detail, save_failed)
 
 

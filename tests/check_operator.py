@@ -272,6 +272,9 @@ def verify_formal_protocol(root, keyboard):
         nonlocal review_requested, practice_three_screens
         if text.startswith("练习 3"):
             practice_three_screens += 1
+        if interrupt_at == "bad_final_snapshot" and text.startswith("实验结束"):
+            (exp.outdir / "meta.json").write_text("{", encoding="utf-8")
+            raise RuntimeError("QA end screen failure with invalid completed snapshot")
         if interrupt_at == "mapping" and text.startswith("练习 1"):
             exp.abort()
         if interrupt_at == "confirmation" and text.startswith("正式任务开始"):
@@ -412,7 +415,26 @@ def verify_formal_protocol(root, keyboard):
         assert progress().completed == {"prac1": 2, "prac2": 1, "prac3": 1, "main": 1}
         assert start("main", retry="retry_main").status == "startup_failed"
 
-    entries = archive.list_sessions(root, code)
+        interrupt_at = ""
+        assert start("prac1", plan=2).status == "completed"
+        assert start("prac2", plan=2).status == "completed"
+        interrupt_at = "bad_final_snapshot"
+        damaged_completion = start("main", plan=2)
+        assert damaged_completion.status == "error" and damaged_completion.save_failed
+        assert "无法核验" in damaged_completion.detail
+        assert (damaged_completion.path / "meta.json").read_text(
+            encoding="utf-8"
+        ) == "{"
+        assert (damaged_completion.path / "error.log").is_file()
+        entry = archive.describe_session(damaged_completion.path, code, "formal")
+        assert entry.snapshot == "previous" and entry.verified_status != "completed"
+        assert "最新进度待核对" in start("main", plan=2).detail
+
+    entries = [
+        entry
+        for entry in archive.list_sessions(root, code)
+        if entry.planned_session == 1
+    ]
     assert all(
         entry.planned_session == 1 and entry.session_id.startswith("p1-")
         for entry in entries
@@ -561,6 +583,31 @@ def verify_formal_archive_warnings(root):
     current.write_bytes(confirmed)
     assert "请选择序列 B" in progress(5).blocked_reason("main", sequence="A")
 
+    malformed_fields = (
+        {"采集阶段": "unknown"},
+        {"正式调度": {}},
+        {"正式调度": {"来源序列": "C"}},
+        {"正式任务已确认": False},
+        {"第三轮练习完成": "true"},
+    )
+    for plan, changes in enumerate(malformed_fields, start=6):
+        for stage in ("prac1", "prac2"):
+            record(plan, stage)
+        malformed, _ = record(plan, "main")
+        meta_path = malformed / "meta.json"
+        archived = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta_path.write_text(json.dumps({**archived, **changes}), encoding="utf-8")
+        entry = archive.describe_session(malformed, code, "formal")
+        assert entry.snapshot == "unreadable" and entry.planned_session == plan
+        assert "无法校验" in progress(plan).blocked_reason("main", sequence="A")
+        assert not progress(3).blocked_reason("main")
+        with patch.object(launcher, "open_timed_keyboard") as keyboard:
+            result = launcher.start_session(
+                info, "formal", root, plan=plan, stage="main"
+            )
+            assert result.status == "startup_failed" and "无法校验" in result.detail
+            keyboard.assert_not_called()
+
     unknown = subject / archive.new_session_id()
     unknown.mkdir()
     (unknown / "meta.json").write_text("{", encoding="utf-8")
@@ -655,6 +702,8 @@ def verify_studio_dialogs(root):
                 "会话状态": "completed",
                 "计划采集场次": kwargs["plan"],
                 "采集阶段": stage,
+                "第三轮练习完成": False,
+                "正式任务已确认": False,
             },
         )
         return launcher.SessionResult("completed", path)

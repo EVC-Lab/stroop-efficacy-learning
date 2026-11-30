@@ -7,7 +7,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .archive import describe_session, is_session_directory, participant_code
+from .archive import (
+    FORMAL_RUN_STAGES,
+    describe_session,
+    is_session_directory,
+    participant_code,
+)
 
 
 STAGE_LABELS = {
@@ -31,7 +36,7 @@ class FormalRun:
     def __post_init__(self):
         if type(self.plan) is not int or self.plan < 1:
             raise StageUnavailable("计划采集场次须为正整数。")
-        if self.stage not in ("prac1", "prac2", "main"):
+        if self.stage not in FORMAL_RUN_STAGES:
             raise StageUnavailable("请选择有效的正式采集阶段。")
 
 

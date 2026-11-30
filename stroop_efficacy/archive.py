@@ -10,6 +10,7 @@ from uuid import uuid4
 from .session_data import read_session_snapshot
 
 MODES = {"formal": "正式采集", "pilot": "预测试", "quick": "快跑"}
+FORMAL_RUN_STAGES = ("prac1", "prac2", "main")
 STATUS = {
     "running": "未完成",
     "completed": "已完成",
@@ -86,19 +87,50 @@ def _version_label(meta):
     return str(meta.get("版本") or "")
 
 
+def _sequence_label(meta):
+    schedule = meta.get("正式调度")
+    sequence = schedule.get("来源序列") if isinstance(schedule, dict) else None
+    return sequence if sequence in ("A", "B") else ""
+
+
+def _valid_formal_lifecycle(meta):
+    stage = meta.get("采集阶段")
+    status = meta.get("会话状态")
+    third_completed = meta.get("第三轮练习完成")
+    confirmed = meta.get("正式任务已确认")
+    if (
+        stage not in FORMAL_RUN_STAGES
+        or status not in ("running", "completed", "interrupted", "error")
+        or type(third_completed) is not bool
+        or type(confirmed) is not bool
+    ):
+        return False
+    if stage != "main":
+        return not (third_completed or confirmed)
+    if confirmed:
+        return third_completed and bool(_sequence_label(meta))
+    return status != "completed"
+
+
 def describe_session(directory, code, mode):
     encoded_plan = re.fullmatch(r"p([1-9][0-9]*)-[0-9a-f]{32}", directory.name)
     directory_plan = int(encoded_plan[1]) if mode == "formal" and encoded_plan else None
 
     def matches_archive(meta):
+        if (
+            meta.get("会话编号") != directory.name
+            or meta.get("被试编号") != code
+            or meta.get("运行模式") != mode
+        ):
+            return False
+        if mode != "formal" or (directory_plan is None and "计划采集场次" not in meta):
+            return True
         plan = meta.get("计划采集场次")
         return (
-            meta.get("会话编号") == directory.name
-            and meta.get("被试编号") == code
-            and meta.get("运行模式") == mode
-            and (
-                directory_plan is None or (type(plan) is int and plan == directory_plan)
-            )
+            type(plan) is int
+            and plan > 0
+            and (directory_plan is None or plan == directory_plan)
+            and _valid_formal_lifecycle(meta)
         )
 
     meta, recovered = read_session_snapshot(directory, matches_meta=matches_archive)
@@ -109,8 +141,6 @@ def describe_session(directory, code, mode):
     status = meta.get("会话状态", "unverified")
     if not isinstance(status, str) or status not in STATUS:
         status = "unverified"
-    schedule = meta.get("正式调度")
-    sequence = schedule.get("来源序列") if isinstance(schedule, dict) else None
     return ArchiveEntry(
         code,
         mode,
@@ -127,7 +157,7 @@ def describe_session(directory, code, mode):
         meta.get("第三轮练习完成") is True,
         meta.get("正式任务已确认") is True,
         status,
-        sequence if sequence in ("A", "B") else "",
+        _sequence_label(meta),
     )
 
 
