@@ -69,3 +69,7 @@ python tests/check_timing.py --ptb-keyboard --fullscreen
 可在 PsychoPy Studio 的 Python 环境运行 `python tests/check_operator.py --studio-ui`，使用合成数据复测登记、查询和重跑确认。
 
 迁入的研究一色词版本可从 [`v1.2`](https://gitee.com/evclab/stroop-efficacy-learning/tree/v1.2) 查阅。研究二水果版和原说明见 [`exp2-v1.0`](https://gitee.com/evclab/stroop-efficacy-learning/tree/exp2-v1.0)。
+
+## 许可
+
+本仓库代码采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，允许免费进行非商业用途的使用、修改和再分发，不授权商业用途。完整条款见 [LICENSE](LICENSE)。由于包含非商业限制，该许可不属于 OSI 定义的开源许可。
