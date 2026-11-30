@@ -6,12 +6,18 @@ from contextlib import ExitStack
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
-from uuid import uuid4
+from tempfile import TemporaryDirectory
 
 from psychopy import visual, core, event
 from psychopy import logging as psylog
 
-from .archive import MODES, participant_code, performance_first
+from .archive import (
+    MODES,
+    PENDING_FORMAL_PREFIX,
+    new_session_id,
+    participant_code,
+    performance_first,
+)
 from .design import CFG, YokeWindow, make_main_schedule, run_settings
 from .session_data import (
     EXPORT_VERSION,
@@ -130,7 +136,7 @@ class StroopEfficacyExp:
         self.outdir = None
         self.formal_run = formal_run
         self.main_confirmed = False
-        self.session_id = uuid4().hex
+        self.session_id = new_session_id(formal_run.plan if formal_run else None)
         self.mode = (
             mode if mode is not None else ("quick" if CFG["DEBUG_FAST"] else "pilot")
         )
@@ -292,7 +298,7 @@ class StroopEfficacyExp:
         return directory
 
     def save(self, verbose=False):
-        if self.outdir is None:
+        if self.outdir is None and self.formal_run is None:
             self.outdir = self._make_outdir()
         trials = self.rows_trials
         orphan_trials = []
@@ -397,7 +403,19 @@ class StroopEfficacyExp:
             ("trials.csv", trials),
             ("probes.csv", self.rows_probes),
         )
-        write_snapshot(self.outdir, tables, meta)
+        if self.outdir is None:
+            # Publish a formal attempt only after its first snapshot has been written.
+            parent = self.archive_root / self.mode / self.subj
+            parent.mkdir(parents=True, exist_ok=True)
+            destination = parent / self.session_id
+            with TemporaryDirectory(
+                prefix=PENDING_FORMAL_PREFIX, dir=parent
+            ) as staging:
+                write_snapshot(staging, tables, meta)
+                Path(staging).rename(destination)
+            self.outdir = destination
+        else:
+            write_snapshot(self.outdir, tables, meta)
         if verbose:
             print("\n数据已保存到：", self.outdir)
 

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .archive import describe_session, participant_code
+from .archive import describe_session, is_session_directory, participant_code
 
 
 STAGE_LABELS = {
@@ -40,10 +40,22 @@ class FormalProgress:
     completed: Counter = field(default_factory=Counter)
     attempted: set = field(default_factory=set)
     recovery_needed: bool = False
+    unreadable_plan: bool = False
+    unreadable_unassigned: bool = False
     unplanned_runs: int = 0
     confirmed_sequences: set[str] = field(default_factory=set)
 
+    def archive_problem(self):
+        if self.unreadable_plan:
+            return "该计划场次有无法校验的存档。请先在「查找场次」核对。"
+        if self.unreadable_unassigned:
+            return "有正式存档无法校验，且场次未知。请先在「查找场次」核对。"
+        return ""
+
     def blocked_reason(self, stage, *, sequence=None):
+        archive_problem = self.archive_problem()
+        if archive_problem:
+            return archive_problem
         if self.completed["main"]:
             return "本计划场次的正式任务已完成。"
         if stage in ("prac1", "prac2") and "main" in self.attempted:
@@ -94,9 +106,14 @@ class FormalProgress:
             next_step = "下一步：选择「开始正式任务」，进入第三轮练习。"
         else:
             next_step = "下一步：选择「开始正式任务」，进入正式任务确认页。"
-        conflict = self.sequence_conflict(sequence)
-        if conflict and not self.completed["main"]:
+        conflict = self.sequence_conflict(None if self.completed["main"] else sequence)
+        if conflict:
             next_step = conflict
+        archive_problem = self.archive_problem()
+        if archive_problem:
+            if conflict:
+                lines.append(conflict)
+            next_step = archive_problem
         if self.recovery_needed:
             lines.append("有记录使用上一份已校验快照，可在「查找场次」核对。")
         if self.unplanned_runs:
@@ -114,10 +131,16 @@ def formal_progress(root, code, plan):
     if not directory.exists():
         return progress
     for path in directory.iterdir():
-        if not path.is_dir():
+        if not is_session_directory(path):
             continue
         entry = describe_session(path, normalized, "formal")
-        if entry.planned_session is None and entry.snapshot in ("current", "previous"):
+        if entry.snapshot == "unreadable":
+            if entry.planned_session is None:
+                progress.unreadable_unassigned = True
+            elif entry.planned_session == plan:
+                progress.unreadable_plan = True
+            continue
+        if entry.planned_session is None:
             progress.unplanned_runs += 1
         if entry.planned_session != plan:
             continue

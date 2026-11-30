@@ -211,17 +211,19 @@ def checked_snapshot(read_file):
         return None
 
 
-def read_session_snapshot(directory):
-    """先查当前快照，校验失败时查上一份已保存快照。"""
+def read_session_snapshot(directory, *, matches_meta=None):
+    """先查当前快照，校验或身份核对失败时查上一份。"""
     current = checked_snapshot(lambda name: (directory / name).read_bytes())
-    if current:
+    if current and (matches_meta is None or matches_meta(current[0])):
         return current[0], False
     try:
         with ZipFile(directory / RECOVERY_FILE) as archive:
             previous = checked_snapshot(archive.read)
     except (OSError, BadZipFile):
         previous = None
-    return (previous[0], True) if previous else (None, False)
+    if previous and (matches_meta is None or matches_meta(previous[0])):
+        return previous[0], True
+    return None, False
 
 
 def write_snapshot(outdir, tables, meta):

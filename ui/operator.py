@@ -110,7 +110,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     progress_layout = QtWidgets.QVBoxLayout(progress_widget)
     progress_layout.setContentsMargins(0, 0, 0, 0)
     progress_layout.setSpacing(2)
-    progress_lines = [plain_label("") for _ in range(len(STAGE_LABELS) + 4)]
+    progress_lines = [plain_label("") for _ in range(len(STAGE_LABELS) + 5)]
     for line in progress_lines:
         line.setWordWrap(False)
         progress_layout.addWidget(line)

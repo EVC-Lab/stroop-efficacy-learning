@@ -77,11 +77,12 @@ def browse_sessions(root, initial_code, parent):
             location.setText("没有匹配场次")
             return
         entry = entries[row]
-        plan = (
-            f"计划采集场次  {entry.planned_session} · {STAGE_LABELS.get(entry.stage, entry.stage)}\n"
-            if entry.planned_session is not None
-            else ""
-        )
+        plan = ""
+        if entry.planned_session is not None:
+            plan = f"计划采集场次  {entry.planned_session}"
+            if entry.stage:
+                plan += f" · {STAGE_LABELS.get(entry.stage, entry.stage)}"
+            plan += "\n"
         location.setText(
             f"会话编号  {entry.session_id}\n"
             f"{plan}"

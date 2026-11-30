@@ -296,6 +296,8 @@ def verify_formal_protocol(root, keyboard):
         return interval_runner(exp, idx, window, eff_type, phase, practice_yoke)
 
     def snapshot(outdir, tables, meta):
+        if interrupt_at == "first_save":
+            raise OSError("QA first save failure")
         if interrupt_at == "save" and meta["会话状态"] == "completed":
             raise OSError("QA completion save failure")
         original_save(outdir, tables, meta)
@@ -323,6 +325,14 @@ def verify_formal_protocol(root, keyboard):
         with lock_formal_run(root, code, 1):
             assert "另一个窗口" in start("prac1").detail
         opened.assert_not_called()
+
+        interrupt_at = "first_save"
+        unsaved = start("prac1")
+        assert (
+            unsaved.status == "error" and unsaved.save_failed and unsaved.path is None
+        )
+        assert not archive.list_sessions(root, code)
+        assert not progress().blocked_reason("prac1")
 
         interrupt_at = "mapping"
         assert start("prac1").status == "interrupted"
@@ -381,7 +391,10 @@ def verify_formal_protocol(root, keyboard):
         assert start("main", retry="retry_main").status == "startup_failed"
 
     entries = archive.list_sessions(root, code)
-    assert all(entry.planned_session == 1 for entry in entries)
+    assert all(
+        entry.planned_session == 1 and entry.session_id.startswith("p1-")
+        for entry in entries
+    )
     assert len({entry.session_id for entry in entries}) == len(entries)
     meta, recovered = read_session_snapshot(final.path)
     assert not recovered and meta["正式任务已确认"] and meta["第三轮练习完成"]
@@ -428,6 +441,89 @@ def verify_snapshot_states(root):
     (path / ".previous.zip").unlink()
     unreadable = archive.describe_session(path, code, "pilot")
     assert unreadable.snapshot == "unreadable" and not unreadable.version
+
+
+def verify_formal_archive_warnings(root):
+    code = "QA-ARCHIVE-02"
+    info = {**INFO, "被试编号": code}
+    subject = root / "formal" / code
+    tables = [(name, []) for name in TABLE_FIELDS]
+
+    def record(plan, stage, *, sequence="B", status="completed", old_id=False):
+        path = subject / archive.new_session_id(None if old_id else plan)
+        path.mkdir(parents=True)
+        meta = {
+            "会话编号": path.name,
+            "被试编号": code,
+            "运行模式": "formal",
+            "会话状态": status,
+            "计划采集场次": plan,
+            "采集阶段": stage,
+            "第三轮练习完成": stage == "main",
+            "正式任务已确认": stage == "main",
+            "正式调度": {"来源序列": sequence},
+        }
+        write_snapshot(path, tables, meta)
+        return path, meta
+
+    def progress(plan):
+        return formal_progress(root, code, plan)
+
+    for plan in (1, 2, 3):
+        for stage in ("prac1", "prac2"):
+            record(plan, stage, old_id=True)
+
+    record(1, "main")
+    assert "正式任务 · 已完成" in progress(1).summary(sequence="A")
+    assert "请选择序列" not in progress(1).summary(sequence="A")
+    record(1, "main", sequence="A", status="interrupted")
+    conflict = progress(1).summary(sequence="B")
+    assert "正式任务 · 已完成" in conflict and "有不同序列的正式记录" in conflict
+    assert progress(1).blocked_reason("main", sequence="B")
+
+    damaged, damaged_meta = record(2, "main")
+    write_snapshot(damaged, tables, damaged_meta)  # Preserve a valid previous snapshot.
+    (damaged / "trials.csv").write_text("damaged", encoding="utf-8")
+    assert archive.describe_session(damaged, code, "formal").snapshot == "previous"
+    assert progress(2).completed["main"] and progress(2).recovery_needed
+    backup = damaged / ".previous.zip"
+    good_backup = backup.read_bytes()
+    backup.write_bytes(b"damaged")
+    entry = archive.describe_session(damaged, code, "formal")
+    assert entry.snapshot == "unreadable" and entry.planned_session == 2
+    affected = progress(2)
+    assert not affected.completed["main"] and affected.unreadable_plan
+    assert "该计划场次有无法校验的存档" in affected.summary()
+    assert not progress(3).blocked_reason("main")
+
+    # A plan copied into meta.json cannot move a run to a different planned session.
+    unrelated, _ = record(4, "main")
+    meta_file = unrelated / "meta.json"
+    checked_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    checked_meta["计划采集场次"] = 3
+    meta_file.write_text(json.dumps(checked_meta), encoding="utf-8")
+    entry = archive.describe_session(unrelated, code, "formal")
+    assert entry.planned_session == 4 and entry.snapshot == "unreadable"
+    assert progress(4).unreadable_plan and not progress(3).blocked_reason("main")
+
+    pending = subject / f"{archive.PENDING_FORMAL_PREFIX}qa"
+    pending.mkdir()
+    assert all(entry.path != pending for entry in archive.list_sessions(root, code))
+    assert not progress(3).blocked_reason("main")
+
+    with patch.object(launcher, "open_timed_keyboard") as keyboard:
+        result = launcher.start_session(info, "formal", root, plan=2, stage="main")
+        assert result.status == "startup_failed" and "无法校验" in result.detail
+        keyboard.assert_not_called()
+
+    backup.write_bytes(good_backup)
+    assert progress(2).completed["main"] and not progress(2).unreadable_plan
+
+    unknown = subject / archive.new_session_id()
+    unknown.mkdir()
+    (unknown / "meta.json").write_text("{", encoding="utf-8")
+    assert "场次未知" in progress(3).blocked_reason("main")
+    assert not formal_progress(root, "QA-OTHER", 3).blocked_reason("prac1")
 
 
 def verify_startup_checks(root):
@@ -743,6 +839,7 @@ if __name__ == "__main__":
         root = Path(directory)
         verify_archive(root)
         verify_snapshot_states(root)
+        verify_formal_archive_warnings(root)
         verify_startup_checks(root)
         if arguments.studio_ui:
             verify_studio_dialogs(root)

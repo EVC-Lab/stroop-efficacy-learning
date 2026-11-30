@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from .session_data import read_session_snapshot
 
@@ -24,6 +25,7 @@ SNAPSHOT_STATUS = {
     "unreadable": "无可校验快照",
     "legacy": "旧版未提供校验信息",
 }
+PENDING_FORMAL_PREFIX = ".pending-formal-"
 RESERVED_CODES = {"CON", "PRN", "AUX", "NUL"} | {
     f"{prefix}{i}" for prefix in ("COM", "LPT") for i in range(1, 10)
 }
@@ -39,6 +41,15 @@ def participant_code(value):
             "编码须以字母或数字开头，使用 1–32 位字母、数字、连字符或下划线。"
         )
     return code.upper()
+
+
+def new_session_id(plan=None):
+    suffix = uuid4().hex
+    return suffix if plan is None else f"p{plan}-{suffix}"
+
+
+def is_session_directory(path):
+    return not path.name.startswith(PENDING_FORMAL_PREFIX) and path.is_dir()
 
 
 def performance_first(code, direction="自动"):
@@ -76,14 +87,25 @@ def _version_label(meta):
 
 
 def describe_session(directory, code, mode):
-    meta, recovered = read_session_snapshot(directory)
+    encoded_plan = re.fullmatch(r"p([1-9][0-9]*)-[0-9a-f]{32}", directory.name)
+    directory_plan = int(encoded_plan[1]) if mode == "formal" and encoded_plan else None
+
+    def matches_archive(meta):
+        plan = meta.get("计划采集场次")
+        return (
+            meta.get("会话编号") == directory.name
+            and meta.get("被试编号") == code
+            and meta.get("运行模式") == mode
+            and (
+                directory_plan is None or (type(plan) is int and plan == directory_plan)
+            )
+        )
+
+    meta, recovered = read_session_snapshot(directory, matches_meta=matches_archive)
     meta = meta or {}
-    if (
-        meta.get("会话编号") != directory.name
-        or meta.get("被试编号") != code
-        or meta.get("运行模式") != mode
-    ):
-        meta, recovered = {}, False
+    meta_plan = meta.get("计划采集场次")
+    if type(meta_plan) is not int or meta_plan < 1:
+        meta_plan = None
     status = meta.get("会话状态", "unverified")
     if not isinstance(status, str) or status not in STATUS:
         status = "unverified"
@@ -100,7 +122,7 @@ def describe_session(directory, code, mode):
         directory,
         "previous" if recovered else ("current" if meta else "unreadable"),
         _version_label(meta),
-        meta.get("计划采集场次") if type(meta.get("计划采集场次")) is int else None,
+        directory_plan if directory_plan is not None else meta_plan,
         str(meta.get("采集阶段") or ""),
         meta.get("第三轮练习完成") is True,
         meta.get("正式任务已确认") is True,
@@ -127,7 +149,7 @@ def list_sessions(root, code=""):
                     entries.extend(
                         describe_session(path, subject.name, mode)
                         for path in subject.iterdir()
-                        if path.is_dir()
+                        if is_session_directory(path)
                     )
         else:
             try:
