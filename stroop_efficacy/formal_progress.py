@@ -1,0 +1,143 @@
+"""正式采集前置条件、归档进度与同一计划场次的运行锁。"""
+
+import errno
+import os
+from collections import Counter
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .archive import describe_session, participant_code
+
+
+STAGE_LABELS = {
+    "prac1": "颜色与按键",
+    "prac2": "判断字色",
+    "prac3": "连续作答与来源反馈",
+    "main": "正式任务",
+}
+
+
+class StageUnavailable(ValueError):
+    """登记信息或已保存进度不允许启动所选阶段。"""
+
+
+@dataclass(frozen=True)
+class FormalRun:
+    plan: int
+    stage: str
+    third_completed: bool = False
+
+    def __post_init__(self):
+        if type(self.plan) is not int or self.plan < 1:
+            raise StageUnavailable("计划采集场次须为正整数。")
+        if self.stage not in ("prac1", "prac2", "main"):
+            raise StageUnavailable("请选择有效的正式采集阶段。")
+
+
+@dataclass
+class FormalProgress:
+    completed: Counter = field(default_factory=Counter)
+    attempted: set = field(default_factory=set)
+    recovery_needed: bool = False
+
+    def blocked_reason(self, stage):
+        if self.completed["main"]:
+            return "本计划场次的正式任务已完成。"
+        if stage in ("prac1", "prac2") and "main" in self.attempted:
+            return "本计划场次已进入正式任务，练习阶段已结束。"
+        if stage in ("prac2", "main") and not self.completed["prac1"]:
+            return "请先完成练习 1「颜色与按键」。"
+        if stage == "main" and not self.completed["prac2"]:
+            return "请先完成练习 2「判断字色」。"
+        return ""
+
+    def main_entry(self):
+        if self.completed["prac3"]:
+            return "retry_main" if "main" in self.attempted else "confirmation"
+        return "retry_prac3" if "prac3" in self.attempted else "prac3"
+
+    def summary(self):
+        lines = []
+        for stage, label in STAGE_LABELS.items():
+            count = self.completed[stage]
+            if stage in ("prac1", "prac2"):
+                state = f"已完成 {count} 次" if count else "尚未完成"
+            else:
+                state = "已完成" if count else "尚未完成"
+            if not count and stage in self.attempted:
+                state = "有未完成记录"
+            lines.append(f"{label} · {state}")
+        if self.completed["main"]:
+            next_step = self.blocked_reason("main")
+        elif not self.completed["prac1"]:
+            next_step = "下一步：练习 1「颜色与按键」。"
+        elif not self.completed["prac2"]:
+            next_step = "下一步：练习 2「判断字色」。"
+        elif not self.completed["prac3"]:
+            next_step = "下一步：选择「开始正式任务」，进入第三轮练习。"
+        else:
+            next_step = "下一步：选择「开始正式任务」，进入正式任务确认页。"
+        if self.recovery_needed:
+            lines.append("有记录使用上一份已校验快照，可在「查找场次」核对。")
+        return "\n".join([*lines, next_step])
+
+
+def formal_progress(root, code, plan):
+    """读取既有归档。只有校验通过的快照能推进阶段。"""
+    progress = FormalProgress()
+    normalized = participant_code(code)
+    directory = Path(root) / "formal" / normalized
+    if not directory.exists():
+        return progress
+    for path in directory.iterdir():
+        if not path.is_dir():
+            continue
+        entry = describe_session(path, normalized, "formal")
+        if entry.planned_session != plan:
+            continue
+        if entry.snapshot == "previous":
+            progress.recovery_needed = True
+        if entry.stage in ("prac1", "prac2"):
+            progress.attempted.add(entry.stage)
+            if entry.verified_status == "completed":
+                progress.completed[entry.stage] += 1
+        elif entry.stage == "main":
+            if entry.third_completed:
+                progress.completed["prac3"] = 1
+            elif not entry.main_confirmed:
+                progress.attempted.add("prac3")
+            if entry.main_confirmed:
+                progress.attempted.add("main")
+            if (
+                entry.verified_status == "completed"
+                and entry.third_completed
+                and entry.main_confirmed
+            ):
+                progress.completed["main"] = 1
+    return progress
+
+
+@contextmanager
+def lock_formal_run(root, code, plan):
+    """由操作系统持锁，窗口退出或进程中止时随文件关闭释放。"""
+    directory = Path(root) / ".formal-locks" / participant_code(code)
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / f"{plan}.lock").open("a+b") as lock:
+        lock.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+                raise StageUnavailable(
+                    "该被试的计划场次正在另一个窗口中运行。"
+                ) from exc
+            raise
+        yield

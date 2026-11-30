@@ -14,6 +14,7 @@ from check_timing import ScriptedKeyboard, VirtualClock, VirtualStim  # noqa: E4
 from stroop_efficacy import archive  # noqa: E402
 from stroop_efficacy import experiment as task  # noqa: E402
 from stroop_efficacy.design import run_settings  # noqa: E402
+from stroop_efficacy.formal_progress import formal_progress, lock_formal_run  # noqa: E402
 from stroop_efficacy.session_data import (  # noqa: E402
     TABLE_FIELDS,
     read_session_snapshot,
@@ -61,6 +62,7 @@ def verify_archive(root):
 
     def window_factory(**settings):
         window_sizes.append(settings["fullscr"])
+        opened_at = clock.getTime()
         probe = False
 
         def mouse_visible(visible):
@@ -70,7 +72,7 @@ def verify_archive(root):
         def flip():
             nonlocal probe
             when = clock.flip()
-            assert when < 420, "Synthetic operator run did not exit"
+            assert when - opened_at < 1800, "Synthetic operator run did not exit"
             if probe:
                 probe = False
                 keyboard.queue("right", clock.getTime() + 0.04)
@@ -183,8 +185,9 @@ def verify_archive(root):
             assert result.status == "startup_failed" and result.path is None
             assert "window setup failed" in result.detail
             stop_keyboard.assert_called_once()
-    assert window_sizes == [False, False, True, True, True, False, True, True, True]
-    assert len(closed_windows) == 9
+        assert window_sizes == [False, False, True, True, True, False, True, True, True]
+        assert len(closed_windows) == 9
+        verify_formal_protocol(root / "formal-check", keyboard)
     assert all(not stim.autoDraw for stim in startup_messages)
     (end_failure,) = archive.list_sessions(root, end_failure_code)
     assert end_failure.status == "error" and end_failure.completed == 12
@@ -254,6 +257,137 @@ def verify_archive(root):
     ]
 
 
+def verify_formal_protocol(root, keyboard):
+    """Exercise archive checkpoints and gates through the same launcher as Qt."""
+    code = "QA-STAGE-02"
+    info = {**INFO, "被试编号": code.lower()}
+    interrupt_at = ""
+    interval_runner = task.StroopEfficacyExp.run_interval
+    original_save = task.write_snapshot
+    formal_starts = 0
+    review_requested = False
+    practice_three_screens = 0
+
+    def wait_space(exp, text, **kwargs):
+        nonlocal review_requested, practice_three_screens
+        if text.startswith("练习 3"):
+            practice_three_screens += 1
+        if interrupt_at == "mapping" and text.startswith("练习 1"):
+            exp.abort()
+        if interrupt_at == "confirmation" and text.startswith("正式任务开始"):
+            if not review_requested:
+                assert "i" in kwargs["keys"]
+                review_requested = True
+                return "i"
+            exp.abort()
+        return "space"
+
+    def run_interval(exp, idx, window, eff_type, phase="main", practice_yoke=None):
+        nonlocal formal_starts
+        if phase == "prac3" and idx == 1 and interrupt_at == "third":
+            exp.abort()
+        if phase == "main" and idx == 0:
+            formal_starts += 1
+            assert exp.total_score == 0 and list(exp.yoke.buf) == list(
+                task.CFG["YOKE_INIT_SCORES"]
+            )
+            if interrupt_at == "confirmed":
+                exp.abort()
+        return interval_runner(exp, idx, window, eff_type, phase, practice_yoke)
+
+    def snapshot(outdir, tables, meta):
+        if interrupt_at == "save" and meta["会话状态"] == "completed":
+            raise OSError("QA completion save failure")
+        original_save(outdir, tables, meta)
+
+    def start(stage, *, plan=1, retry=None):
+        return launcher.start_session(
+            info, "formal", root, plan=plan, stage=stage, retry=retry
+        )
+
+    def progress(plan=1):
+        return formal_progress(root, code, plan)
+
+    with (
+        patch.object(launcher, "open_timed_keyboard", return_value=keyboard) as opened,
+        patch.object(task.StroopEfficacyExp, "wait_space", wait_space),
+        patch.object(task.StroopEfficacyExp, "run_interval", run_interval),
+        patch.object(task, "write_snapshot", snapshot),
+    ):
+        assert start("prac2").status == start("main").status == "startup_failed"
+        with lock_formal_run(root, code, 1):
+            assert "另一个窗口" in start("prac1").detail
+        opened.assert_not_called()
+
+        interrupt_at = "mapping"
+        assert start("prac1").status == "interrupted"
+        assert start("prac2").status == "startup_failed"
+        interrupt_at = ""
+        assert start("prac1").status == "completed"
+        assert start("prac1").status == "completed"
+        interrupt_at = "mapping"
+        assert start("prac1").status == "interrupted"
+        assert progress().completed["prac1"] == 2
+        assert progress(2).completed["prac1"] == 0
+        assert formal_progress(root, "QA-OTHER", 1).completed["prac1"] == 0
+        assert start("prac2", plan=2).status == "startup_failed"
+
+        interrupt_at = "save"
+        failed = start("prac2")
+        assert (
+            failed.status == "error" and "QA completion save failure" in failed.detail
+        )
+        assert progress().completed["prac2"] == 0
+        assert start("main").status == "startup_failed"
+        interrupt_at = ""
+        assert start("prac2").status == "completed"
+
+        interrupt_at = "third"
+        partial = start("main")
+        assert partial.status == "interrupted"
+        meta, recovered = read_session_snapshot(partial.path)
+        assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 1
+        assert not meta["第三轮练习完成"] and not meta["正式任务已确认"]
+        assert progress().main_entry() == "retry_prac3"
+        assert start("main").status == "startup_failed"
+
+        interrupt_at = "confirmation"
+        before_main = start("main", retry="retry_prac3")
+        assert before_main.status == "interrupted"
+        meta, recovered = read_session_snapshot(before_main.path)
+        assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 4
+        assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
+        assert progress().main_entry() == "confirmation" and formal_starts == 0
+        assert review_requested and practice_three_screens == 3
+
+        interrupt_at = "confirmed"
+        after_confirm = start("main")
+        assert after_confirm.status == "interrupted"
+        assert progress().main_entry() == "retry_main" and formal_starts == 1
+        assert start("prac1").status == start("main").status == "startup_failed"
+        interrupt_at = ""
+        final = start("main", retry="retry_main")
+        assert final.status == "completed" and formal_starts == 2
+        assert progress().completed == {"prac1": 2, "prac2": 1, "prac3": 1, "main": 1}
+        assert start("main", retry="retry_main").status == "startup_failed"
+
+    entries = archive.list_sessions(root, code)
+    assert all(entry.planned_session == 1 for entry in entries)
+    assert len({entry.session_id for entry in entries}) == len(entries)
+    meta, recovered = read_session_snapshot(final.path)
+    assert not recovered and meta["正式任务已确认"] and meta["第三轮练习完成"]
+    assert meta["完整区段数"] == meta["数据表"]["intervals.csv"]["行数"] == 288
+    assert meta["正式调度"]["来源序列"] == "B"
+    assert len(meta["正式调度"]["探测题"]) == 72
+    meta, recovered = read_session_snapshot(after_confirm.path)
+    assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 0
+
+    assert not formal_progress(root.parent, CODE, 1).completed
+    print(
+        "Formal stage gates, archive reload, retries, and the 288-interval run passed."
+    )
+
+
 def verify_snapshot_states(root):
     code = "QA-SNAPSHOT-STATES"
     path = root / "pilot" / code / "qa-snapshot"
@@ -304,7 +438,7 @@ def verify_startup_checks(root):
 
 def verify_studio_dialogs(root):
     """在真实 Qt 事件循环中验证同一窗口连续开场、失败后重试与关闭。"""
-    from PyQt6 import QtCore, QtTest, QtWidgets
+    from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
     operator_ui.ensureQtApp()
     app = QtWidgets.QApplication.instance()
@@ -319,8 +453,15 @@ def verify_studio_dialogs(root):
             launcher.SessionResult("completed", completed.path),
         ]
     )
+    formal_code = "QA-UI-FORMAL-02"
     actions = iter(
         [
+            ("实验员登记", "formal_initial"),
+            ("选择练习", "mapping_only"),
+            ("实验员登记", "formal_second"),
+            ("选择练习", "判断字色"),
+            ("实验员登记", "formal_ready"),
+            ("确认正式采集", "返回修改"),
             ("实验员登记", "invalid"),
             ("请核对参与者编码", "OK"),
             ("实验员登记", "device"),
@@ -344,9 +485,30 @@ def verify_studio_dialogs(root):
     launches = []
     panel = None
 
-    def start_session(info, mode):
-        launches.append((info, mode))
-        return next(cases)
+    formal_launches = []
+
+    def start_session(info, mode, **kwargs):
+        if mode != "formal":
+            assert not kwargs
+            launches.append((info, mode))
+            return next(cases)
+        formal_launches.append((info, kwargs))
+        stage = kwargs["stage"]
+        path = root / mode / formal_code / f"qa-{stage}"
+        path.mkdir(parents=True)
+        write_snapshot(
+            path,
+            [(name, []) for name in TABLE_FIELDS],
+            {
+                "会话编号": path.name,
+                "被试编号": formal_code,
+                "运行模式": mode,
+                "会话状态": "completed",
+                "计划采集场次": kwargs["plan"],
+                "采集阶段": stage,
+            },
+        )
+        return launcher.SessionResult("completed", path)
 
     def button(widget, text):
         return next(
@@ -374,7 +536,46 @@ def verify_studio_dialogs(root):
                 field = widget.findChild(QtWidgets.QLineEdit, "participant_code")
                 mode = widget.findChild(QtWidgets.QComboBox, "run_mode")
                 result = widget.findChild(QtWidgets.QLabel, "session_result")
-                if action == "invalid":
+                if action.startswith("formal_"):
+                    plan = widget.findChild(QtWidgets.QSpinBox, "planned_session")
+                    stage_view = widget.findChild(QtWidgets.QWidget, "formal_progress")
+                    formal_start = button(widget, "开始正式任务")
+
+                    def progress_text():
+                        return "\n".join(
+                            label.text()
+                            for label in stage_view.findChildren(QtWidgets.QLabel)
+                            if not label.isHidden()
+                        )
+
+                    if action == "formal_initial":
+                        assert plan.value() == 1
+                        field.setText(formal_code.lower())
+                        plan.setValue(2)
+                        assert (
+                            "练习 1" in progress_text() and not formal_start.isEnabled()
+                        )
+                    elif action == "formal_second":
+                        assert "颜色与按键 · 已完成 1 次" in progress_text()
+                        assert not formal_start.isEnabled()
+                    else:
+                        assert formal_start.isEnabled()
+                        assert "判断字色 · 已完成 1 次" in progress_text()
+                        plan.setValue(1)
+                        assert not formal_start.isEnabled()
+                        plan.setValue(2)
+                        field.setText("QA-OTHER")
+                        assert not formal_start.isEnabled()
+                        field.setText(formal_code)
+                        assert formal_start.isEnabled()
+                    action = "开始正式任务" if action == "formal_ready" else "练习"
+                elif action == "invalid":
+                    assert button(widget, "练习").isVisible()
+                    field.clear()
+                    assert not button(widget, "开始正式任务").isEnabled()
+                    assert not mode.isVisible()
+                    widget.findChild(QtGui.QAction, "development_toggle").trigger()
+                    assert mode.isVisible()
                     field.setText("A/B")
                     action = "核对并启动"
                 elif action == "device":
@@ -382,7 +583,9 @@ def verify_studio_dialogs(root):
                 elif action == "history":
                     field.setText(CODE.lower())
                     mode.setCurrentIndex(mode.findData("quick"))
-                    path = widget.findChild(QtWidgets.QLabel, "archive_path")
+                    path = widget.findChild(
+                        QtWidgets.QLabel, "development_archive_path"
+                    )
                     assert path.text() == str(root / "quick" / CODE)
                     action = "查找场次"
                 elif action == "failed":
@@ -411,6 +614,16 @@ def verify_studio_dialogs(root):
                     else:
                         QtTest.QTest.keyClick(widget, QtCore.Qt.Key.Key_Escape)
                         assert widget.isVisible()
+            if title == "选择练习":
+                assert button(widget, "颜色与按键").isEnabled()
+                if action == "mapping_only":
+                    assert not button(widget, "判断字色").isEnabled()
+                    action = "颜色与按键"
+                else:
+                    assert button(widget, "判断字色").isEnabled()
+            if title == "确认正式采集":
+                assert f"{formal_code} · 计划采集场次 2" in widget.text()
+                assert "先完成四个练习区段" in widget.informativeText()
             if title == "查找场次":
                 table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
                 assert table.rowCount() == 5
@@ -466,6 +679,13 @@ def verify_studio_dialogs(root):
         assert pending is None
         assert launches == [
             (INFO, mode) for mode in ("quick", "pilot", "quick", "quick")
+        ]
+        assert formal_launches == [
+            (
+                {**INFO, "被试编号": formal_code},
+                {"plan": 2, "stage": stage, "retry": None},
+            )
+            for stage in ("prac1", "prac2")
         ]
         check.assert_called_once()
         assert open_folder.call_args.args[0] == completed.path

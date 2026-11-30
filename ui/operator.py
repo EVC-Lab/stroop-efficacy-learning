@@ -12,6 +12,7 @@ from stroop_efficacy.archive import (
     participant_code,
     performance_first,
 )
+from stroop_efficacy.formal_progress import STAGE_LABELS, formal_progress
 
 from .common import open_folder, plain_label
 from .session_browser import browse_sessions
@@ -25,44 +26,126 @@ class OperatorDialog(QtWidgets.QDialog):
         super().keyPressEvent(event)
 
 
+def confirm_launch(parent, title, heading, summary, action):
+    message = QtWidgets.QMessageBox(parent)
+    message.setWindowTitle(title)
+    message.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    message.setText(heading)
+    message.setInformativeText(summary)
+    back = message.addButton("返回修改", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    begin = message.addButton(action, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    message.setDefaultButton(back)
+    message.exec()
+    return message.clickedButton() == begin
+
+
+def choose_practice(parent, progress):
+    choices = QtWidgets.QDialog(parent)
+    choices.setWindowTitle("选择练习")
+    layout = QtWidgets.QVBoxLayout(choices)
+    selection = None
+
+    def select(stage):
+        nonlocal selection
+        selection = stage
+        choices.accept()
+
+    for stage in ("prac1", "prac2"):
+        button = QtWidgets.QPushButton(STAGE_LABELS[stage])
+        button.setObjectName(stage)
+        reason = progress.blocked_reason(stage)
+        button.setEnabled(not reason)
+        button.clicked.connect(lambda checked=False, step=stage: select(step))
+        layout.addWidget(button)
+        if reason:
+            layout.addWidget(plain_label(reason))
+    back = QtWidgets.QPushButton("返回登记")
+    back.clicked.connect(choices.reject)
+    layout.addWidget(back)
+    choices.exec()
+    return selection
+
+
 def run_operator_panel(root, *, start_session, check_devices, version):
     ensureQtApp()
     dialog = OperatorDialog()
     dialog.setWindowTitle("色词 Stroop · 实验员登记")
     dialog.setMinimumWidth(520)
     layout = QtWidgets.QVBoxLayout(dialog)
+
+    menu_bar = QtWidgets.QMenuBar(dialog)
+    menu_bar.setNativeMenuBar(False)
+    layout.setMenuBar(menu_bar)
+    development_toggle = menu_bar.addMenu("显示").addAction("开发与验证")
+    development_toggle.setObjectName("development_toggle")
+    development_toggle.setCheckable(True)
+
     form = QtWidgets.QFormLayout()
     code_field = QtWidgets.QLineEdit()
     code_field.setObjectName("participant_code")
     code_field.setPlaceholderText("例如 S012，使用编号")
-    mode_field = QtWidgets.QComboBox()
-    mode_field.setObjectName("run_mode")
-    mode_field.addItem("请选择运行模式", "")
-    for mode, label in MODES.items():
-        mode_field.addItem(label, mode)
     direction_field = QtWidgets.QComboBox()
     direction_field.setObjectName("sequence_assignment")
     direction_field.addItem("自动（按编号最后一个数字）", "自动")
     direction_field.addItem("手动指定 A", "正向")
     direction_field.addItem("手动指定 B", "反向")
-    detail = plain_label("")
     path = plain_label(str(root))
     path.setObjectName("archive_path")
     form.addRow("参与者编码", code_field)
-    form.addRow("运行模式", mode_field)
     form.addRow("序列分配", direction_field)
-    form.addRow("保存位置", path)
+    form.addRow("正式采集保存位置", path)
     form.addRow("任务版本", plain_label(version))
     layout.addLayout(form)
-    layout.addWidget(detail)
+
+    formal = QtWidgets.QGroupBox("正式采集")
+    formal_layout = QtWidgets.QVBoxLayout(formal)
+    plan_field = QtWidgets.QSpinBox()
+    plan_field.setRange(1, 2_147_483_647)
+    plan_field.setObjectName("planned_session")
+    plan_row = QtWidgets.QFormLayout()
+    plan_row.addRow("计划采集场次", plan_field)
+    formal_layout.addLayout(plan_row)
+    progress_widget = QtWidgets.QWidget()
+    progress_widget.setObjectName("formal_progress")
+    progress_layout = QtWidgets.QVBoxLayout(progress_widget)
+    progress_layout.setContentsMargins(0, 0, 0, 0)
+    progress_layout.setSpacing(2)
+    progress_lines = [plain_label("") for _ in range(len(STAGE_LABELS) + 3)]
+    for line in progress_lines:
+        line.setWordWrap(False)
+        progress_layout.addWidget(line)
+    formal_layout.addWidget(progress_widget)
+    formal_buttons = QtWidgets.QHBoxLayout()
+    practice = QtWidgets.QPushButton("练习")
+    start = QtWidgets.QPushButton("开始正式任务")
+    formal_buttons.addWidget(practice)
+    formal_buttons.addWidget(start)
+    formal_layout.addLayout(formal_buttons)
+    layout.addWidget(formal)
+
+    development = QtWidgets.QGroupBox("开发与验证")
+    development.setObjectName("development_controls")
+    dev_layout = QtWidgets.QFormLayout(development)
+    mode_field = QtWidgets.QComboBox()
+    mode_field.setObjectName("run_mode")
+    mode_field.addItem("请选择运行模式", "")
+    for mode in ("quick", "pilot"):
+        mode_field.addItem(MODES[mode], mode)
+    dev_path = plain_label("")
+    dev_path.setObjectName("development_archive_path")
+    dev_start = QtWidgets.QPushButton("核对并启动")
+    dev_layout.addRow("运行模式", mode_field)
+    dev_layout.addRow("保存位置", dev_path)
+    dev_layout.addRow(dev_start)
+    layout.addWidget(development)
+    development.hide()
+
     buttons = QtWidgets.QHBoxLayout()
     history = QtWidgets.QPushButton("查找场次")
     devices = QtWidgets.QPushButton("设备检查")
-    start = QtWidgets.QPushButton("核对并启动")
     buttons.addWidget(history)
     buttons.addWidget(devices)
     buttons.addStretch()
-    buttons.addWidget(start)
     layout.addLayout(buttons)
     notice = plain_label("")
     layout.addWidget(notice)
@@ -80,11 +163,11 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     latest.hide()
     last_path = None
 
-    def run_in_task_window(action, *args):
+    def run_in_task_window(action, *args, **kwargs):
         dialog.setEnabled(False)
         dialog.showMinimized()
         try:
-            return action(*args)
+            return action(*args, **kwargs)
         finally:
             dialog.setEnabled(True)
             dialog.showNormal()
@@ -97,13 +180,15 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         except (Exception, KeyboardInterrupt) as exc:
             notice.setText(f"设备检查未能完成。请检查显示和 PTB 键盘后重试。{exc}")
 
-    def show_result(result, code, mode):
+    def show_result(result, code, mode, *, plan=None, stage=None):
         nonlocal last_path
         last_path = result.path
         outcome = (
             "启动失败" if result.status == "startup_failed" else STATUS[result.status]
         )
         lines = [f"{code} · {MODES[mode]} · {outcome}"]
+        if plan is not None:
+            lines.append(f"计划采集场次  {plan} · {STAGE_LABELS[stage]}")
         if last_path is None:
             lines.append("本场没有可校验的存档。")
         else:
@@ -116,7 +201,11 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             ]
             if result.save_failed:
                 lines.append("结束时的保存失败。上方状态仅反映当前可读取的记录。")
-            if result.status == "completed" and entry.snapshot == "current":
+            if (
+                plan is None
+                and result.status == "completed"
+                and entry.snapshot == "current"
+            ):
                 code_field.clear()
                 direction_field.setCurrentIndex(0)
         if result.detail:
@@ -124,8 +213,16 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         result_label.setText("\n".join(lines))
         folder.setVisible(last_path is not None)
         latest.show()
+        update_preview()
         code_field.setFocus()
         code_field.selectAll()
+
+    def fit_content():
+        dialog.setMinimumHeight(dialog.sizeHint().height())
+
+    def set_development_visible(visible):
+        development.setVisible(visible)
+        QtCore.QTimer.singleShot(0, fit_content)
 
     def update_preview():
         mode = mode_field.currentData()
@@ -133,47 +230,122 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             code = participant_code(code_field.text())
         except ValueError:
             code = None
+        formal_path = root / "formal"
+        path.setText(str(formal_path / code if code else formal_path))
         destination = root / mode if mode else root
-        path.setText(str(destination / code if code and mode else destination))
-        instructions = ""
-        if mode:
-            instructions = (
-                "窗口模式，12 个区段，仅供检查流程。"
-                if mode == "quick"
-                else "完整流程，288 个区段，全屏运行。"
-            )
-        if code:
-            direction = direction_field.currentData()
-            sequence = "B" if performance_first(code, direction) else "A"
-            instructions += f" 效能序列 {sequence}。"
-        detail.setText(instructions.strip())
+        dev_path.setText(str(destination / code if code and mode else destination))
+        progress = None
+        if code is None:
+            summary = "输入参与者编码后查看练习进度。"
+        else:
+            try:
+                progress = formal_progress(root, code, plan_field.value())
+            except OSError:
+                summary = "无法读取正式采集进度。请检查保存位置。"
+            else:
+                direction = direction_field.currentData()
+                sequence = "B" if performance_first(code, direction) else "A"
+                summary = f"效能序列 {sequence}\n{progress.summary()}"
+        lines = summary.splitlines()
+        for index, label in enumerate(progress_lines):
+            label.setVisible(index < len(lines))
+            if index < len(lines):
+                label.setText(lines[index])
+        practice.setEnabled(
+            progress is not None and not progress.blocked_reason("prac1")
+        )
+        start.setEnabled(progress is not None and not progress.blocked_reason("main"))
+        QtCore.QTimer.singleShot(0, fit_content)
 
-    def confirm():
+    def selected_info():
         try:
             code = participant_code(code_field.text())
         except ValueError as exc:
             QtWidgets.QMessageBox.warning(dialog, "请核对参与者编码", str(exc))
             code_field.setFocus()
+            return None
+        return {"被试编号": code, "漂移方向": direction_field.currentData()}
+
+    def launch_formal(choose_stage=False):
+        info = selected_info()
+        if info is None:
             return
+        code = info["被试编号"]
+        plan = plan_field.value()
+        try:
+            progress = formal_progress(root, code, plan)
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(dialog, "无法读取正式采集进度", str(exc))
+            return
+        stage = choose_practice(dialog, progress) if choose_stage else "main"
+        if stage is None:
+            return
+        reason = progress.blocked_reason(stage)
+        if reason:
+            QtWidgets.QMessageBox.warning(dialog, "请核对练习进度", reason)
+            return
+        retry = None
+        if stage == "main":
+            retry = progress.main_entry()
+            direction = info["漂移方向"]
+            sequence = "B" if performance_first(code, direction) else "A"
+            action, next_step = {
+                "confirmation": (
+                    "确认进入正式任务",
+                    "第三轮练习已完成。接下来由参与者确认开始正式任务。",
+                ),
+                "retry_main": (
+                    "确认重跑正式任务",
+                    "该场次已确认进入过正式任务。确认重跑后将从首段重新开始。",
+                ),
+                "retry_prac3": (
+                    "确认重做第三轮练习",
+                    "第三轮有未完成的记录。确认后将从第三轮首段重新开始。",
+                ),
+                "prac3": (
+                    "确认进入第三轮练习",
+                    "先完成四个练习区段，再由参与者确认开始正式任务。",
+                ),
+            }[retry]
+            summary = f"{next_step}\n\n{progress.summary()}\n保存位置  {root / 'formal' / code}"
+            if not confirm_launch(
+                dialog,
+                "确认正式采集",
+                f"{code} · 计划采集场次 {plan} · 效能序列 {sequence}",
+                summary,
+                action,
+            ):
+                return
+        result = run_in_task_window(
+            start_session, info, "formal", plan=plan, stage=stage, retry=retry
+        )
+        show_result(result, code, "formal", plan=plan, stage=stage)
+
+    def launch_development():
+        info = selected_info()
+        if info is None:
+            return
+        code = info["被试编号"]
         mode = mode_field.currentData()
         if not mode:
             QtWidgets.QMessageBox.warning(
-                dialog, "请选择运行模式", "请选择正式采集、预测试或快跑。"
+                dialog, "请选择运行模式", "请选择预测试或快跑。"
             )
             mode_field.setFocus()
             return
-        direction = direction_field.currentData()
-        sequence = "B" if performance_first(code, direction) else "A"
         try:
             previous = list_sessions(root, code)
         except OSError as exc:
             QtWidgets.QMessageBox.warning(dialog, "无法读取场次目录", str(exc))
             return
-        message = QtWidgets.QMessageBox(dialog)
-        message.setWindowTitle("确认启动")
-        message.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        message.setText(f"{code} · {MODES[mode]} · 效能序列 {sequence}")
-        summary = [f"保存位置  {root / mode / code}"]
+        direction = info["漂移方向"]
+        sequence = "B" if performance_first(code, direction) else "A"
+        summary = [
+            "窗口模式，12 个正式区段。"
+            if mode == "quick"
+            else "全屏模式，288 个正式区段。",
+            f"保存位置  {root / mode / code}",
+        ]
         if previous:
             summary.append(f"该编码已有 {len(previous)} 场。本次将创建新会话。")
             for entry in previous[:4]:
@@ -184,30 +356,29 @@ def run_operator_panel(root, *, start_session, check_devices, version):
                 )
             if len(previous) > 4:
                 summary.append("可在「查找场次」查看其余记录。")
-        message.setInformativeText("\n".join(summary))
-        back = message.addButton(
-            "返回修改", QtWidgets.QMessageBox.ButtonRole.RejectRole
-        )
-        begin = message.addButton(
+        if confirm_launch(
+            dialog,
+            "确认启动",
+            f"{code} · {MODES[mode]} · 效能序列 {sequence}",
+            "\n".join(summary),
             "确认重跑" if previous else "确认启动",
-            QtWidgets.QMessageBox.ButtonRole.AcceptRole,
-        )
-        message.setDefaultButton(back)
-        message.exec()
-        if message.clickedButton() == begin:
-            info = {"被试编号": code, "漂移方向": direction}
+        ):
             result = run_in_task_window(start_session, info, mode)
             show_result(result, code, mode)
 
     code_field.textChanged.connect(update_preview)
+    plan_field.valueChanged.connect(update_preview)
     mode_field.currentIndexChanged.connect(update_preview)
     direction_field.currentIndexChanged.connect(update_preview)
+    development_toggle.toggled.connect(set_development_visible)
     history.clicked.connect(
         lambda: browse_sessions(root, code_field.text().strip(), dialog)
     )
     devices.clicked.connect(show_device_check)
     folder.clicked.connect(lambda: open_folder(last_path, dialog))
-    start.clicked.connect(confirm)
-    start.setDefault(True)
+    start.clicked.connect(lambda: launch_formal())
+    practice.clicked.connect(lambda: launch_formal(choose_stage=True))
+    dev_start.clicked.connect(launch_development)
     code_field.setFocus()
+    update_preview()
     dialog.exec()

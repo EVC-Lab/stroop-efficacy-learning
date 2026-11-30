@@ -60,6 +60,11 @@ class ArchiveEntry:
     path: Path
     snapshot: str
     version: str
+    planned_session: int | None = None
+    stage: str = ""
+    third_completed: bool = False
+    main_confirmed: bool = False
+    verified_status: str = ""
 
 
 def _version_label(meta):
@@ -78,23 +83,25 @@ def describe_session(directory, code, mode):
         or meta.get("运行模式") != mode
     ):
         meta, recovered = {}, False
-    if recovered:
-        status = "recovery"
-    else:
-        status = meta.get("会话状态", "unverified")
-        if not isinstance(status, str) or status not in STATUS:
-            status = "unverified"
+    status = meta.get("会话状态", "unverified")
+    if not isinstance(status, str) or status not in STATUS:
+        status = "unverified"
     return ArchiveEntry(
         code,
         mode,
         directory.name,
-        status,
+        "recovery" if recovered else status,
         meta.get("完整区段数", "—"),
         str(meta.get("会话开始时间") or ""),
         str(meta.get("会话结束时间") or "") if not recovered else "",
         directory,
         "previous" if recovered else ("current" if meta else "unreadable"),
         _version_label(meta),
+        meta.get("计划采集场次") if type(meta.get("计划采集场次")) is int else None,
+        str(meta.get("采集阶段") or ""),
+        meta.get("第三轮练习完成") is True,
+        meta.get("正式任务已确认") is True,
+        status,
     )
 
 
