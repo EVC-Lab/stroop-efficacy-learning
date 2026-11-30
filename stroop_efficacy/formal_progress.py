@@ -40,6 +40,7 @@ class FormalProgress:
     completed: Counter = field(default_factory=Counter)
     attempted: set = field(default_factory=set)
     recovery_needed: bool = False
+    main_recovery_pending: bool = False
     unreadable_plan: bool = False
     unreadable_unassigned: bool = False
     unplanned_runs: int = 0
@@ -50,6 +51,8 @@ class FormalProgress:
             return "该计划场次有无法校验的存档。请先在「查找场次」核对。"
         if self.unreadable_unassigned:
             return "有正式存档无法校验，且场次未知。请先在「查找场次」核对。"
+        if self.main_recovery_pending:
+            return "正式存档只读到上一份快照，最新进度待核对。请在「查找场次」核对。"
         return ""
 
     def blocked_reason(self, stage, *, sequence=None):
@@ -144,8 +147,16 @@ def formal_progress(root, code, plan):
             progress.unplanned_runs += 1
         if entry.planned_session != plan:
             continue
+        main_completed = (
+            entry.stage == "main"
+            and entry.verified_status == "completed"
+            and entry.third_completed
+            and entry.main_confirmed
+        )
         if entry.snapshot == "previous":
             progress.recovery_needed = True
+            if entry.stage == "main" and not main_completed:
+                progress.main_recovery_pending = True
         if entry.stage in ("prac1", "prac2"):
             progress.attempted.add(entry.stage)
             if entry.verified_status == "completed":
@@ -159,11 +170,7 @@ def formal_progress(root, code, plan):
                 progress.attempted.add("main")
                 if entry.sequence:
                     progress.confirmed_sequences.add(entry.sequence)
-            if (
-                entry.verified_status == "completed"
-                and entry.third_completed
-                and entry.main_confirmed
-            ):
+            if main_completed:
                 progress.completed["main"] = 1
     return progress
 

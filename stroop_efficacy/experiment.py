@@ -14,6 +14,7 @@ from psychopy import logging as psylog
 from .archive import (
     MODES,
     PENDING_FORMAL_PREFIX,
+    describe_session,
     new_session_id,
     participant_code,
     performance_first,
@@ -292,10 +293,27 @@ class StroopEfficacyExp:
         )
 
     # ------------------------------------------------------------------ 输出
+    def _session_directory(self):
+        return self.archive_root / self.mode / self.subj / self.session_id
+
     def _make_outdir(self):
-        directory = self.archive_root / self.mode / self.subj / self.session_id
+        directory = self._session_directory()
         directory.mkdir(parents=True, exist_ok=False)
         return directory
+
+    def restore_published_formal_state(self):
+        """Use the committed snapshot if an exception followed its publication."""
+        directory = (
+            Path(self.outdir) if self.outdir is not None else self._session_directory()
+        )
+        entry = describe_session(directory, self.subj, self.mode)
+        if entry.snapshot != "current" or entry.stage != self.formal_run.stage:
+            return
+        self.outdir = directory
+        self.main_confirmed |= entry.main_confirmed
+        if entry.verified_status == "completed":
+            self.session_status = entry.verified_status
+            self.finished_at = entry.finished_at
 
     def save(self, verbose=False):
         if self.outdir is None and self.formal_run is None:
@@ -405,15 +423,14 @@ class StroopEfficacyExp:
         )
         if self.outdir is None:
             # Publish a formal attempt only after its first snapshot has been written.
-            parent = self.archive_root / self.mode / self.subj
-            parent.mkdir(parents=True, exist_ok=True)
-            destination = parent / self.session_id
+            destination = self._session_directory()
+            destination.parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(
-                prefix=PENDING_FORMAL_PREFIX, dir=parent
+                prefix=PENDING_FORMAL_PREFIX, dir=destination.parent
             ) as staging:
                 write_snapshot(staging, tables, meta)
                 Path(staging).rename(destination)
-            self.outdir = destination
+                self.outdir = destination
         else:
             write_snapshot(self.outdir, tables, meta)
         if verbose:

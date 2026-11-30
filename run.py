@@ -55,6 +55,8 @@ def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
         if exp is None:
             return SessionResult("startup_failed", detail=f"无法启动实验窗口。{detail}")
         try:
+            if formal_run is not None:
+                exp.restore_published_formal_state()
             if formal_run is None or exp.session_status != "completed":
                 exp.finish("error")
         except (Exception, KeyboardInterrupt):
@@ -66,9 +68,10 @@ def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
                 (exp.outdir / "error.log").write_text(log, encoding="utf-8")
             except OSError:
                 traceback.print_exc()
-    return SessionResult(
-        "error" if detail else exp.session_status, exp.outdir, detail, save_failed
-    )
+    status = exp.session_status
+    if detail and not (formal_run is not None and status == "completed"):
+        status = "error"
+    return SessionResult(status, exp.outdir, detail, save_failed)
 
 
 def start_session(info, mode, archive_root, *, plan=None, stage=None, retry=None):

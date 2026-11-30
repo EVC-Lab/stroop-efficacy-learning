@@ -301,6 +301,14 @@ def verify_formal_protocol(root, keyboard):
         if interrupt_at == "save" and meta["会话状态"] == "completed":
             raise OSError("QA completion save failure")
         original_save(outdir, tables, meta)
+        if interrupt_at == "published_completion" and meta["会话状态"] == "completed":
+            raise KeyboardInterrupt("QA interruption after publishing completion")
+        if (
+            interrupt_at == "published_confirmation"
+            and meta["会话状态"] == "running"
+            and meta["正式任务已确认"]
+        ):
+            raise OSError("QA failure after publishing confirmation")
 
     def start(stage, *, plan=1, retry=None, direction="自动"):
         return launcher.start_session(
@@ -337,8 +345,12 @@ def verify_formal_protocol(root, keyboard):
         interrupt_at = "mapping"
         assert start("prac1").status == "interrupted"
         assert start("prac2").status == "startup_failed"
+        interrupt_at = "published_completion"
+        saved_practice = start("prac1")
+        assert saved_practice.status == "completed"
+        assert "after publishing completion" in saved_practice.detail
+        assert progress().completed["prac1"] == 1
         interrupt_at = ""
-        assert start("prac1").status == "completed"
         assert start("prac1").status == "completed"
         interrupt_at = "mapping"
         assert start("prac1").status == "interrupted"
@@ -375,8 +387,17 @@ def verify_formal_protocol(root, keyboard):
         assert progress().main_entry() == "confirmation" and formal_starts == 0
         assert review_requested and practice_three_screens == 3
 
+        interrupt_at = "published_confirmation"
+        failed_confirmation = start("main")
+        assert failed_confirmation.status == "error"
+        assert "after publishing confirmation" in failed_confirmation.detail
+        meta, recovered = read_session_snapshot(failed_confirmation.path)
+        assert not recovered and meta["正式任务已确认"] and formal_starts == 0
+        assert progress().main_entry() == "retry_main"
+        assert progress().confirmed_sequences == {"B"}
+
         interrupt_at = "confirmed"
-        after_confirm = start("main")
+        after_confirm = start("main", retry="retry_main")
         assert after_confirm.status == "interrupted"
         assert progress().main_entry() == "retry_main" and formal_starts == 1
         assert progress().confirmed_sequences == {"B"}
@@ -384,9 +405,10 @@ def verify_formal_protocol(root, keyboard):
         wrong_sequence = start("main", retry="retry_main", direction="正向")
         assert wrong_sequence.status == "startup_failed"
         assert "请选择序列 B" in wrong_sequence.detail and formal_starts == 1
-        interrupt_at = ""
+        interrupt_at = "published_completion"
         final = start("main", retry="retry_main")
         assert final.status == "completed" and formal_starts == 2
+        assert "after publishing completion" in final.detail
         assert progress().completed == {"prac1": 2, "prac2": 1, "prac3": 1, "main": 1}
         assert start("main", retry="retry_main").status == "startup_failed"
 
@@ -449,7 +471,9 @@ def verify_formal_archive_warnings(root):
     subject = root / "formal" / code
     tables = [(name, []) for name in TABLE_FIELDS]
 
-    def record(plan, stage, *, sequence="B", status="completed", old_id=False):
+    def record(
+        plan, stage, *, sequence="B", status="completed", old_id=False, confirmed=True
+    ):
         path = subject / archive.new_session_id(None if old_id else plan)
         path.mkdir(parents=True)
         meta = {
@@ -460,7 +484,7 @@ def verify_formal_archive_warnings(root):
             "计划采集场次": plan,
             "采集阶段": stage,
             "第三轮练习完成": stage == "main",
-            "正式任务已确认": stage == "main",
+            "正式任务已确认": stage == "main" and confirmed,
             "正式调度": {"来源序列": sequence},
         }
         write_snapshot(path, tables, meta)
@@ -469,7 +493,7 @@ def verify_formal_archive_warnings(root):
     def progress(plan):
         return formal_progress(root, code, plan)
 
-    for plan in (1, 2, 3):
+    for plan in (1, 2, 3, 5):
         for stage in ("prac1", "prac2"):
             record(plan, stage, old_id=True)
 
@@ -518,6 +542,24 @@ def verify_formal_archive_warnings(root):
 
     backup.write_bytes(good_backup)
     assert progress(2).completed["main"] and not progress(2).unreadable_plan
+
+    stale, pre_confirmation = record(5, "main", status="running", confirmed=False)
+    write_snapshot(stale, tables, {**pre_confirmation, "正式任务已确认": True})
+    assert progress(5).main_entry() == "retry_main"
+    current = stale / "meta.json"
+    confirmed = current.read_bytes()
+    current.write_text("{", encoding="utf-8")
+    assert archive.describe_session(stale, code, "formal").snapshot == "previous"
+    assert "最新进度待核对" in progress(5).summary(sequence="A")
+    assert not progress(3).blocked_reason("main")
+    with patch.object(launcher, "open_timed_keyboard") as keyboard:
+        result = launcher.start_session(
+            {**info, "漂移方向": "正向"}, "formal", root, plan=5, stage="main"
+        )
+        assert result.status == "startup_failed" and "最新进度待核对" in result.detail
+        keyboard.assert_not_called()
+    current.write_bytes(confirmed)
+    assert "请选择序列 B" in progress(5).blocked_reason("main", sequence="A")
 
     unknown = subject / archive.new_session_id()
     unknown.mkdir()
