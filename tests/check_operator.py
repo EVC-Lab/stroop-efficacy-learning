@@ -381,7 +381,17 @@ def verify_formal_protocol(root, keyboard):
         assert progress().completed["prac2"] == 0
         assert start("main").status == "startup_failed"
         interrupt_at = ""
-        assert start("prac2").status == "completed"
+        saved_practice = start("prac2")
+        assert saved_practice.status == "completed"
+        practice_meta = saved_practice.path / "meta.json"
+        practice_data = practice_meta.read_bytes()
+        practice_meta.write_text("{", encoding="utf-8")
+        assert (
+            archive.describe_session(saved_practice.path, code, "formal").snapshot
+            == "previous"
+        )
+        assert "请先完成练习 2" in start("main").detail
+        practice_meta.write_bytes(practice_data)
 
         interrupt_at = "third"
         partial = start("main")
@@ -415,7 +425,16 @@ def verify_formal_protocol(root, keyboard):
         assert after_confirm.status == "interrupted"
         assert progress().main_entry() == "retry_main" and formal_starts == 1
         assert progress().confirmed_sequences == {"B"}
-        assert start("prac1").status == start("main").status == "startup_failed"
+        practice_meta.write_text("{", encoding="utf-8")
+        damaged_practice = progress()
+        assert (
+            damaged_practice.completed["prac2"] == 0
+            and damaged_practice.recovery_needed
+        )
+        assert "判断字色 · 完成次数待核对" in damaged_practice.summary(sequence="B")
+        assert "确认重跑" in damaged_practice.summary(sequence="B")
+        assert "练习阶段已结束" in start("prac2").detail
+        assert "请核对进度并确认重跑" in start("main").detail
         wrong_sequence = start("main", retry="retry_main", direction="正向")
         assert wrong_sequence.status == "startup_failed"
         assert "请选择序列 B" in wrong_sequence.detail and formal_starts == 1
@@ -423,6 +442,8 @@ def verify_formal_protocol(root, keyboard):
         final = start("main", retry="retry_main")
         assert final.status == "completed" and formal_starts == 2
         assert "after publishing completion" in final.detail
+        assert progress().completed["main"] == 1 and progress().completed["prac2"] == 0
+        practice_meta.write_bytes(practice_data)
         assert progress().completed == {"prac1": 2, "prac2": 1, "prac3": 1, "main": 1}
         assert start("main", retry="retry_main").status == "startup_failed"
 
@@ -674,6 +695,7 @@ def verify_studio_dialogs(root):
         ]
     )
     formal_code = "QA-UI-FORMAL-02"
+    repair_code = "QA-UI-REPAIR-02"
     actions = iter(
         [
             ("实验员登记", "formal_initial"),
@@ -688,6 +710,9 @@ def verify_studio_dialogs(root):
             ("确认安排复测", "确认并开始练习"),
             ("实验员登记", "formal_retest"),
             ("实验员登记", "formal_ambiguous"),
+            ("实验员登记", "formal_damaged"),
+            ("查找场次", "repair_snapshot"),
+            ("实验员登记", "formal_repaired"),
             ("实验员登记", "invalid"),
             ("请核对参与者编码", "OK"),
             ("实验员登记", "device"),
@@ -713,15 +738,15 @@ def verify_studio_dialogs(root):
 
     formal_launches = []
 
-    def record_formal(plan, stage, status, *, confirmed=False):
-        path = root / "formal" / formal_code / archive.new_session_id(plan)
+    def record_formal(plan, stage, status, *, confirmed=False, code=formal_code):
+        path = root / "formal" / code / archive.new_session_id(plan)
         path.mkdir(parents=True)
         write_snapshot(
             path,
             [(name, []) for name in TABLE_FIELDS],
             {
                 "会话编号": path.name,
-                "被试编号": formal_code,
+                "被试编号": code,
                 "运行模式": "formal",
                 "会话状态": status,
                 "计划采集场次": plan,
@@ -732,6 +757,11 @@ def verify_studio_dialogs(root):
             },
         )
         return path
+
+    record_formal(1, "prac1", "completed", code=repair_code)
+    repair_meta = record_formal(1, "prac2", "completed", code=repair_code) / "meta.json"
+    repair_data = repair_meta.read_bytes()
+    repair_meta.write_text("{", encoding="utf-8")
 
     def start_session(info, mode, **kwargs):
         if mode != "formal":
@@ -861,6 +891,22 @@ def verify_studio_dialogs(root):
                             and not formal_start.isEnabled()
                         )
                         action = None
+                    elif action == "formal_damaged":
+                        field.setText(repair_code)
+                        assert "无法校验" in progress_text()
+                        assert (
+                            not formal_start.isEnabled()
+                            and not button(widget, "练习").isEnabled()
+                        )
+                        action = "查找场次"
+                    elif action == "formal_repaired":
+                        assert field.text() == repair_code
+                        assert "判断字色 · 已完成 1 次" in progress_text()
+                        assert (
+                            formal_start.isEnabled()
+                            and button(widget, "练习").isEnabled()
+                        )
+                        action = None
                 elif action == "invalid":
                     assert button(widget, "练习").isVisible()
                     field.clear()
@@ -919,7 +965,11 @@ def verify_studio_dialogs(root):
             if title == "确认安排复测":
                 assert f"{formal_code} · 新建第 2 场" in widget.text()
                 assert "从练习 1" in widget.informativeText()
-            if title == "查找场次":
+            if title == "查找场次" and action == "repair_snapshot":
+                repair_meta.write_bytes(repair_data)
+                button(widget, "查找").click()
+                action = "返回登记"
+            elif title == "查找场次":
                 table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
                 assert table.rowCount() == 5
                 mode = widget.findChild(QtWidgets.QComboBox, "archive_mode_filter")

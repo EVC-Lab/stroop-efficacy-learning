@@ -219,6 +219,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         code_field.setFocus()
         code_field.selectAll()
 
+    def show_history():
+        browse_sessions(root, code_field.text().strip(), dialog)
+        update_preview()
+
     def fit_content():
         # The default Qt minimum can clip labels after the dialog grows.
         dialog.setMinimumHeight(dialog.sizeHint().height())
@@ -427,9 +431,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     mode_field.currentIndexChanged.connect(update_preview)
     direction_field.currentIndexChanged.connect(update_preview)
     development_toggle.toggled.connect(set_development_visible)
-    history.clicked.connect(
-        lambda: browse_sessions(root, code_field.text().strip(), dialog)
-    )
+    history.clicked.connect(show_history)
     devices.clicked.connect(show_device_check)
     folder.clicked.connect(lambda: open_folder(last_path, dialog))
     start.clicked.connect(lambda: launch_formal())

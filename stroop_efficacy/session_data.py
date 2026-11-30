@@ -9,6 +9,7 @@ from collections import Counter
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import sleep
 from zipfile import BadZipFile, ZipFile
 
 
@@ -226,6 +227,21 @@ def read_session_snapshot(directory, *, matches_meta=None):
     return None, False
 
 
+def _replace_snapshot_file(source, destination):
+    # MoveFileEx can report access denied as well as a sharing violation if a
+    # Windows reader temporarily holds the target without delete sharing.
+    for delay in (0.01, 0.02, 0.04, 0.08, 0.16):
+        try:
+            os.replace(source, destination)
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            sleep(delay)
+        else:
+            return
+    os.replace(source, destination)
+
+
 def write_snapshot(outdir, tables, meta):
     # 各文件写完整后逐个替换，最后发布元数据供读者校验同一快照。
     outdir = Path(outdir)
@@ -270,6 +286,6 @@ def write_snapshot(outdir, tables, meta):
                         archive.writestr(name, contents)
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(backup, outdir / RECOVERY_FILE)
+            _replace_snapshot_file(backup, outdir / RECOVERY_FILE)
         for staged in (*staged_files, staged_meta):
-            os.replace(staged, outdir / staged.name)
+            _replace_snapshot_file(staged, outdir / staged.name)

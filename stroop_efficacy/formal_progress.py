@@ -66,8 +66,11 @@ class FormalProgress:
             return archive_problem
         if self.completed["main"]:
             return "本计划场次的正式任务已完成。"
-        if stage in ("prac1", "prac2") and "main" in self.attempted:
-            return "本计划场次已进入正式任务，练习阶段已结束。"
+        if "main" in self.attempted:
+            if stage == "main":
+                return self.sequence_conflict(sequence)
+            if stage in ("prac1", "prac2"):
+                return "本计划场次已进入正式任务，练习阶段已结束。"
         if stage in ("prac2", "main") and not self.completed["prac1"]:
             return "请先完成练习 1「颜色与按键」。"
         if stage == "main":
@@ -101,11 +104,16 @@ class FormalProgress:
                 state = f"已完成 {count} 次" if count else "尚未完成"
             else:
                 state = "已完成" if count else "尚未完成"
-            if not count and stage in self.attempted:
-                state = "有未完成记录"
+            if not count:
+                if stage in ("prac1", "prac2") and "main" in self.attempted:
+                    state = "完成次数待核对"
+                elif stage in self.attempted:
+                    state = "有未完成记录"
             lines.append(f"{label} · {state}")
         if self.completed["main"]:
             next_step = self.blocked_reason("main")
+        elif "main" in self.attempted:
+            next_step = "下一步：选择「开始正式任务」，核对并确认重跑。"
         elif not self.completed["prac1"]:
             next_step = "下一步：练习 1「颜色与按键」。"
         elif not self.completed["prac2"]:
