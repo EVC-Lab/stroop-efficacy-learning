@@ -291,6 +291,7 @@ def build(tag, platform_tag, output_root):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, target)
         shutil.copy2(ROOT / "packaging" / "launch_studio.py", payload)
+        shutil.copy2(ROOT / "LICENSE", payload / "LICENSE")
         (payload / "build-info.json").write_text(
             json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8"
         )
