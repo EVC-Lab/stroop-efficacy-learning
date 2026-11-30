@@ -382,7 +382,8 @@ def verify_formal_protocol(root, keyboard):
     meta, recovered = read_session_snapshot(after_confirm.path)
     assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 0
 
-    assert not formal_progress(root.parent, CODE, 1).completed
+    legacy = formal_progress(root.parent, CODE, 1)
+    assert not legacy.completed and legacy.unplanned_runs == 1
     print(
         "Formal stage gates, archive reload, retries, and the 288-interval run passed."
     )

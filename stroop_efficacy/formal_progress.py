@@ -40,6 +40,7 @@ class FormalProgress:
     completed: Counter = field(default_factory=Counter)
     attempted: set = field(default_factory=set)
     recovery_needed: bool = False
+    unplanned_runs: int = 0
 
     def blocked_reason(self, stage):
         if self.completed["main"]:
@@ -80,6 +81,10 @@ class FormalProgress:
             next_step = "下一步：选择「开始正式任务」，进入正式任务确认页。"
         if self.recovery_needed:
             lines.append("有记录使用上一份已校验快照，可在「查找场次」核对。")
+        if self.unplanned_runs:
+            lines.append(
+                f"另有 {self.unplanned_runs} 份旧版正式存档，可在「查找场次」核对。"
+            )
         return "\n".join([*lines, next_step])
 
 
@@ -94,6 +99,8 @@ def formal_progress(root, code, plan):
         if not path.is_dir():
             continue
         entry = describe_session(path, normalized, "formal")
+        if entry.planned_session is None and entry.snapshot in ("current", "previous"):
+            progress.unplanned_runs += 1
         if entry.planned_session != plan:
             continue
         if entry.snapshot == "previous":
