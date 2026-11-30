@@ -12,8 +12,8 @@ from stroop_efficacy.device_check import check_devices
 from stroop_efficacy.experiment import SessionInterrupted, StroopEfficacyExp
 from stroop_efficacy.formal_progress import (
     FormalRun,
-    formal_progress,
     lock_formal_run,
+    participant_progress,
 )
 from stroop_efficacy.timing import open_timed_keyboard
 from ui.operator import run_operator_panel
@@ -78,7 +78,9 @@ def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
     return SessionResult(status, exp.outdir, detail, save_failed)
 
 
-def start_session(info, mode, archive_root, *, plan=None, stage=None, retry=None):
+def start_session(
+    info, mode, archive_root, *, plan=None, stage=None, retry=None, new_plan=False
+):
     """登记页的启动入口。在打开实验窗前重新检查存档与前置条件。"""
     if mode not in MODES:
         return SessionResult("startup_failed", detail="请选择有效的运行模式。")
@@ -89,7 +91,15 @@ def start_session(info, mode, archive_root, *, plan=None, stage=None, retry=None
             return _start_registered(info, mode, archive_root)
         request = FormalRun(plan, stage)
         with lock_formal_run(archive_root, code, request.plan):
-            progress = formal_progress(archive_root, code, request.plan)
+            participant = participant_progress(archive_root, code)
+            if new_plan and (
+                stage != "prac1" or participant.next_retest_plan() != plan
+            ):
+                return SessionResult(
+                    "startup_failed",
+                    detail="场次进度已更新。请先核对登记页，再安排复测。",
+                )
+            progress = participant.for_plan(request.plan)
             direction = str(info.get("漂移方向", "自动")).strip()
             sequence = "B" if performance_first(code, direction) else "A"
             reason = progress.blocked_reason(request.stage, sequence=sequence)

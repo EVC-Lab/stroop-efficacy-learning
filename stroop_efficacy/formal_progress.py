@@ -4,7 +4,7 @@ import errno
 import os
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .archive import (
@@ -131,26 +131,57 @@ class FormalProgress:
         return "\n".join([*lines, next_step])
 
 
-def formal_progress(root, code, plan):
-    """读取既有归档。只有校验通过的快照能推进阶段。"""
-    progress = FormalProgress()
+@dataclass
+class ParticipantProgress:
+    plans: dict[int, FormalProgress] = field(default_factory=dict)
+    unplanned_runs: int = 0
+    unreadable_unassigned: bool = False
+
+    def for_plan(self, plan):
+        return replace(
+            self.plans.get(plan, FormalProgress()),
+            unplanned_runs=self.unplanned_runs,
+            unreadable_unassigned=self.unreadable_unassigned,
+        )
+
+    def _pending_plans(self):
+        return sorted(
+            number
+            for number, progress in self.plans.items()
+            if not progress.completed["main"]
+            or progress.archive_problem()
+            or progress.sequence_conflict(None)
+        )
+
+    def plan_candidates(self):
+        return self._pending_plans() or [max(self.plans, default=1)]
+
+    def next_retest_plan(self):
+        if not self.plans or self.unreadable_unassigned or self._pending_plans():
+            return None
+        return max(self.plans) + 1
+
+
+def participant_progress(root, code):
+    """Read the participant's verified saves once for all formal plans."""
+    participant = ParticipantProgress()
     normalized = participant_code(code)
     directory = Path(root) / "formal" / normalized
     if not directory.exists():
-        return progress
+        return participant
     for path in directory.iterdir():
         if not is_session_directory(path):
             continue
         entry = describe_session(path, normalized, "formal")
-        if entry.snapshot == "unreadable":
-            if entry.planned_session is None:
-                progress.unreadable_unassigned = True
-            elif entry.planned_session == plan:
-                progress.unreadable_plan = True
-            continue
         if entry.planned_session is None:
-            progress.unplanned_runs += 1
-        if entry.planned_session != plan:
+            if entry.snapshot == "unreadable":
+                participant.unreadable_unassigned = True
+            else:
+                participant.unplanned_runs += 1
+            continue
+        progress = participant.plans.setdefault(entry.planned_session, FormalProgress())
+        if entry.snapshot == "unreadable":
+            progress.unreadable_plan = True
             continue
         main_completed = (
             entry.stage == "main"
@@ -177,7 +208,11 @@ def formal_progress(root, code, plan):
                     progress.confirmed_sequences.add(entry.sequence)
             if main_completed:
                 progress.completed["main"] = 1
-    return progress
+    return participant
+
+
+def formal_progress(root, code, plan):
+    return participant_progress(root, code).for_plan(plan)
 
 
 @contextmanager

@@ -12,7 +12,7 @@ from stroop_efficacy.archive import (
     participant_code,
     performance_first,
 )
-from stroop_efficacy.formal_progress import STAGE_LABELS, formal_progress
+from stroop_efficacy.formal_progress import STAGE_LABELS, participant_progress
 
 from .common import open_folder, plain_label
 from .session_browser import browse_sessions
@@ -99,12 +99,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
 
     formal = QtWidgets.QGroupBox("正式采集")
     formal_layout = QtWidgets.QVBoxLayout(formal)
-    plan_field = QtWidgets.QSpinBox()
-    plan_field.setRange(1, 2_147_483_647)
-    plan_field.setObjectName("planned_session")
-    plan_row = QtWidgets.QFormLayout()
-    plan_row.addRow("计划采集场次", plan_field)
-    formal_layout.addLayout(plan_row)
+    plan_choice = QtWidgets.QComboBox()
+    plan_choice.setObjectName("formal_plan_choice")
+    plan_choice.setAccessibleName("要继续的正式采集场次")
+    formal_layout.addWidget(plan_choice)
     progress_widget = QtWidgets.QWidget()
     progress_widget.setObjectName("formal_progress")
     progress_layout = QtWidgets.QVBoxLayout(progress_widget)
@@ -120,6 +118,9 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     start = QtWidgets.QPushButton("开始正式任务")
     formal_buttons.addWidget(practice)
     formal_buttons.addWidget(start)
+    retest = QtWidgets.QPushButton("安排复测")
+    retest.setAutoDefault(False)
+    formal_buttons.addWidget(retest)
     formal_layout.addLayout(formal_buttons)
     layout.addWidget(formal)
 
@@ -162,6 +163,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     layout.addWidget(latest)
     latest.hide()
     last_path = None
+    displayed_code = displayed_plan = next_retest = None
 
     def run_in_task_window(action, *args, **kwargs):
         dialog.setEnabled(False)
@@ -226,6 +228,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         QtCore.QTimer.singleShot(0, fit_content)
 
     def update_preview():
+        nonlocal displayed_code, displayed_plan, next_retest
         mode = mode_field.currentData()
         try:
             code = participant_code(code_field.text())
@@ -235,19 +238,49 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         path.setText(str(formal_path / code if code else formal_path))
         destination = root / mode if mode else root
         dev_path.setText(str(destination / code if code and mode else destination))
+        selected = plan_choice.currentData() if code == displayed_code else None
+        displayed_code, displayed_plan, next_retest = code, None, None
+        choices = []
         progress = None
         sequence = None
         if code is None:
             summary = "输入参与者编码后查看练习进度。"
         else:
             try:
-                progress = formal_progress(root, code, plan_field.value())
+                participant = participant_progress(root, code)
             except OSError:
                 summary = "无法读取正式采集进度。请检查保存位置。"
             else:
-                direction = direction_field.currentData()
-                sequence = "B" if performance_first(code, direction) else "A"
-                summary = f"效能序列 {sequence}\n{progress.summary(sequence=sequence)}"
+                candidates = participant.plan_candidates()
+                next_retest = participant.next_retest_plan()
+                if participant.unreadable_unassigned:
+                    summary = participant.for_plan(None).archive_problem()
+                elif len(candidates) == 1:
+                    displayed_plan = candidates[0]
+                else:
+                    choices = candidates
+                    if selected in candidates:
+                        displayed_plan = selected
+                    summary = "有多个场次待处理。请核对后选择要继续的场次。"
+                if displayed_plan is not None:
+                    progress = participant.for_plan(displayed_plan)
+                    direction = direction_field.currentData()
+                    sequence = "B" if performance_first(code, direction) else "A"
+                    summary = (
+                        f"第 {displayed_plan} 场 · 效能序列 {sequence}\n"
+                        f"{progress.summary(sequence=sequence)}"
+                    )
+
+        with QtCore.QSignalBlocker(plan_choice):
+            plan_choice.clear()
+            if choices:
+                plan_choice.addItem("请选择要继续的场次", None)
+                for number in choices:
+                    plan_choice.addItem(f"第 {number} 场", number)
+                if displayed_plan is not None:
+                    plan_choice.setCurrentIndex(plan_choice.findData(displayed_plan))
+        plan_choice.setVisible(bool(choices))
+        retest.setVisible(next_retest is not None)
         lines = summary.splitlines()
         for index, label in enumerate(progress_lines):
             label.setVisible(index < len(lines))
@@ -261,6 +294,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             and not progress.blocked_reason("main", sequence=sequence)
         )
         QtCore.QTimer.singleShot(0, fit_content)
+        return progress
 
     def selected_info():
         try:
@@ -276,11 +310,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         if info is None:
             return
         code = info["被试编号"]
-        plan = plan_field.value()
-        try:
-            progress = formal_progress(root, code, plan)
-        except OSError as exc:
-            QtWidgets.QMessageBox.warning(dialog, "无法读取正式采集进度", str(exc))
+        plan = displayed_plan
+        progress = update_preview()
+        if plan is None or plan != displayed_plan or progress is None:
+            notice.setText("场次进度已更新。请核对登记页后再启动。")
             return
         stage = choose_practice(dialog, progress) if choose_stage else "main"
         if stage is None:
@@ -290,14 +323,9 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         if reason:
             QtWidgets.QMessageBox.warning(dialog, "请核对练习进度", reason)
             return
-        retry = None
-        if stage == "main":
-            retry = progress.main_entry()
+        retry = progress.main_entry() if stage == "main" else None
+        if retry in ("retry_main", "retry_prac3"):
             action, next_step = {
-                "confirmation": (
-                    "确认进入正式任务",
-                    "第三轮练习已完成。接下来由参与者确认开始正式任务。",
-                ),
                 "retry_main": (
                     "确认重跑正式任务",
                     "该场次已确认进入过正式任务。确认重跑后将从首段重新开始。",
@@ -306,24 +334,48 @@ def run_operator_panel(root, *, start_session, check_devices, version):
                     "确认重做第三轮练习",
                     "第三轮有未完成的记录。确认后将从第三轮首段重新开始。",
                 ),
-                "prac3": (
-                    "确认进入第三轮练习",
-                    "先完成四个练习区段，再由参与者确认开始正式任务。",
-                ),
             }[retry]
-            summary = f"{next_step}\n\n{progress.summary()}\n保存位置  {root / 'formal' / code}"
             if not confirm_launch(
                 dialog,
-                "确认正式采集",
-                f"{code} · 计划采集场次 {plan} · 效能序列 {sequence}",
-                summary,
+                "确认重跑",
+                f"{code} · 第 {plan} 场 · 效能序列 {sequence}",
+                next_step,
                 action,
             ):
                 return
+        run_formal_stage(info, plan, stage, retry=retry)
+
+    def launch_retest():
+        info = selected_info()
+        if info is None:
+            return
+        plan = next_retest
+        update_preview()
+        if plan is None or plan != next_retest:
+            notice.setText("场次进度已更新。请先核对登记页，再安排复测。")
+            return
+        code = info["被试编号"]
+        if confirm_launch(
+            dialog,
+            "确认安排复测",
+            f"{code} · 新建第 {plan} 场",
+            "新场次会单独记录进度，并从练习 1「颜色与按键」开始。",
+            "确认并开始练习",
+        ):
+            run_formal_stage(info, plan, "prac1", new_plan=True)
+
+    def run_formal_stage(info, plan, stage, *, retry=None, new_plan=False):
+        notice.clear()
         result = run_in_task_window(
-            start_session, info, "formal", plan=plan, stage=stage, retry=retry
+            start_session,
+            info,
+            "formal",
+            plan=plan,
+            stage=stage,
+            retry=retry,
+            new_plan=new_plan,
         )
-        show_result(result, code, "formal", plan=plan, stage=stage)
+        show_result(result, info["被试编号"], "formal", plan=plan, stage=stage)
 
     def launch_development():
         info = selected_info()
@@ -371,7 +423,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             show_result(result, code, mode)
 
     code_field.textChanged.connect(update_preview)
-    plan_field.valueChanged.connect(update_preview)
+    plan_choice.currentIndexChanged.connect(update_preview)
     mode_field.currentIndexChanged.connect(update_preview)
     direction_field.currentIndexChanged.connect(update_preview)
     development_toggle.toggled.connect(set_development_visible)
@@ -382,6 +434,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     folder.clicked.connect(lambda: open_folder(last_path, dialog))
     start.clicked.connect(lambda: launch_formal())
     practice.clicked.connect(lambda: launch_formal(choose_stage=True))
+    retest.clicked.connect(launch_retest)
     dev_start.clicked.connect(launch_development)
     code_field.setFocus()
     update_preview()

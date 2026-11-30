@@ -14,7 +14,11 @@ from check_timing import ScriptedKeyboard, VirtualClock, VirtualStim  # noqa: E4
 from stroop_efficacy import archive  # noqa: E402
 from stroop_efficacy import experiment as task  # noqa: E402
 from stroop_efficacy.design import run_settings  # noqa: E402
-from stroop_efficacy.formal_progress import formal_progress, lock_formal_run  # noqa: E402
+from stroop_efficacy.formal_progress import (  # noqa: E402
+    formal_progress,
+    lock_formal_run,
+    participant_progress,
+)
 from stroop_efficacy.session_data import (  # noqa: E402
     TABLE_FIELDS,
     read_session_snapshot,
@@ -313,7 +317,7 @@ def verify_formal_protocol(root, keyboard):
         ):
             raise OSError("QA failure after publishing confirmation")
 
-    def start(stage, *, plan=1, retry=None, direction="自动"):
+    def start(stage, *, plan=1, retry=None, direction="自动", new_plan=False):
         return launcher.start_session(
             {**info, "漂移方向": direction},
             "formal",
@@ -321,6 +325,7 @@ def verify_formal_protocol(root, keyboard):
             plan=plan,
             stage=stage,
             retry=retry,
+            new_plan=new_plan,
         )
 
     def progress(plan=1):
@@ -332,6 +337,12 @@ def verify_formal_protocol(root, keyboard):
         patch.object(task.StroopEfficacyExp, "run_interval", run_interval),
         patch.object(task, "write_snapshot", snapshot),
     ):
+        participant = participant_progress(root, code)
+        assert (
+            participant.plan_candidates() == [1]
+            and participant.next_retest_plan() is None
+        )
+        assert start("prac1", plan=2, new_plan=True).status == "startup_failed"
         assert start("prac2").status == start("main").status == "startup_failed"
         with lock_formal_run(root, code, 1):
             assert "另一个窗口" in start("prac1").detail
@@ -415,8 +426,22 @@ def verify_formal_protocol(root, keyboard):
         assert progress().completed == {"prac1": 2, "prac2": 1, "prac3": 1, "main": 1}
         assert start("main", retry="retry_main").status == "startup_failed"
 
+        participant = participant_progress(root, code)
+        assert (
+            participant.plan_candidates() == [1] and participant.next_retest_plan() == 2
+        )
         interrupt_at = ""
-        assert start("prac1", plan=2).status == "completed"
+        assert start("prac1", plan=2, new_plan=True).status == "completed"
+        stale_retest = start("prac1", plan=2, new_plan=True)
+        assert (
+            stale_retest.status == "startup_failed"
+            and "场次进度已更新" in stale_retest.detail
+        )
+        participant = participant_progress(root, code)
+        assert (
+            participant.plan_candidates() == [2]
+            and participant.next_retest_plan() is None
+        )
         assert start("prac2", plan=2).status == "completed"
         interrupt_at = "bad_final_snapshot"
         damaged_completion = start("main", plan=2)
@@ -656,8 +681,13 @@ def verify_studio_dialogs(root):
             ("实验员登记", "formal_second"),
             ("选择练习", "判断字色"),
             ("实验员登记", "formal_ready"),
-            ("确认正式采集", "返回修改"),
+            ("实验员登记", "formal_resume"),
             ("实验员登记", "formal_retry"),
+            ("确认重跑", "返回修改"),
+            ("实验员登记", "formal_completed"),
+            ("确认安排复测", "确认并开始练习"),
+            ("实验员登记", "formal_retest"),
+            ("实验员登记", "formal_ambiguous"),
             ("实验员登记", "invalid"),
             ("请核对参与者编码", "OK"),
             ("实验员登记", "device"),
@@ -683,14 +713,8 @@ def verify_studio_dialogs(root):
 
     formal_launches = []
 
-    def start_session(info, mode, **kwargs):
-        if mode != "formal":
-            assert not kwargs
-            launches.append((info, mode))
-            return next(cases)
-        formal_launches.append((info, kwargs))
-        stage = kwargs["stage"]
-        path = root / mode / formal_code / f"qa-{stage}"
+    def record_formal(plan, stage, status, *, confirmed=False):
+        path = root / "formal" / formal_code / archive.new_session_id(plan)
         path.mkdir(parents=True)
         write_snapshot(
             path,
@@ -698,15 +722,27 @@ def verify_studio_dialogs(root):
             {
                 "会话编号": path.name,
                 "被试编号": formal_code,
-                "运行模式": mode,
-                "会话状态": "completed",
-                "计划采集场次": kwargs["plan"],
+                "运行模式": "formal",
+                "会话状态": status,
+                "计划采集场次": plan,
                 "采集阶段": stage,
-                "第三轮练习完成": False,
-                "正式任务已确认": False,
+                "第三轮练习完成": stage == "main",
+                "正式任务已确认": confirmed,
+                "正式调度": {"来源序列": "B"},
             },
         )
-        return launcher.SessionResult("completed", path)
+        return path
+
+    def start_session(info, mode, **kwargs):
+        if mode != "formal":
+            assert not kwargs
+            launches.append((info, mode))
+            return next(cases)
+        formal_launches.append((info, kwargs))
+        stage = kwargs["stage"]
+        status = "interrupted" if stage == "main" else "completed"
+        path = record_formal(kwargs["plan"], stage, status)
+        return launcher.SessionResult(status, path)
 
     def button(widget, text):
         return next(
@@ -735,9 +771,12 @@ def verify_studio_dialogs(root):
                 mode = widget.findChild(QtWidgets.QComboBox, "run_mode")
                 result = widget.findChild(QtWidgets.QLabel, "session_result")
                 if action.startswith("formal_"):
-                    plan = widget.findChild(QtWidgets.QSpinBox, "planned_session")
+                    plan_choice = widget.findChild(
+                        QtWidgets.QComboBox, "formal_plan_choice"
+                    )
                     stage_view = widget.findChild(QtWidgets.QWidget, "formal_progress")
                     formal_start = button(widget, "开始正式任务")
+                    retest = button(widget, "安排复测")
 
                     def progress_text():
                         return "\n".join(
@@ -746,56 +785,82 @@ def verify_studio_dialogs(root):
                             if not label.isHidden()
                         )
 
-                    if action == "formal_initial":
-                        assert plan.value() == 1
-                        field.setText(formal_code.lower())
-                        plan.setValue(2)
-                        assert (
-                            "练习 1" in progress_text() and not formal_start.isEnabled()
-                        )
-                    elif action == "formal_second":
-                        assert "颜色与按键 · 已完成 1 次" in progress_text()
-                        assert not formal_start.isEnabled()
-                    elif action == "formal_ready":
-                        assert formal_start.isEnabled()
-                        assert "判断字色 · 已完成 1 次" in progress_text()
-                        plan.setValue(1)
-                        assert not formal_start.isEnabled()
-                        plan.setValue(2)
+                    def refresh_code():
                         field.setText("QA-OTHER")
                         assert not formal_start.isEnabled()
                         field.setText(formal_code)
-                        assert formal_start.isEnabled()
-                    else:
-                        prior = root / "formal" / formal_code / "qa-main"
-                        prior.mkdir()
-                        write_snapshot(
-                            prior,
-                            [(name, []) for name in TABLE_FIELDS],
-                            {
-                                "会话编号": prior.name,
-                                "被试编号": formal_code,
-                                "运行模式": "formal",
-                                "会话状态": "interrupted",
-                                "计划采集场次": 2,
-                                "采集阶段": "main",
-                                "第三轮练习完成": True,
-                                "正式任务已确认": True,
-                                "正式调度": {"来源序列": "B"},
-                            },
+
+                    if action == "formal_initial":
+                        field.setText(formal_code.lower())
+                        assert (
+                            "第 1 场" in progress_text() and "练习 1" in progress_text()
                         )
+                        assert not plan_choice.isVisible() and not retest.isVisible()
+                        assert not formal_start.isEnabled()
+                        action = "练习"
+                    elif action == "formal_second":
+                        assert "颜色与按键 · 已完成 1 次" in progress_text()
+                        assert (
+                            not formal_start.isEnabled() and not plan_choice.isVisible()
+                        )
+                        action = "练习"
+                    elif action == "formal_ready":
+                        refresh_code()
+                        assert formal_start.isEnabled()
+                        assert "判断字色 · 已完成 1 次" in progress_text()
+                        assert not plan_choice.isVisible()
+                        action = "开始正式任务"
+                    elif action == "formal_resume":
+                        assert "第 1 场" in progress_text()
+                        assert (
+                            "进入正式任务确认页" in progress_text()
+                            and formal_start.isEnabled()
+                        )
+                        action = "开始正式任务"
+                    elif action == "formal_retry":
+                        record_formal(1, "main", "interrupted", confirmed=True)
                         direction = widget.findChild(
                             QtWidgets.QComboBox, "sequence_assignment"
                         )
                         direction.setCurrentIndex(direction.findData("正向"))
-                        assert not formal_start.isEnabled()
-                        assert "请选择序列 B" in progress_text()
+                        assert (
+                            not formal_start.isEnabled()
+                            and "请选择序列 B" in progress_text()
+                        )
                         direction.setCurrentIndex(direction.findData("自动"))
                         assert formal_start.isEnabled()
-                        pending = next(actions)
-                        QtCore.QTimer.singleShot(40, tick)
-                        return
-                    action = "开始正式任务" if action == "formal_ready" else "练习"
+                        action = "开始正式任务"
+                    elif action == "formal_completed":
+                        record_formal(1, "main", "completed", confirmed=True)
+                        refresh_code()
+                        assert "正式任务 · 已完成" in progress_text()
+                        assert retest.isVisible() and not formal_start.isEnabled()
+                        assert not plan_choice.isVisible()
+                        action = "安排复测"
+                    elif action == "formal_retest":
+                        assert "第 2 场" in progress_text()
+                        assert "颜色与按键 · 已完成 1 次" in progress_text()
+                        assert not retest.isVisible() and not plan_choice.isVisible()
+                        action = None
+                    elif action == "formal_ambiguous":
+                        record_formal(3, "prac1", "completed")
+                        refresh_code()
+                        assert (
+                            plan_choice.isVisible()
+                            and plan_choice.currentData() is None
+                        )
+                        assert "有多个场次待处理" in progress_text()
+                        assert (
+                            not button(widget, "练习").isEnabled()
+                            and not formal_start.isEnabled()
+                        )
+                        plan_choice.setCurrentIndex(plan_choice.findData(3))
+                        assert "第 3 场" in progress_text()
+                        assert (
+                            button(widget, "练习").isEnabled()
+                            and not formal_start.isEnabled()
+                        )
+                        action = None
                 elif action == "invalid":
                     assert button(widget, "练习").isVisible()
                     field.clear()
@@ -848,9 +913,12 @@ def verify_studio_dialogs(root):
                     action = "颜色与按键"
                 else:
                     assert button(widget, "判断字色").isEnabled()
-            if title == "确认正式采集":
-                assert f"{formal_code} · 计划采集场次 2" in widget.text()
-                assert "先完成四个练习区段" in widget.informativeText()
+            if title == "确认重跑":
+                assert f"{formal_code} · 第 1 场" in widget.text()
+                assert "从首段重新开始" in widget.informativeText()
+            if title == "确认安排复测":
+                assert f"{formal_code} · 新建第 2 场" in widget.text()
+                assert "从练习 1" in widget.informativeText()
             if title == "查找场次":
                 table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
                 assert table.rowCount() == 5
@@ -881,7 +949,7 @@ def verify_studio_dialogs(root):
                 QtCore.QTimer.singleShot(40, tick)
             if action == "close":
                 widget.close()
-            else:
+            elif action:
                 button(widget, action).click()
         except Exception as exc:
             errors.append(exc)
@@ -912,9 +980,15 @@ def verify_studio_dialogs(root):
         assert formal_launches == [
             (
                 {**INFO, "被试编号": formal_code},
-                {"plan": 2, "stage": stage, "retry": None},
+                {"plan": plan, "stage": stage, "retry": retry, "new_plan": new_plan},
             )
-            for stage in ("prac1", "prac2")
+            for plan, stage, retry, new_plan in (
+                (1, "prac1", None, False),
+                (1, "prac2", None, False),
+                (1, "main", "prac3", False),
+                (1, "main", "confirmation", False),
+                (2, "prac1", None, True),
+            )
         ]
         check.assert_called_once()
         assert open_folder.call_args.args[0] == completed.path
