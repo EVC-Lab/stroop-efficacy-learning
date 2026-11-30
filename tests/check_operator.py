@@ -751,15 +751,7 @@ def verify_studio_dialogs(root):
     app = QtWidgets.QApplication.instance()
     entries = archive.list_sessions(root, CODE)
     completed = next(entry for entry in entries if entry.status == "completed")
-    interrupted = next(entry for entry in entries if entry.status == "interrupted")
-    cases = iter(
-        [
-            launcher.SessionResult("startup_failed", detail="PTB unavailable"),
-            launcher.SessionResult("interrupted", interrupted.path),
-            launcher.SessionResult("completed", completed.path),
-            launcher.SessionResult("completed", completed.path),
-        ]
-    )
+    cases = iter(("startup_failed", "interrupted", "completed", "completed"))
     formal_code = "QA-UI-FORMAL-02"
     repair_code = "QA-UI-REPAIR-02"
     actions = iter(
@@ -784,27 +776,28 @@ def verify_studio_dialogs(root):
             ("实验员登记", "pretest_history"),
             ("查找场次", "pretest_records"),
             ("实验员登记", "pretest_off"),
-            ("实验员登记", "invalid"),
-            ("请核对参与者编码", "OK"),
+            ("实验员登记", "expand_development"),
             ("实验员登记", "device"),
             ("实验员登记", "history"),
             ("查找场次", "filter"),
-            ("实验员登记", "启动快跑"),
+            ("实验员登记", "quick_cancel"),
             ("确认启动", "返回修改"),
             ("实验员登记", "启动快跑"),
-            ("确认启动", "确认重跑"),
+            ("确认启动", "确认启动"),
             ("实验员登记", "failed"),
-            ("确认启动", "确认重跑"),
+            ("确认启动", "确认启动"),
             ("实验员登记", "interrupted"),
-            ("确认启动", "确认重跑"),
+            ("确认启动", "确认启动"),
             ("实验员登记", "next"),
-            ("确认启动", "确认重跑"),
+            ("确认启动", "确认启动"),
             ("实验员登记", "close"),
         ]
     )
     pending = next(actions)
     errors = []
     launches = []
+    quick_confirmations = []
+    quick_paths = []
     panel = None
 
     formal_launches = []
@@ -840,7 +833,25 @@ def verify_studio_dialogs(root):
         if mode == "quick":
             assert not kwargs
             launches.append((info, mode))
-            return next(cases)
+            status = next(cases)
+            if status == "startup_failed":
+                return launcher.SessionResult(status, detail="PTB unavailable")
+            code = info["被试编号"]
+            path = root / "quick" / code / archive.new_session_id()
+            path.mkdir(parents=True)
+            write_snapshot(
+                path,
+                [(name, []) for name in TABLE_FIELDS],
+                {
+                    "会话编号": path.name,
+                    "被试编号": code,
+                    "运行模式": mode,
+                    "会话状态": status,
+                    "完整区段数": 12 if status == "completed" else 0,
+                },
+            )
+            quick_paths.append(path)
+            return launcher.SessionResult(status, path)
         formal_launches.append((info, mode, kwargs))
         stage = kwargs["stage"]
         status = "interrupted" if stage == "main" else "completed"
@@ -909,6 +920,28 @@ def verify_studio_dialogs(root):
                         assert toggle.isVisible() and not toggle.isChecked()
                         assert toggle.y() > devices.y()
                         assert not quick_start.isVisible()
+                        field.setText(formal_code.lower())
+                        app.processEvents()
+                        widget.resize(widget.width(), widget.height() + 40)
+                        upper_controls = (
+                            field,
+                            mode_tabs,
+                            stage_view,
+                            formal_start,
+                            devices,
+                            toggle,
+                        )
+
+                        def registration_geometry():
+                            return [
+                                QtCore.QRect(
+                                    control.mapTo(widget, QtCore.QPoint()),
+                                    control.size(),
+                                )
+                                for control in upper_controls
+                            ]
+
+                        upper_geometry = registration_geometry()
                         collapsed_height = widget.height()
                         app.setActiveWindow(widget)
                         devices.setFocus()
@@ -918,12 +951,13 @@ def verify_studio_dialogs(root):
                         expanded_height = widget.height()
                         assert toggle.isChecked() and quick_start.isVisible()
                         assert expanded_height > collapsed_height
+                        assert registration_geometry() == upper_geometry
                         toggle.click()
                         assert (
                             not quick_start.isVisible()
-                            and widget.height() < expanded_height
+                            and widget.height() == collapsed_height
                         )
-                        field.setText(formal_code.lower())
+                        assert registration_geometry() == upper_geometry
                         QtTest.QTest.mouseClick(
                             mode_tabs,
                             QtCore.Qt.MouseButton.LeftButton,
@@ -1042,7 +1076,7 @@ def verify_studio_dialogs(root):
                         quick_path = widget.findChild(
                             QtWidgets.QLabel, "development_archive_path"
                         )
-                        assert quick_path.text() == str(root / "quick" / repair_code)
+                        assert quick_path.text() == str(root / "quick")
                         assert not button(widget, "开始预实验任务").isEnabled()
                         action = "练习"
                     else:
@@ -1053,18 +1087,17 @@ def verify_studio_dialogs(root):
                 elif action == "pretest_history":
                     assert "预实验 · 已完成" in result.text()
                     action = "查找场次"
-                elif action == "invalid":
+                elif action == "expand_development":
                     assert button(widget, "练习").isVisible()
-                    field.clear()
+                    field.setText("A/B")
                     assert not button(widget, "开始正式任务").isEnabled()
                     toggle = widget.findChild(
                         QtWidgets.QToolButton, "development_toggle"
                     )
                     assert not quick_start.isVisible()
                     toggle.click()
-                    assert quick_start.isVisible()
-                    field.setText("A/B")
-                    action = "启动快跑"
+                    assert quick_start.isVisible() and quick_start.isEnabled()
+                    action = None
                 elif action == "device":
                     action = "设备检查"
                 elif action == "history":
@@ -1072,14 +1105,22 @@ def verify_studio_dialogs(root):
                     path = widget.findChild(
                         QtWidgets.QLabel, "development_archive_path"
                     )
-                    assert path.text() == str(root / "quick" / CODE)
+                    assert path.text() == str(root / "quick")
                     action = "查找场次"
+                elif action == "quick_cancel":
+                    field.clear()
+                    action = "启动快跑"
                 elif action == "failed":
                     assert (
                         "启动失败" in result.text()
                         and "PTB unavailable" in result.text()
                     )
-                    assert field.text() == CODE.lower()
+                    assert not field.text()
+                    field.setText(CODE.lower())
+                    direction = widget.findChild(
+                        QtWidgets.QComboBox, "sequence_assignment"
+                    )
+                    direction.setCurrentIndex(direction.findData("正向"))
                     action = "启动快跑"
                 elif action == "interrupted":
                     assert "已中断" in result.text() and field.text() == CODE.lower()
@@ -1089,11 +1130,17 @@ def verify_studio_dialogs(root):
                     assert (
                         "已完成" in result.text() and "当前快照已校验" in result.text()
                     )
-                    assert "完整区段数  12" in result.text() and not field.text()
-                    assert str(completed.path) in result.text()
+                    assert (
+                        "完整区段数  12" in result.text()
+                        and field.text() == CODE.lower()
+                    )
+                    assert str(quick_paths[-1]) in result.text()
+                    direction = widget.findChild(
+                        QtWidgets.QComboBox, "sequence_assignment"
+                    )
+                    assert direction.currentData() == "正向"
                     if action == "next":
                         button(widget, "打开场次目录").click()
-                        field.setText(CODE)
                         action = "启动快跑"
                     else:
                         QtTest.QTest.keyClick(widget, QtCore.Qt.Key.Key_Escape)
@@ -1145,8 +1192,20 @@ def verify_studio_dialogs(root):
                 assert table.rowCount() == 0
                 action = "返回登记"
             if title == "确认启动":
-                assert "效能序列 B" in widget.text()
-                assert "已有 5 场" in widget.informativeText()
+                quick_code = widget.text().split(" · ", 1)[0]
+                assert (
+                    quick_code.startswith("QA-")
+                    and archive.participant_code(quick_code) == quick_code
+                )
+                quick_confirmations.append(quick_code)
+                direction = panel.findChild(
+                    QtWidgets.QComboBox, "sequence_assignment"
+                ).currentData()
+                sequence = (
+                    "B" if archive.performance_first(quick_code, direction) else "A"
+                )
+                assert f"效能序列 {sequence}" in widget.text()
+                assert str(root / "quick" / quick_code) in widget.informativeText()
                 assert "快跑" in widget.text()
                 assert "12 个区段，仅供检查流程" in widget.informativeText()
             pending = next(actions, None)
@@ -1180,7 +1239,14 @@ def verify_studio_dialogs(root):
         if errors:
             raise errors[0]
         assert pending is None
-        assert launches == [(INFO, "quick")] * 4
+        assert len(quick_confirmations) == len(set(quick_confirmations)) == 5
+        assert not (root / "quick" / quick_confirmations[0]).exists()
+        assert launches == [
+            ({"被试编号": code, "漂移方向": direction}, "quick")
+            for code, direction in zip(
+                quick_confirmations[1:], ("自动", "正向", "正向", "正向"), strict=True
+            )
+        ]
         assert formal_launches[:-1] == [
             (
                 {**INFO, "被试编号": formal_code},
@@ -1201,7 +1267,7 @@ def verify_studio_dialogs(root):
             {"plan": 1, "stage": "prac1", "retry": None, "new_plan": False},
         )
         check.assert_called_once()
-        assert open_folder.call_args.args[0] == completed.path
+        assert open_folder.call_args.args[0] == quick_paths[-2]
 
 
 if __name__ == "__main__":
@@ -1210,7 +1276,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--studio-ui", action="store_true")
     arguments = parser.parse_args()
-    with TemporaryDirectory() as directory:
+    with TemporaryDirectory(prefix="stroop-operator-archive-") as directory:
         root = Path(directory)
         verify_archive(root)
         verify_snapshot_states(root)

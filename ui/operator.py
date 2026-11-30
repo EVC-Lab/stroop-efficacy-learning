@@ -9,7 +9,7 @@ from stroop_efficacy.archive import (
     STAGED_MODES,
     STATUS,
     describe_session,
-    list_sessions,
+    new_session_id,
     participant_code,
     performance_first,
 )
@@ -74,7 +74,8 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     dialog.setMinimumWidth(520)
     layout = QtWidgets.QVBoxLayout(dialog)
 
-    form = QtWidgets.QFormLayout()
+    form = QtWidgets.QGridLayout()
+    form.setColumnStretch(1, 1)
     code_field = QtWidgets.QLineEdit()
     code_field.setObjectName("participant_code")
     code_field.setPlaceholderText("例如 S012，使用编号")
@@ -85,10 +86,18 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     direction_field.addItem("手动指定 B", "反向")
     path = plain_label(str(root))
     path.setObjectName("archive_path")
-    form.addRow("参与者编码", code_field)
-    form.addRow("序列分配", direction_field)
-    form.addRow("场次保存位置", path)
-    form.addRow("任务版本", plain_label(version))
+    for row, (caption, field) in enumerate(
+        (
+            ("参与者编码", code_field),
+            ("序列分配", direction_field),
+            ("场次保存位置", path),
+            ("任务版本", plain_label(version)),
+        )
+    ):
+        label = QtWidgets.QLabel(caption)
+        label.setBuddy(field)
+        form.addWidget(label, row, 0)
+        form.addWidget(field, row, 1)
     layout.addLayout(form)
 
     formal_layout = QtWidgets.QVBoxLayout()
@@ -173,10 +182,12 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     development.setObjectName("development_controls")
     dev_layout = QtWidgets.QFormLayout(development)
     dev_layout.setContentsMargins(16, 0, 0, 0)
-    dev_path = plain_label("")
+    quick_root = root / "quick"
+    dev_path = plain_label(str(quick_root))
     dev_path.setObjectName("development_archive_path")
     dev_start = QtWidgets.QPushButton("启动快跑")
     dev_start.setAutoDefault(False)
+    dev_layout.addRow("测试编号", plain_label("自动生成"))
     dev_layout.addRow("保存位置", dev_path)
     dev_layout.addRow(dev_start)
     layout.addWidget(development)
@@ -196,6 +207,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     latest_layout.addWidget(folder, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
     layout.addWidget(latest)
     latest.hide()
+    layout.addStretch()
     last_path = None
     displayed_code = displayed_plan = next_retest = None
 
@@ -253,21 +265,15 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             ]
             if result.save_failed:
                 lines.append("结束时的保存失败。上方状态仅反映当前可读取的记录。")
-            if (
-                plan is None
-                and result.status == "completed"
-                and entry.snapshot == "current"
-            ):
-                code_field.clear()
-                direction_field.setCurrentIndex(0)
         if result.detail:
             lines.append(result.detail)
         result_label.setText("\n".join(lines))
         folder.setVisible(last_path is not None)
         latest.show()
         update_preview()
-        code_field.setFocus()
-        code_field.selectAll()
+        if plan is not None:
+            code_field.setFocus()
+            code_field.selectAll()
 
     def show_history():
         browse_sessions(
@@ -280,19 +286,24 @@ def run_operator_panel(root, *, start_session, check_devices, version):
 
     def fit_content():
         # The default Qt minimum can clip labels after the dialog grows.
-        dialog.setMinimumHeight(dialog.sizeHint().height())
+        layout.activate()
+        height = layout.totalHeightForWidth(dialog.width())
+        if height < 0:
+            height = layout.sizeHint().height()
+        dialog.setMinimumHeight(height)
+        return height
 
     def set_development_visible(visible):
-        previous_hint = dialog.sizeHint().height()
+        previous_height = fit_content()
         previous_size = dialog.size()
         development_toggle.setArrowType(
             QtCore.Qt.ArrowType.DownArrow if visible else QtCore.Qt.ArrowType.RightArrow
         )
         development.setVisible(visible)
-        fit_content()
+        height = fit_content()
         dialog.resize(
             previous_size.width(),
-            previous_size.height() + dialog.sizeHint().height() - previous_hint,
+            previous_size.height() + height - previous_height,
         )
 
     def update_preview():
@@ -304,8 +315,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         mode = collection_mode()
         collection_path = root / mode
         path.setText(str(collection_path / code if code else collection_path))
-        quick_path = root / "quick"
-        dev_path.setText(str(quick_path / code if code else quick_path))
         selected = plan_choice.currentData() if code == displayed_code else None
         displayed_code, displayed_plan, next_retest = code, None, None
         choices = []
@@ -361,7 +370,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             progress is not None
             and not progress.blocked_reason("main", sequence=sequence)
         )
-        QtCore.QTimer.singleShot(0, fit_content)
+        # Apply row visibility before the disclosure uses the dialog's size hint.
+        progress_layout.activate()
+        progress_widget.updateGeometry()
+        fit_content()
         return progress
 
     def selected_info():
@@ -447,37 +459,16 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         show_result(result, info["被试编号"], mode, plan=plan, stage=stage)
 
     def launch_quick():
-        info = selected_info()
-        if info is None:
-            return
-        code = info["被试编号"]
-        try:
-            previous = list_sessions(root, code)
-        except OSError as exc:
-            QtWidgets.QMessageBox.warning(dialog, "无法读取场次目录", str(exc))
-            return
-        direction = info["漂移方向"]
+        code = f"QA-{new_session_id()[:16].upper()}"
+        direction = direction_field.currentData()
+        info = {"被试编号": code, "漂移方向": direction}
         sequence = "B" if performance_first(code, direction) else "A"
-        summary = [
-            "窗口模式，12 个区段，仅供检查流程。",
-            f"保存位置  {root / 'quick' / code}",
-        ]
-        if previous:
-            summary.append(f"该编码已有 {len(previous)} 场。本次将创建新会话。")
-            for entry in previous[:4]:
-                label = MODES.get(entry.mode, "旧版")
-                status = STATUS.get(entry.status, "需核对")
-                summary.append(
-                    f"{entry.started_at or '时间未记录'}  {label}  {status}  {entry.completed} 段"
-                )
-            if len(previous) > 4:
-                summary.append("可在「查找场次」查看其余记录。")
         if confirm_launch(
             dialog,
             "确认启动",
             f"{code} · {MODES['quick']} · 效能序列 {sequence}",
-            "\n".join(summary),
-            "确认重跑" if previous else "确认启动",
+            f"窗口模式，12 个区段，仅供检查流程。\n保存位置  {quick_root / code}",
+            "确认启动",
         ):
             result = run_in_task_window(start_session, info, "quick")
             show_result(result, code, "quick")
