@@ -72,4 +72,4 @@ python tests/check_timing.py --ptb-keyboard --fullscreen
 
 ## 许可
 
-本仓库代码采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，允许免费进行非商业用途的使用、修改和再分发，不授权商业用途。完整条款见 [LICENSE](LICENSE)。由于包含非商业限制，该许可不属于 OSI 定义的开源许可。
+本仓库用于运行任务的软件源代码及由其构建的可执行程序采用 [PolyForm Noncommercial License 1.0.0](LICENSE)。该许可允许非商业目的的使用、修改和再分发；同时明确允许慈善组织、教育机构、公共研究机构、公共安全或卫生组织、环境保护组织及政府机构使用，不因资金来源或资金义务而受限。除许可明确列出的组织用途外，其他商业用途未获该许可授权。许可范围仅限软件源代码及由其构建的可执行程序；说明文档、研究材料、图片等非软件内容不在本许可范围内。完整条款见 [LICENSE](LICENSE)。由于该许可限制商业用途，它不属于 OSI 定义的开源许可。

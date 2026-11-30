@@ -19,6 +19,10 @@ Linux：${XDG_DATA_HOME:-~/.local/share}/EVC-Lab/stroop-efficacy-learning/data
 
 如需由实验员统一指定采集目录，可在启动前设置环境变量 STROOP_EFFICACY_DATA_DIR。该目录必须可写，并应按项目的数据管理要求备份和限制访问。
 
+许可
+----
+本程序采用 PolyForm Noncommercial License 1.0.0。完整许可条款见本目录中的 LICENSE 文件；许可适用条件以该文件为准。
+
 验收与版本
 ----------
 每个发布包附带 build-info.json、smoke-test.json 和 SHA-256 校验文件。启动自检只验证程序资源、版本记录和数据目录可写；它不替代真实显示器、实体 PTB 键盘、中文输入法、完整任务流程及正式导出验收。

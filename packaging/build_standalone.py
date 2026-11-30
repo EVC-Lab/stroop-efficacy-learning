@@ -261,6 +261,7 @@ def build(version, platform_tag, root=ROOT, output_root=None):
         bundle = f"{APP_NAME}.app" if sys.platform == "darwin" else APP_NAME
         shutil.copytree(dist / bundle, staging / bundle, symlinks=True)
         copy_readme(root, staging, version)
+        shutil.copy2(root / "LICENSE", staging / "LICENSE")
         shutil.copy2(info_path, staging / "build-info.json")
         (staging / "smoke-test.json").write_text(
             json.dumps(smoke, ensure_ascii=False, indent=2), encoding="utf-8"
