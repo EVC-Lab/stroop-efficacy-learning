@@ -113,9 +113,8 @@ def verify_archive(root):
         if message.startswith("实验结束"):
             raise RuntimeError("final screen failure")
 
-    def fail_in_interval(exp):
+    def fail_in_interval(exp, phase):
         exp.save()
-        phase = "prac3" if exp.subj.endswith("-PRACTICE") else "main"
 
         def respond(*_args):
             if exp.rows_trials:
@@ -174,8 +173,12 @@ def verify_archive(root):
                 {**INFO, "被试编号": end_failure_code}, "quick", root, keyboard
             )
             assert result.status == "error" and "final screen failure" in result.detail
-        with patch.object(task.StroopEfficacyExp, "run", fail_in_interval):
-            for code in partial_codes:
+        for code, phase in zip(partial_codes, ("main", "prac3"), strict=True):
+            with patch.object(
+                task.StroopEfficacyExp,
+                "run",
+                lambda exp, phase=phase: fail_in_interval(exp, phase),
+            ):
                 result = launcher.run_registered(
                     {**INFO, "被试编号": code},
                     "formal",
@@ -205,7 +208,7 @@ def verify_archive(root):
     assert all(not stim.autoDraw for stim in startup_messages)
     (end_failure,) = archive.list_sessions(root, end_failure_code)
     assert end_failure.status == "error" and end_failure.completed == 12
-    for code, phase in zip(partial_codes, ("main", "prac3")):
+    for code, phase in zip(partial_codes, ("main", "prac3"), strict=True):
         (entry,) = archive.list_sessions(root, code)
         meta, recovered = read_session_snapshot(entry.path)
         assert not recovered and entry.status == "error" and entry.completed == 0
@@ -237,18 +240,22 @@ def verify_archive(root):
         assert not {"姓名", "性别", "年龄"} & meta.keys()
         assert (entry.path / "error.log").exists() == (entry.mode == "formal")
 
-    previous_pilot = root / "pilot" / CODE / "qa-old-pilot"
-    previous_pilot.mkdir(parents=True)
+    pilot = root / "pilot" / CODE / archive.new_session_id(1)
+    pilot.mkdir(parents=True)
     write_snapshot(
-        previous_pilot,
+        pilot,
         [(name, []) for name in TABLE_FIELDS],
         dict(
-            会话编号=previous_pilot.name,
+            会话编号=pilot.name,
             被试编号=CODE,
             运行模式="pilot",
             会话状态="interrupted",
             完整区段数=0,
             会话开始时间="2026-01-01T10:00:00+08:00",
+            计划采集场次=1,
+            采集阶段="prac1",
+            第三轮练习完成=False,
+            正式任务已确认=False,
         ),
     )
 
@@ -342,17 +349,16 @@ def verify_formal_protocol(root, keyboard):
             raise OSError("QA failure after publishing confirmation")
 
     def start(
-        stage, *, plan=1, retry=None, direction="自动", new_plan=False, pretest=False
+        stage, *, plan=1, retry=None, direction="自动", new_plan=False, mode="formal"
     ):
         return launcher.start_session(
             {**info, "漂移方向": direction},
-            "formal",
+            mode,
             root,
             plan=plan,
             stage=stage,
             retry=retry,
             new_plan=new_plan,
-            pretest=pretest,
         )
 
     def progress(plan=1):
@@ -504,20 +510,22 @@ def verify_formal_protocol(root, keyboard):
         assert "最新进度待核对" in start("main", plan=2).detail
 
         interrupt_at = ""
-        assert "请先完成练习 1" in start("main", pretest=True).detail
-        pretest_stage = start("prac1", pretest=True)
-        pretest_root = root / "pretest"
+        assert "请先完成练习 1" in start("main", mode="pilot").detail
+        with lock_formal_run(root, code, 1):
+            pretest_stage = start("prac1", mode="pilot")
         assert pretest_stage.status == "completed"
-        assert pretest_stage.path.parent == pretest_root / "formal" / code
+        assert pretest_stage.path.parent == root / "pilot" / code
         meta, recovered = read_session_snapshot(pretest_stage.path)
         assert not recovered and meta["预实验"] is True and meta["计划采集场次"] == 1
-        assert "请先完成练习 2" in start("main", pretest=True).detail
-        assert start("prac2", pretest=True).status == "completed"
-        pretest_main = start("main", pretest=True)
+        assert meta["运行模式"] == "pilot"
+        assert "请先完成练习 2" in start("main", mode="pilot").detail
+        assert start("prac2", mode="pilot").status == "completed"
+        pretest_main = start("main", mode="pilot")
         assert pretest_main.status == "completed"
         meta, recovered = read_session_snapshot(pretest_main.path)
         assert not recovered and meta["预实验"] is True and meta["正式任务已确认"]
         assert meta["完整区段数"] == 288 and len(meta["正式调度"]["探测题"]) == 72
+        assert formal_progress(root, code, 1, mode="pilot").completed["main"] == 1
         assert participant_progress(root, code).plan_candidates() == [2]
 
     entries = [
@@ -733,9 +741,6 @@ def verify_startup_checks(root):
         result = launcher.start_session(INFO, "quick", path)
         assert result.status == "startup_failed" and "PTB unavailable" in result.detail
         assert not list((path / "quick" / CODE).iterdir())
-        result = launcher.start_session(INFO, "quick", path, pretest=True)
-        assert result.status == "startup_failed" and "PTB unavailable" in result.detail
-        assert not list((path / "pretest" / "quick" / CODE).iterdir())
 
 
 def verify_studio_dialogs(root):
@@ -805,10 +810,9 @@ def verify_studio_dialogs(root):
     formal_launches = []
 
     def record_formal(
-        plan, stage, status, *, confirmed=False, code=formal_code, pretest=False
+        plan, stage, status, *, confirmed=False, code=formal_code, mode="formal"
     ):
-        destination = root / "pretest" if pretest else root
-        path = destination / "formal" / code / archive.new_session_id(plan)
+        path = root / mode / code / archive.new_session_id(plan)
         path.mkdir(parents=True)
         write_snapshot(
             path,
@@ -816,7 +820,7 @@ def verify_studio_dialogs(root):
             {
                 "会话编号": path.name,
                 "被试编号": code,
-                "运行模式": "formal",
+                "运行模式": mode,
                 "会话状态": status,
                 "计划采集场次": plan,
                 "采集阶段": stage,
@@ -832,16 +836,16 @@ def verify_studio_dialogs(root):
     repair_data = repair_meta.read_bytes()
     repair_meta.write_text("{", encoding="utf-8")
 
-    def start_session(info, mode, *, pretest, **kwargs):
-        if mode != "formal":
-            assert not kwargs and not pretest
+    def start_session(info, mode, **kwargs):
+        if mode == "quick":
+            assert not kwargs
             launches.append((info, mode))
             return next(cases)
-        formal_launches.append((info, pretest, kwargs))
+        formal_launches.append((info, mode, kwargs))
         stage = kwargs["stage"]
         status = "interrupted" if stage == "main" else "completed"
         path = record_formal(
-            kwargs["plan"], stage, status, code=info["被试编号"], pretest=pretest
+            kwargs["plan"], stage, status, code=info["被试编号"], mode=mode
         )
         return launcher.SessionResult(status, path)
 
@@ -1009,9 +1013,11 @@ def verify_studio_dialogs(root):
                     path = widget.findChild(QtWidgets.QLabel, "archive_path")
                     if action == "pretest_on":
                         assert toggle.isChecked()
-                        assert path.text() == str(
-                            root / "pretest" / "formal" / repair_code
+                        assert path.text() == str(root / "pilot" / repair_code)
+                        quick_path = widget.findChild(
+                            QtWidgets.QLabel, "development_archive_path"
                         )
+                        assert quick_path.text() == str(root / "quick" / repair_code)
                         assert not button(widget, "开始预实验任务").isEnabled()
                         action = "练习"
                     else:
@@ -1085,7 +1091,8 @@ def verify_studio_dialogs(root):
                 button(widget, "查找").click()
                 action = "返回登记"
             elif title == "查找场次" and action == "pretest_records":
-                assert "预实验" in widget.windowTitle()
+                mode = widget.findChild(QtWidgets.QComboBox, "archive_mode_filter")
+                assert mode.currentData() == "pilot"
                 table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
                 assert table.rowCount() == 1 and table.item(0, 1).text() == "预实验"
                 action = "返回登记"
@@ -1095,7 +1102,7 @@ def verify_studio_dialogs(root):
                 mode = widget.findChild(QtWidgets.QComboBox, "archive_mode_filter")
                 mode.setCurrentIndex(mode.findData("pilot"))
                 button(widget, "查找").click()
-                assert table.rowCount() == 1 and table.item(0, 1).text() == "预测试"
+                assert table.rowCount() == 1 and table.item(0, 1).text() == "预实验"
                 mode.setCurrentIndex(mode.findData("quick"))
                 saved = widget.findChild(QtWidgets.QComboBox, "archive_snapshot_filter")
                 saved.setCurrentIndex(saved.findData("current"))
@@ -1152,7 +1159,7 @@ def verify_studio_dialogs(root):
         assert formal_launches[:-1] == [
             (
                 {**INFO, "被试编号": formal_code},
-                False,
+                "formal",
                 {"plan": plan, "stage": stage, "retry": retry, "new_plan": new_plan},
             )
             for plan, stage, retry, new_plan in (
@@ -1165,7 +1172,7 @@ def verify_studio_dialogs(root):
         ]
         assert formal_launches[-1] == (
             {**INFO, "被试编号": repair_code},
-            True,
+            "pilot",
             {"plan": 1, "stage": "prac1", "retry": None, "new_plan": False},
         )
         check.assert_called_once()

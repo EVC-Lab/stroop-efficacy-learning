@@ -11,7 +11,6 @@ from stroop_efficacy.archive import (
     list_sessions,
     participant_code,
     performance_first,
-    session_archive_root,
 )
 from stroop_efficacy.formal_progress import STAGE_LABELS, participant_progress
 
@@ -171,12 +170,12 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     last_path = None
     displayed_code = displayed_plan = next_retest = None
 
-    def current_archive_root():
-        return session_archive_root(root, pretest=pretest.isChecked())
+    def collection_mode():
+        return "pilot" if pretest.isChecked() else "formal"
 
     def switch_collection():
         nonlocal last_path
-        formal.setTitle("预实验" if pretest.isChecked() else "正式采集")
+        formal.setTitle(MODES[collection_mode()])
         start.setText("开始预实验任务" if pretest.isChecked() else "开始正式任务")
         last_path = None
         latest.hide()
@@ -209,10 +208,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         outcome = (
             "启动失败" if result.status == "startup_failed" else STATUS[result.status]
         )
-        mode_label = (
-            "预实验" if mode == "formal" and pretest.isChecked() else MODES[mode]
-        )
-        lines = [f"{code} · {mode_label} · {outcome}"]
+        lines = [f"{code} · {MODES[mode]} · {outcome}"]
         if plan is not None:
             lines.append(f"计划采集场次  {plan} · {STAGE_LABELS[stage]}")
         if last_path is None:
@@ -245,10 +241,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
 
     def show_history():
         browse_sessions(
-            current_archive_root(),
+            root,
             code_field.text().strip(),
             dialog,
-            pretest=pretest.isChecked(),
+            initial_mode="pilot" if pretest.isChecked() else "",
         )
         update_preview()
 
@@ -275,10 +271,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             code = participant_code(code_field.text())
         except ValueError:
             code = None
-        archive_root = current_archive_root()
-        formal_path = archive_root / "formal"
-        path.setText(str(formal_path / code if code else formal_path))
-        quick_path = archive_root / "quick"
+        mode = collection_mode()
+        collection_path = root / mode
+        path.setText(str(collection_path / code if code else collection_path))
+        quick_path = root / "quick"
         dev_path.setText(str(quick_path / code if code else quick_path))
         selected = plan_choice.currentData() if code == displayed_code else None
         displayed_code, displayed_plan, next_retest = code, None, None
@@ -289,9 +285,9 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             summary = "输入参与者编码后查看练习进度。"
         else:
             try:
-                participant = participant_progress(archive_root, code)
+                participant = participant_progress(root, code, mode=mode)
             except OSError:
-                summary = "无法读取正式采集进度。请检查保存位置。"
+                summary = f"无法读取{MODES[mode]}进度。请检查保存位置。"
             else:
                 candidates = participant.plan_candidates()
                 next_retest = participant.next_retest_plan()
@@ -408,26 +404,25 @@ def run_operator_panel(root, *, start_session, check_devices, version):
 
     def run_formal_stage(info, plan, stage, *, retry=None, new_plan=False):
         notice.clear()
+        mode = collection_mode()
         result = run_in_task_window(
             start_session,
             info,
-            "formal",
+            mode,
             plan=plan,
             stage=stage,
             retry=retry,
             new_plan=new_plan,
-            pretest=pretest.isChecked(),
         )
-        show_result(result, info["被试编号"], "formal", plan=plan, stage=stage)
+        show_result(result, info["被试编号"], mode, plan=plan, stage=stage)
 
     def launch_quick():
         info = selected_info()
         if info is None:
             return
         code = info["被试编号"]
-        archive_root = current_archive_root()
         try:
-            previous = list_sessions(archive_root, code)
+            previous = list_sessions(root, code)
         except OSError as exc:
             QtWidgets.QMessageBox.warning(dialog, "无法读取场次目录", str(exc))
             return
@@ -435,7 +430,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         sequence = "B" if performance_first(code, direction) else "A"
         summary = [
             "窗口模式，12 个区段，仅供检查流程。",
-            f"保存位置  {archive_root / 'quick' / code}",
+            f"保存位置  {root / 'quick' / code}",
         ]
         if previous:
             summary.append(f"该编码已有 {len(previous)} 场。本次将创建新会话。")
@@ -454,9 +449,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             "\n".join(summary),
             "确认重跑" if previous else "确认启动",
         ):
-            result = run_in_task_window(
-                start_session, info, "quick", pretest=pretest.isChecked()
-            )
+            result = run_in_task_window(start_session, info, "quick")
             show_result(result, code, "quick")
 
     code_field.textChanged.connect(update_preview)

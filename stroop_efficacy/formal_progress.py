@@ -32,13 +32,12 @@ class FormalRun:
     plan: int
     stage: str
     third_completed: bool = False
-    pretest: bool = False
 
     def __post_init__(self):
         if type(self.plan) is not int or self.plan < 1:
             raise StageUnavailable("计划采集场次须为正整数。")
         if self.stage not in FORMAL_RUN_STAGES:
-            raise StageUnavailable("请选择有效的正式采集阶段。")
+            raise StageUnavailable("请选择有效的采集阶段。")
 
 
 @dataclass
@@ -171,17 +170,17 @@ class ParticipantProgress:
         return max(self.plans) + 1
 
 
-def participant_progress(root, code):
-    """Read the participant's verified saves once for all formal plans."""
+def participant_progress(root, code, *, mode="formal"):
+    """Read the participant's verified saves for plans in one collection mode."""
     participant = ParticipantProgress()
     normalized = participant_code(code)
-    directory = Path(root) / "formal" / normalized
+    directory = Path(root) / mode / normalized
     if not directory.exists():
         return participant
     for path in directory.iterdir():
         if not is_session_directory(path):
             continue
-        entry = describe_session(path, normalized, "formal")
+        entry = describe_session(path, normalized, mode)
         if entry.planned_session is None:
             if entry.snapshot == "unreadable":
                 participant.unreadable_unassigned = True
@@ -220,14 +219,14 @@ def participant_progress(root, code):
     return participant
 
 
-def formal_progress(root, code, plan):
-    return participant_progress(root, code).for_plan(plan)
+def formal_progress(root, code, plan, *, mode="formal"):
+    return participant_progress(root, code, mode=mode).for_plan(plan)
 
 
 @contextmanager
-def lock_formal_run(root, code, plan):
+def lock_formal_run(root, code, plan, *, mode="formal"):
     """由操作系统持锁，窗口退出或进程中止时随文件关闭释放。"""
-    directory = Path(root) / ".formal-locks" / participant_code(code)
+    directory = Path(root) / f".{mode}-locks" / participant_code(code)
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / f"{plan}.lock").open("a+b") as lock:
         lock.seek(0)

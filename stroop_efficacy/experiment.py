@@ -12,8 +12,9 @@ from psychopy import visual, core, event
 from psychopy import logging as psylog
 
 from .archive import (
+    MODES,
     PENDING_FORMAL_PREFIX,
-    RUN_MODES,
+    STAGED_MODES,
     describe_session,
     new_session_id,
     participant_code,
@@ -134,10 +135,10 @@ class StroopEfficacyExp:
         archive_root=None,
         formal_run=None,
     ):
-        if mode not in RUN_MODES:
+        if mode not in MODES:
             raise ValueError("无法识别运行模式。")
-        if (mode == "formal") != (formal_run is not None):
-            raise ValueError("仅正式采集需要指定场次和阶段。")
+        if (mode in STAGED_MODES) != (formal_run is not None):
+            raise ValueError("正式采集和预实验须指定场次和阶段。")
         self.outdir = None
         self.formal_run = formal_run
         self.main_confirmed = False
@@ -396,7 +397,7 @@ class StroopEfficacyExp:
                 for row in self.rows_intervals
             )
             meta.update(
-                预实验=self.formal_run.pretest,
+                预实验=self.mode == "pilot",
                 计划采集场次=self.formal_run.plan,
                 采集阶段=self.formal_run.stage,
                 第三轮练习完成=(

@@ -9,9 +9,9 @@ from stroop_efficacy.formal_progress import STAGE_LABELS
 from .common import open_folder, plain_label
 
 
-def browse_sessions(root, initial_code, parent, *, pretest=False):
+def browse_sessions(root, initial_code, parent, *, initial_mode=""):
     dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle("查找场次 · 预实验" if pretest else "查找场次")
+    dialog.setWindowTitle("查找场次")
     dialog.resize(860, 420)
     layout = QtWidgets.QVBoxLayout(dialog)
     search = QtWidgets.QHBoxLayout()
@@ -29,10 +29,9 @@ def browse_sessions(root, initial_code, parent, *, pretest=False):
     mode.setObjectName("archive_mode_filter")
     mode.addItem("全部模式", "")
     mode_labels = {**MODES, "legacy": "旧版"}
-    if pretest:
-        mode_labels["formal"] = "预实验"
     for key, name in mode_labels.items():
         mode.addItem(name, key)
+    mode.setCurrentIndex(mode.findData(initial_mode))
     saved = QtWidgets.QComboBox()
     saved.setObjectName("archive_snapshot_filter")
     saved.addItem("全部保存状态", "")
