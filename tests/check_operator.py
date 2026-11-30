@@ -907,6 +907,7 @@ def verify_studio_dialogs(root):
                         assert toggle.y() > devices.y()
                         assert not quick_start.isVisible()
                         collapsed_height = widget.height()
+                        app.setActiveWindow(widget)
                         devices.setFocus()
                         QtTest.QTest.keyClick(devices, QtCore.Qt.Key.Key_Tab)
                         assert toggle.hasFocus()
