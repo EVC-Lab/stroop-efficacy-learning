@@ -73,13 +73,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     dialog.setMinimumWidth(520)
     layout = QtWidgets.QVBoxLayout(dialog)
 
-    menu_bar = QtWidgets.QMenuBar(dialog)
-    menu_bar.setNativeMenuBar(False)
-    layout.setMenuBar(menu_bar)
-    development_toggle = menu_bar.addMenu("显示").addAction("开发与验证")
-    development_toggle.setObjectName("development_toggle")
-    development_toggle.setCheckable(True)
-
     form = QtWidgets.QFormLayout()
     code_field = QtWidgets.QLineEdit()
     code_field.setObjectName("participant_code")
@@ -124,9 +117,28 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     formal_layout.addLayout(formal_buttons)
     layout.addWidget(formal)
 
-    development = QtWidgets.QGroupBox("开发与验证")
+    buttons = QtWidgets.QHBoxLayout()
+    history = QtWidgets.QPushButton("查找场次")
+    devices = QtWidgets.QPushButton("设备检查")
+    buttons.addWidget(history)
+    buttons.addWidget(devices)
+    buttons.addStretch()
+    layout.addLayout(buttons)
+
+    development_toggle = QtWidgets.QToolButton()
+    development_toggle.setObjectName("development_toggle")
+    development_toggle.setText("开发与验证")
+    development_toggle.setToolButtonStyle(
+        QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+    )
+    development_toggle.setArrowType(QtCore.Qt.ArrowType.RightArrow)
+    development_toggle.setCheckable(True)
+    layout.addWidget(development_toggle, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
+
+    development = QtWidgets.QWidget()
     development.setObjectName("development_controls")
     dev_layout = QtWidgets.QFormLayout(development)
+    dev_layout.setContentsMargins(16, 0, 0, 0)
     mode_field = QtWidgets.QComboBox()
     mode_field.setObjectName("run_mode")
     mode_field.addItem("请选择运行模式", "")
@@ -141,13 +153,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     layout.addWidget(development)
     development.hide()
 
-    buttons = QtWidgets.QHBoxLayout()
-    history = QtWidgets.QPushButton("查找场次")
-    devices = QtWidgets.QPushButton("设备检查")
-    buttons.addWidget(history)
-    buttons.addWidget(devices)
-    buttons.addStretch()
-    layout.addLayout(buttons)
     notice = plain_label("")
     layout.addWidget(notice)
     latest = QtWidgets.QGroupBox("最近一场")
@@ -228,8 +233,17 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         dialog.setMinimumHeight(dialog.sizeHint().height())
 
     def set_development_visible(visible):
+        previous_hint = dialog.sizeHint().height()
+        previous_size = dialog.size()
+        development_toggle.setArrowType(
+            QtCore.Qt.ArrowType.DownArrow if visible else QtCore.Qt.ArrowType.RightArrow
+        )
         development.setVisible(visible)
-        QtCore.QTimer.singleShot(0, fit_content)
+        fit_content()
+        dialog.resize(
+            previous_size.width(),
+            previous_size.height() + dialog.sizeHint().height() - previous_hint,
+        )
 
     def update_preview():
         nonlocal displayed_code, displayed_plan, next_retest

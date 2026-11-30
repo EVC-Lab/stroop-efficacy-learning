@@ -679,7 +679,7 @@ def verify_startup_checks(root):
 
 def verify_studio_dialogs(root):
     """在真实 Qt 事件循环中验证同一窗口连续开场、失败后重试与关闭。"""
-    from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
+    from PyQt6 import QtCore, QtTest, QtWidgets
 
     operator_ui.ensureQtApp()
     app = QtWidgets.QApplication.instance()
@@ -821,6 +821,25 @@ def verify_studio_dialogs(root):
                         field.setText(formal_code)
 
                     if action == "formal_initial":
+                        toggle = widget.findChild(
+                            QtWidgets.QToolButton, "development_toggle"
+                        )
+                        devices = button(widget, "设备检查")
+                        assert toggle.isVisible() and not toggle.isChecked()
+                        assert toggle.y() > devices.y()
+                        assert not mode.isVisible()
+                        collapsed_height = widget.height()
+                        devices.setFocus()
+                        QtTest.QTest.keyClick(devices, QtCore.Qt.Key.Key_Tab)
+                        assert toggle.hasFocus()
+                        QtTest.QTest.keyClick(toggle, QtCore.Qt.Key.Key_Space)
+                        expanded_height = widget.height()
+                        assert toggle.isChecked() and mode.isVisible()
+                        assert expanded_height > collapsed_height
+                        toggle.click()
+                        assert (
+                            not mode.isVisible() and widget.height() < expanded_height
+                        )
                         field.setText(formal_code.lower())
                         assert (
                             "第 1 场" in progress_text() and "练习 1" in progress_text()
@@ -911,8 +930,11 @@ def verify_studio_dialogs(root):
                     assert button(widget, "练习").isVisible()
                     field.clear()
                     assert not button(widget, "开始正式任务").isEnabled()
+                    toggle = widget.findChild(
+                        QtWidgets.QToolButton, "development_toggle"
+                    )
                     assert not mode.isVisible()
-                    widget.findChild(QtGui.QAction, "development_toggle").trigger()
+                    toggle.click()
                     assert mode.isVisible()
                     field.setText("A/B")
                     action = "核对并启动"
@@ -1022,7 +1044,8 @@ def verify_studio_dialogs(root):
             root, start_session=start_session, check_devices=check, version="QA-version"
         )
         watchdog.stop()
-        assert not errors, errors
+        if errors:
+            raise errors[0]
         assert pending is None
         assert launches == [
             (INFO, mode) for mode in ("quick", "pilot", "quick", "quick")
