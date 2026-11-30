@@ -238,6 +238,9 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
         with TemporaryDirectory() as outdir, ExitStack() as patches:
             patches.enter_context(patch.object(exp, "outdir", outdir))
             patches.enter_context(patch.object(exp, "wait_space"))
+            drawn_icons = patches.enter_context(
+                patch.object(exp.feedback_icons, "draw", wraps=exp.feedback_icons.draw)
+            )
             patches.enter_context(
                 patch.object(
                     exp,
@@ -275,10 +278,17 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 "performance",
                 "random",
             }
+            assert [call.args[0] for call in drawn_icons.call_args_list] == [
+                row["效能类型"] for row in exp.rows_intervals
+            ]
+            drawn_icons.reset_mock()
             assert list(exp.yoke.buf) == list(task.CFG["YOKE_INIT_SCORES"])
             assert exp.total_score == 0
 
             exp.run_main()
+            assert [call.args[0] for call in drawn_icons.call_args_list] == list(
+                schedule.sources
+            )
             exp.save()
             meta = json.loads((Path(outdir) / "meta.json").read_text(encoding="utf-8"))
 
@@ -371,7 +381,7 @@ def check_interface_keys(exp):
 
 def check_interval_interruptions(exp):
     original_flip = exp.win.flip
-    original_draw = exp.fb_source.draw
+    original_draw = exp.feedback_icons.draw
     original_target = exp._present_target
 
     cases = (
@@ -398,9 +408,9 @@ def check_interval_interruptions(exp):
                 exp.timed_input.keyboard.queue(task.CFG["KEYS"][ink], onset + 0.12)
             return onset
 
-        def feedback_draw():
+        def feedback_draw(source):
             nonlocal pending_feedback
-            original_draw()
+            original_draw(source)
             if case in ("翻屏前按下但翻屏后读取", "反馈翻屏时按下", "反馈中"):
                 pending_feedback = True
             elif case == "反馈前":
@@ -442,7 +452,7 @@ def check_interval_interruptions(exp):
         with TemporaryDirectory() as directory:
             exp.outdir = directory
             with (
-                patch.object(exp.fb_source, "draw", feedback_draw),
+                patch.object(exp.feedback_icons, "draw", feedback_draw),
                 patch.object(
                     exp,
                     "make_trial_content",
@@ -732,12 +742,11 @@ def run_intervals(args):
                 exp.timed_input.keyboard.queue(key, end + 0.002)
         return timestamp
 
-    def time_feedback(score, eff_type, deadline, practice=False):
+    def time_feedback(score, eff_type, deadline):
         nonlocal feedback_entered
         assert deadline == end
-        assert practice == (scenario == "practice_timeout")
         feedback_entered = task.psylog.defaultClock.getTime()
-        return real_feedback(score, eff_type, deadline, practice=practice)
+        return real_feedback(score, eff_type, deadline)
 
     exp._fb_interval = time_feedback
     exp.word.draw = draw

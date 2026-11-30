@@ -67,6 +67,55 @@ def open_task_window(settings):
     return window
 
 
+class FeedbackSourceIcons:
+    """用同一外框绘制空白键帽或骰子。"""
+
+    def __init__(self, window):
+        color = (0.85, 0.85, 0.85)
+        outline = dict(lineColor=color, lineWidth=2, fillColor=None, autoLog=False)
+        self.frame = visual.Rect(window, width=0.115, height=0.115, **outline)
+        key_face = visual.Rect(window, width=0.078, height=0.070, **outline)
+        bevels = [
+            visual.Line(
+                window,
+                start=(side * 0.039, -0.025),
+                end=(side * 0.0575, -0.0575),
+                lineColor=color,
+                lineWidth=2,
+                autoLog=False,
+            )
+            for side in (-1, 1)
+        ]
+        pip = visual.Circle(
+            window, radius=0.008, fillColor=color, lineColor=None, autoLog=False
+        )
+        self.details = {
+            "performance": [
+                (key_face, (0, 0.010)),
+                *((bevel, (0, 0)) for bevel in bevels),
+            ],
+            "random": [
+                (pip, offset)
+                for offset in (
+                    (-0.029, 0.029),
+                    (0.029, 0.029),
+                    (0, 0),
+                    (-0.029, -0.029),
+                    (0.029, -0.029),
+                )
+            ],
+        }
+
+    def draw(self, source, center=(0, -0.075)):
+        details = self.details[source]
+        self.frame.pos = center
+        self.frame.draw()
+        x, y = center
+        for stim, (dx, dy) in details:
+            stim.pos = (x + dx, y + dy)
+            stim.draw()
+
+
 class StroopEfficacyExp:
     def __init__(
         self, info, keyboard=None, *, entrypoint, mode=None, archive_root=None
@@ -157,17 +206,7 @@ class StroopEfficacyExp:
         self.fb_score = visual.TextStim(
             self.win, "", font=f, color=(1, 1, 1), height=0.095, pos=(0, 0.115)
         )
-        self.fb_total = visual.TextStim(
-            self.win, "", font=f, color=(0.75, 0.75, 0.75), height=0.034, pos=(0, 0.275)
-        )
-        self.fb_source = visual.TextStim(
-            self.win,
-            "",
-            font=f,
-            color=(0.85, 0.85, 0.85),
-            height=0.040,
-            pos=(0, -0.075),
-        )
+        self.feedback_icons = FeedbackSourceIcons(self.win)
 
         # ---- 练习用的正误反馈 ----
         self.fb_acc = visual.TextStim(
@@ -340,7 +379,9 @@ class StroopEfficacyExp:
             print("\n数据已保存到：", self.outdir)
 
     # ------------------------------------------------------------------ 通用界面
-    def wait_space(self, text, height=0.042, color=(1, 1, 1)):
+    def wait_space(
+        self, text, height=0.042, color=(1, 1, 1), *, pos=(0, 0), draw_extra=None
+    ):
         stim = visual.TextStim(
             self.win,
             text,
@@ -349,9 +390,12 @@ class StroopEfficacyExp:
             height=height,
             wrapWidth=1.1,
             alignText="center",
+            pos=pos,
         )
         self._clear_response_buffer()
         stim.draw()
+        if draw_extra is not None:
+            draw_extra()
         onset = float(self.win.flip())
         if self.timed_input.wait_for_ui_key(onset, ["space"]) == "escape":
             self.abort()
@@ -380,8 +424,8 @@ class StroopEfficacyExp:
         self.timed_input.keyboard.clearEvents()
 
     # ------------------------------------------------------------------ 区段反馈
-    def _fb_interval(self, score, eff_type, deadline, practice=False):
-        """区段反馈（2.2）：本次得多少分 + 分数是否取决于表现，共 1500ms。"""
+    def _fb_interval(self, score, eff_type, deadline):
+        """在固定作答窗结束后显示本段积分和计分来源图标。"""
         if deadline is None or not isfinite(deadline):
             raise ValueError("区段反馈需要有限的作答截止时刻。")
         if score > 0:
@@ -392,15 +436,7 @@ class StroopEfficacyExp:
             self.fb_score.setColor((0.8, 0.8, 0.8))
         self.fb_score.draw()
 
-        if eff_type == "performance":
-            self.fb_source.text = "本段得分取决于你的表现"
-        else:
-            self.fb_source.text = "本段得分由随机抽取得到"
-        self.fb_source.draw()
-
-        if self.settings["SHOW_TOTAL_SCORE"] and not practice:
-            self.fb_total.text = "累计 %d 分" % int(round(self.total_score + score))
-            self.fb_total.draw()
+        self.feedback_icons.draw(eff_type)
 
         escape_at = self.timed_input.wait_until_or_escape(deadline)
         if escape_at is not None:
@@ -538,7 +574,7 @@ class StroopEfficacyExp:
                 score = history.sample(self.rng if practice else self.score_rng)
                 source = "抽取"
             feedback_on, feedback_off, escape_at = self._fb_interval(
-                score, eff_type, deadline, practice=practice
+                score, eff_type, deadline
             )
             if escape_at is not None:
                 if feedback_on is None or escape_at < feedback_on:
@@ -779,14 +815,38 @@ class StroopEfficacyExp:
             ink, word, _ = self.make_trial_content()
             self._practice_trial(ink, word, phase="prac2")
 
+    def _draw_feedback_legend(self):
+        for source, label, x in (
+            ("performance", "按表现计分", -0.24),
+            ("random", "随机计分", 0.24),
+        ):
+            self.feedback_icons.draw(source, center=(x, -0.12))
+            visual.TextStim(
+                self.win,
+                label,
+                font=self.settings["FONT"],
+                height=0.036,
+                pos=(x, -0.219),
+            ).draw()
+        visual.TextStim(
+            self.win,
+            "按空格开始。",
+            font=self.settings["FONT"],
+            height=0.036,
+            pos=(0, -0.33),
+        ).draw()
+
     def practice_free_window(self):
         self.wait_space(
             "练习 3 / 3：在一个区段内连续作答\n\n"
-            "每段给你一段固定的作答时间。每答完一题，就可以继续做下一题。\n"
-            "时间结束后会显示得分和来源。按表现计分时，每答对一题得 %d 分；"
-            "随机计分时，这一段答对多少题不会改变它的得分。\n\n"
-            "按空格开始。" % self.settings["POINT_PER_CORRECT"],
+            "在每段规定的时间内，每答完一题就可以继续做下一题。\n"
+            "每段结束时会显示本段得分，图标告诉你分数是怎么来的。\n\n"
+            "按表现计分时，每答对一题得 %d 分。\n"
+            "随机计分时，这一段答对多少题不会改变它的得分。"
+            % self.settings["POINT_PER_CORRECT"],
             height=0.036,
+            pos=(0, 0.18),
+            draw_extra=self._draw_feedback_legend,
         )
         history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])
         for i in range(self.settings["N_PRAC3"]):
@@ -814,7 +874,7 @@ class StroopEfficacyExp:
         self.wait_space(
             "正式任务开始\n\n"
             "请按字的颜色选键，忽略字义。红 → D，绿 → F，蓝 → J，黄 → K。\n"
-            "请在每段给定的时间内连续作答，区段结束时会显示得分和来源。\n\n"
+            "请在每段给定的时间内连续作答，区段结束时会显示本段得分和来源图标。\n\n"
             "有的区段按表现计分，每答对一题得 %d 分；有的区段由系统随机给分。\n"
             "作答时请兼顾速度和准确性。任务中会偶尔出现滑块问题，请按当下的判断作答。\n\n"
             "共 %d 个区段。按空格开始。" % (self.settings["POINT_PER_CORRECT"], n),
