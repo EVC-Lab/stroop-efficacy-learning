@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from check_timing import ScriptedKeyboard, VirtualClock, VirtualStim, task
 from run import ENTRYPOINT
@@ -285,6 +286,51 @@ def verify_export(tmpdir):
         assert tables["probes.csv"][0]["探针类型"] == "efficacy"
 
 
+def verify_snapshot_retries(directory):
+    directory.mkdir()
+    tables = [(name, []) for name in session_data.TABLE_FIELDS]
+    session_data.write_snapshot(directory, tables, {"会话状态": "running"})
+    replace = os.replace
+    errors = {session_data.RECOVERY_FILE: 5, "trials.csv": 32, "meta.json": 33}
+
+    def replace_busy(source, target):
+        if target.name in errors:
+            failure = PermissionError("QA busy file")
+            failure.winerror = errors.pop(target.name)
+            raise failure
+        replace(source, target)
+
+    with (
+        patch.object(session_data.os, "replace", side_effect=replace_busy),
+        patch.object(session_data, "sleep") as wait,
+    ):
+        session_data.write_snapshot(directory, tables, {"会话状态": "completed"})
+        assert not errors and wait.call_count == 3
+
+    current, recovered = session_data.read_session_snapshot(directory)
+    assert not recovered and current["会话状态"] == "completed"
+    with ZipFile(directory / session_data.RECOVERY_FILE) as backup:
+        previous, _ = session_data.checked_snapshot(backup.read)
+    assert previous["会话状态"] == "running"
+
+    for winerror, attempts in ((5, 6), (None, 1)):
+        failure = PermissionError("QA persistent failure")
+        if winerror is not None:
+            failure.winerror = winerror
+        with (
+            patch.object(session_data.os, "replace", side_effect=failure) as busy,
+            patch.object(session_data, "sleep") as wait,
+        ):
+            try:
+                session_data.write_snapshot(directory, tables, {"会话状态": "error"})
+            except PermissionError as exc:
+                assert exc is failure
+            else:
+                raise AssertionError("A persistently busy archive was treated as saved")
+            assert busy.call_count == attempts and wait.call_count == attempts - 1
+    assert session_data.read_session_snapshot(directory) == (current, False)
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError(
@@ -292,6 +338,7 @@ if __name__ == "__main__":
         )
     with TemporaryDirectory() as directory:
         verify_export(Path(directory))
+        verify_snapshot_retries(Path(directory) / "snapshot-retries")
     print(
-        "Behavior exports passed: reruns, joins, missing responses, and interrupted publication."
+        "Behavior exports passed: reruns, joins, missing responses, interrupted publication, and bounded retries."
     )

@@ -9,6 +9,7 @@ from collections import Counter
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import sleep
 from zipfile import BadZipFile, ZipFile
 
 
@@ -211,17 +212,34 @@ def checked_snapshot(read_file):
         return None
 
 
-def read_session_snapshot(directory):
-    """先查当前快照，校验失败时查上一份已保存快照。"""
+def read_session_snapshot(directory, *, matches_meta=None):
+    """先查当前快照，校验或身份核对失败时查上一份。"""
     current = checked_snapshot(lambda name: (directory / name).read_bytes())
-    if current:
+    if current and (matches_meta is None or matches_meta(current[0])):
         return current[0], False
     try:
         with ZipFile(directory / RECOVERY_FILE) as archive:
             previous = checked_snapshot(archive.read)
     except (OSError, BadZipFile):
         previous = None
-    return (previous[0], True) if previous else (None, False)
+    if previous and (matches_meta is None or matches_meta(previous[0])):
+        return previous[0], True
+    return None, False
+
+
+def _replace_snapshot_file(source, destination):
+    # MoveFileEx can report access denied as well as a sharing violation if a
+    # Windows reader temporarily holds the target without delete sharing.
+    for delay in (0.01, 0.02, 0.04, 0.08, 0.16):
+        try:
+            os.replace(source, destination)
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            sleep(delay)
+        else:
+            return
+    os.replace(source, destination)
 
 
 def write_snapshot(outdir, tables, meta):
@@ -268,6 +286,6 @@ def write_snapshot(outdir, tables, meta):
                         archive.writestr(name, contents)
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(backup, outdir / RECOVERY_FILE)
+            _replace_snapshot_file(backup, outdir / RECOVERY_FILE)
         for staged in (*staged_files, staged_meta):
-            os.replace(staged, outdir / staged.name)
+            _replace_snapshot_file(staged, outdir / staged.name)

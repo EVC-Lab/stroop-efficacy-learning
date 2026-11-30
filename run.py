@@ -2,13 +2,19 @@
 
 import traceback
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 
+from stroop_efficacy.archive import MODES, participant_code, performance_first
 from stroop_efficacy.device_check import check_devices
 from stroop_efficacy.experiment import SessionInterrupted, StroopEfficacyExp
+from stroop_efficacy.formal_progress import (
+    FormalRun,
+    lock_formal_run,
+    participant_progress,
+)
 from stroop_efficacy.timing import open_timed_keyboard
 from ui.operator import run_operator_panel
 
@@ -23,11 +29,12 @@ class SessionResult:
     save_failed: bool = False
 
 
-def run_registered(info, mode, archive_root, keyboard):
+def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
     """运行一场实验，收回设备并返回任务结果。"""
     exp = None
     detail = ""
     save_failed = False
+    verified_completion = False
     try:
         with ExitStack() as cleanup:
             cleanup.callback(keyboard.stop)
@@ -37,6 +44,7 @@ def run_registered(info, mode, archive_root, keyboard):
                 entrypoint=ENTRYPOINT,
                 mode=mode,
                 archive_root=archive_root,
+                formal_run=formal_run,
             )
             cleanup.callback(exp.win.close)
             exp.run()
@@ -48,7 +56,15 @@ def run_registered(info, mode, archive_root, keyboard):
         if exp is None:
             return SessionResult("startup_failed", detail=f"无法启动实验窗口。{detail}")
         try:
-            exp.finish("error")
+            archive_status = (
+                exp.restore_published_formal_state() if formal_run is not None else None
+            )
+            verified_completion = archive_status == "completed"
+            if archive_status == "unverified":
+                save_failed = True
+                detail += "\n当前存档无法核验，已保留原始快照供核对。"
+            elif not verified_completion:
+                exp.finish("error")
         except (Exception, KeyboardInterrupt):
             save_failed = True
             traceback.print_exc()
@@ -58,12 +74,54 @@ def run_registered(info, mode, archive_root, keyboard):
                 (exp.outdir / "error.log").write_text(log, encoding="utf-8")
             except OSError:
                 traceback.print_exc()
-    return SessionResult(
-        "error" if detail else exp.session_status, exp.outdir, detail, save_failed
-    )
+    status = "error" if detail and not verified_completion else exp.session_status
+    return SessionResult(status, exp.outdir, detail, save_failed)
 
 
-def start_session(info, mode, archive_root):
+def start_session(
+    info, mode, archive_root, *, plan=None, stage=None, retry=None, new_plan=False
+):
+    """登记页的启动入口。在打开实验窗前重新检查存档与前置条件。"""
+    if mode not in MODES:
+        return SessionResult("startup_failed", detail="请选择有效的运行模式。")
+    try:
+        code = participant_code(info.get("被试编号", ""))
+        info = {**info, "被试编号": code}
+        if mode != "formal":
+            return _start_registered(info, mode, archive_root)
+        request = FormalRun(plan, stage)
+        with lock_formal_run(archive_root, code, request.plan):
+            participant = participant_progress(archive_root, code)
+            if new_plan and (
+                stage != "prac1" or participant.next_retest_plan() != plan
+            ):
+                return SessionResult(
+                    "startup_failed",
+                    detail="场次进度已更新。请先核对登记页，再安排复测。",
+                )
+            progress = participant.for_plan(request.plan)
+            direction = str(info.get("漂移方向", "自动")).strip()
+            sequence = "B" if performance_first(code, direction) else "A"
+            reason = progress.blocked_reason(request.stage, sequence=sequence)
+            if reason:
+                return SessionResult("startup_failed", detail=reason)
+            formal_run = request
+            if stage == "main":
+                entry = progress.main_entry()
+                if entry.startswith("retry_") and retry != entry:
+                    return SessionResult(
+                        "startup_failed",
+                        detail="该场次已有中断记录，请核对进度并确认重跑后再启动。",
+                    )
+                formal_run = replace(
+                    request, third_completed=bool(progress.completed["prac3"])
+                )
+            return _start_registered(info, mode, archive_root, formal_run=formal_run)
+    except (OSError, ValueError) as exc:
+        return SessionResult("startup_failed", detail=f"无法开始该阶段。{exc}")
+
+
+def _start_registered(info, mode, archive_root, *, formal_run=None):
     destination = archive_root / mode / info["被试编号"]
     try:
         destination.mkdir(parents=True, exist_ok=True)
@@ -82,7 +140,7 @@ def start_session(info, mode, archive_root):
             "startup_failed",
             detail=f"无法初始化 PTB 键盘。请检查 PsychoPy Studio 环境后重试。\n{exc}",
         )
-    return run_registered(info, mode, archive_root, keyboard)
+    return run_registered(info, mode, archive_root, keyboard, formal_run=formal_run)
 
 
 def launch_experiment():

@@ -6,12 +6,19 @@ from contextlib import ExitStack
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
-from uuid import uuid4
+from tempfile import TemporaryDirectory
 
 from psychopy import visual, core, event
 from psychopy import logging as psylog
 
-from .archive import MODES, participant_code, performance_first
+from .archive import (
+    MODES,
+    PENDING_FORMAL_PREFIX,
+    describe_session,
+    new_session_id,
+    participant_code,
+    performance_first,
+)
 from .design import CFG, YokeWindow, make_main_schedule, run_settings
 from .session_data import (
     EXPORT_VERSION,
@@ -118,10 +125,19 @@ class FeedbackSourceIcons:
 
 class StroopEfficacyExp:
     def __init__(
-        self, info, keyboard=None, *, entrypoint, mode=None, archive_root=None
+        self,
+        info,
+        keyboard=None,
+        *,
+        entrypoint,
+        mode=None,
+        archive_root=None,
+        formal_run=None,
     ):
         self.outdir = None
-        self.session_id = uuid4().hex
+        self.formal_run = formal_run
+        self.main_confirmed = False
+        self.session_id = new_session_id(formal_run.plan if formal_run else None)
         self.mode = (
             mode if mode is not None else ("quick" if CFG["DEBUG_FAST"] else "pilot")
         )
@@ -277,13 +293,33 @@ class StroopEfficacyExp:
         )
 
     # ------------------------------------------------------------------ 输出
+    def _session_directory(self):
+        return self.archive_root / self.mode / self.subj / self.session_id
+
     def _make_outdir(self):
-        directory = self.archive_root / self.mode / self.subj / self.session_id
+        directory = self._session_directory()
         directory.mkdir(parents=True, exist_ok=False)
         return directory
 
+    def restore_published_formal_state(self) -> str | None:
+        """Restore the verified current state and distinguish a damaged archive."""
+        directory = (
+            Path(self.outdir) if self.outdir is not None else self._session_directory()
+        )
+        if not directory.exists():
+            return None
+        self.outdir = directory
+        entry = describe_session(directory, self.subj, self.mode)
+        if entry.snapshot != "current" or entry.stage != self.formal_run.stage:
+            return "unverified"
+        self.main_confirmed |= entry.main_confirmed
+        if entry.verified_status == "completed":
+            self.session_status = entry.verified_status
+            self.finished_at = entry.finished_at
+        return entry.verified_status
+
     def save(self, verbose=False):
-        if self.outdir is None:
+        if self.outdir is None and self.formal_run is None:
             self.outdir = self._make_outdir()
         trials = self.rows_trials
         orphan_trials = []
@@ -356,6 +392,20 @@ class StroopEfficacyExp:
             实测刷新率Hz=self.refresh_hz,
             出题估计帧长s=self.frame_period,
         )
+        if self.formal_run is not None:
+            completed_practice = sum(
+                row["阶段"] == "prac3" and row["区段状态"] == "completed"
+                for row in self.rows_intervals
+            )
+            meta.update(
+                计划采集场次=self.formal_run.plan,
+                采集阶段=self.formal_run.stage,
+                第三轮练习完成=(
+                    self.formal_run.third_completed
+                    or completed_practice == self.settings["N_PRAC3"]
+                ),
+                正式任务已确认=self.main_confirmed,
+            )
         if package_kind == "studio":
             import platform
 
@@ -374,13 +424,31 @@ class StroopEfficacyExp:
             ("trials.csv", trials),
             ("probes.csv", self.rows_probes),
         )
-        write_snapshot(self.outdir, tables, meta)
+        if self.outdir is None:
+            # Publish a formal attempt only after its first snapshot has been written.
+            destination = self._session_directory()
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(
+                prefix=PENDING_FORMAL_PREFIX, dir=destination.parent
+            ) as staging:
+                write_snapshot(staging, tables, meta)
+                Path(staging).rename(destination)
+                self.outdir = destination
+        else:
+            write_snapshot(self.outdir, tables, meta)
         if verbose:
             print("\n数据已保存到：", self.outdir)
 
     # ------------------------------------------------------------------ 通用界面
     def wait_space(
-        self, text, height=0.042, color=(1, 1, 1), *, pos=(0, 0), draw_extra=None
+        self,
+        text,
+        height=0.042,
+        color=(1, 1, 1),
+        *,
+        pos=(0, 0),
+        draw_extra=None,
+        keys=("space",),
     ):
         stim = visual.TextStim(
             self.win,
@@ -397,8 +465,10 @@ class StroopEfficacyExp:
         if draw_extra is not None:
             draw_extra()
         onset = float(self.win.flip())
-        if self.timed_input.wait_for_ui_key(onset, ["space"]) == "escape":
+        key = self.timed_input.wait_for_ui_key(onset, keys)
+        if key == "escape":
             self.abort()
+        return key
 
     def abort(self):
         if self.session_status == "running":
@@ -815,7 +885,7 @@ class StroopEfficacyExp:
             ink, word, _ = self.make_trial_content()
             self._practice_trial(ink, word, phase="prac2")
 
-    def _draw_feedback_legend(self):
+    def _draw_feedback_legend(self, caption):
         for source, label, x in (
             ("performance", "按表现计分", -0.24),
             ("random", "随机计分", 0.24),
@@ -830,13 +900,13 @@ class StroopEfficacyExp:
             ).draw()
         visual.TextStim(
             self.win,
-            "按空格开始。",
+            caption,
             font=self.settings["FONT"],
             height=0.036,
             pos=(0, -0.33),
         ).draw()
 
-    def practice_free_window(self):
+    def show_free_window_instructions(self, caption):
         self.wait_space(
             "练习 3 / 3：在一个区段内连续作答\n\n"
             "在每段规定的时间内，每答完一题就可以继续做下一题。\n"
@@ -846,8 +916,11 @@ class StroopEfficacyExp:
             % self.settings["POINT_PER_CORRECT"],
             height=0.036,
             pos=(0, 0.18),
-            draw_extra=self._draw_feedback_legend,
+            draw_extra=lambda: self._draw_feedback_legend(caption),
         )
+
+    def practice_free_window(self):
+        self.show_free_window_instructions("按空格开始。")
         history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])
         for i in range(self.settings["N_PRAC3"]):
             eff_type = "performance" if i % 2 == 0 else "random"
@@ -858,6 +931,8 @@ class StroopEfficacyExp:
                 phase="prac3",
                 practice_yoke=history,
             )
+            if self.formal_run is not None:
+                self.save()
 
     # ------------------------------------------------------------------ 休息
     def show_break(self, done, total):
@@ -871,15 +946,28 @@ class StroopEfficacyExp:
     def run_main(self):
         schedule = self.main_schedule
         n = len(schedule.windows)
-        self.wait_space(
+        instructions = (
             "正式任务开始\n\n"
             "请按字的颜色选键，忽略字义。红 → D，绿 → F，蓝 → J，黄 → K。\n"
             "请在每段给定的时间内连续作答，区段结束时会显示本段得分和来源图标。\n\n"
             "有的区段按表现计分，每答对一题得 %d 分；有的区段由系统随机给分。\n"
             "作答时请兼顾速度和准确性。任务中会偶尔出现滑块问题，请按当下的判断作答。\n\n"
-            "共 %d 个区段。按空格开始。" % (self.settings["POINT_PER_CORRECT"], n),
-            height=0.036,
+            "共 %d 个区段。按空格开始。" % (self.settings["POINT_PER_CORRECT"], n)
         )
+        if self.formal_run is None:
+            self.wait_space(instructions, height=0.036)
+        else:
+            instructions += "\n按 I 重看第三轮练习说明。"
+            while (
+                self.wait_space(instructions, height=0.036, keys=("space", "i")) == "i"
+            ):
+                self.show_free_window_instructions("按空格返回正式任务确认页。")
+            self.main_confirmed = True
+            try:
+                self.save()
+            except (Exception, KeyboardInterrupt):
+                self.main_confirmed = False
+                raise
 
         for i, window in enumerate(schedule.windows):
             if (
@@ -897,7 +985,20 @@ class StroopEfficacyExp:
     # ------------------------------------------------------------------ 主流程
     def run(self):
         self.save()
-        if not self.settings.get("SKIP_PRACTICE", False):
+        if self.formal_run is not None:
+            practice = {
+                "prac1": self.practice_mapping,
+                "prac2": self.practice_color_word,
+            }.get(self.formal_run.stage)
+            if practice is not None:
+                practice()
+                self.finish("completed")
+                return
+            if not self.formal_run.third_completed:
+                self.practice_free_window()
+            # 继续已存档的场次时，正式刺激序列与第三轮是否刚完成无关。
+            self.rng.seed(f"{self.subj}-{self.group}")
+        elif not self.settings.get("SKIP_PRACTICE", False):
             self.practice_mapping()
             self.practice_color_word()
             self.practice_free_window()

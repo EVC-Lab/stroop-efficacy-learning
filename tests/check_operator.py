@@ -14,6 +14,11 @@ from check_timing import ScriptedKeyboard, VirtualClock, VirtualStim  # noqa: E4
 from stroop_efficacy import archive  # noqa: E402
 from stroop_efficacy import experiment as task  # noqa: E402
 from stroop_efficacy.design import run_settings  # noqa: E402
+from stroop_efficacy.formal_progress import (  # noqa: E402
+    formal_progress,
+    lock_formal_run,
+    participant_progress,
+)
 from stroop_efficacy.session_data import (  # noqa: E402
     TABLE_FIELDS,
     read_session_snapshot,
@@ -61,6 +66,7 @@ def verify_archive(root):
 
     def window_factory(**settings):
         window_sizes.append(settings["fullscr"])
+        opened_at = clock.getTime()
         probe = False
 
         def mouse_visible(visible):
@@ -70,7 +76,7 @@ def verify_archive(root):
         def flip():
             nonlocal probe
             when = clock.flip()
-            assert when < 420, "Synthetic operator run did not exit"
+            assert when - opened_at < 1800, "Synthetic operator run did not exit"
             if probe:
                 probe = False
                 keyboard.queue("right", clock.getTime() + 0.04)
@@ -183,8 +189,9 @@ def verify_archive(root):
             assert result.status == "startup_failed" and result.path is None
             assert "window setup failed" in result.detail
             stop_keyboard.assert_called_once()
-    assert window_sizes == [False, False, True, True, True, False, True, True, True]
-    assert len(closed_windows) == 9
+        assert window_sizes == [False, False, True, True, True, False, True, True, True]
+        assert len(closed_windows) == 9
+        verify_formal_protocol(root / "formal-check", keyboard)
     assert all(not stim.autoDraw for stim in startup_messages)
     (end_failure,) = archive.list_sessions(root, end_failure_code)
     assert end_failure.status == "error" and end_failure.completed == 12
@@ -254,6 +261,246 @@ def verify_archive(root):
     ]
 
 
+def verify_formal_protocol(root, keyboard):
+    """Exercise archive checkpoints and gates through the same launcher as Qt."""
+    code = "QA-STAGE-02"
+    info = {**INFO, "被试编号": code.lower()}
+    interrupt_at = ""
+    interval_runner = task.StroopEfficacyExp.run_interval
+    original_save = task.write_snapshot
+    formal_starts = 0
+    review_requested = False
+    practice_three_screens = 0
+
+    def wait_space(exp, text, **kwargs):
+        nonlocal review_requested, practice_three_screens
+        if text.startswith("练习 3"):
+            practice_three_screens += 1
+        if interrupt_at == "bad_final_snapshot" and text.startswith("实验结束"):
+            (exp.outdir / "meta.json").write_text("{", encoding="utf-8")
+            raise RuntimeError("QA end screen failure with invalid completed snapshot")
+        if interrupt_at == "mapping" and text.startswith("练习 1"):
+            exp.abort()
+        if interrupt_at == "confirmation" and text.startswith("正式任务开始"):
+            if not review_requested:
+                assert "i" in kwargs["keys"]
+                review_requested = True
+                return "i"
+            exp.abort()
+        return "space"
+
+    def run_interval(exp, idx, window, eff_type, phase="main", practice_yoke=None):
+        nonlocal formal_starts
+        if phase == "prac3" and idx == 1 and interrupt_at == "third":
+            exp.abort()
+        if phase == "main" and idx == 0:
+            formal_starts += 1
+            assert exp.total_score == 0 and list(exp.yoke.buf) == list(
+                task.CFG["YOKE_INIT_SCORES"]
+            )
+            if interrupt_at == "confirmed":
+                exp.abort()
+        return interval_runner(exp, idx, window, eff_type, phase, practice_yoke)
+
+    def snapshot(outdir, tables, meta):
+        if interrupt_at == "first_save":
+            raise OSError("QA first save failure")
+        if interrupt_at == "save" and meta["会话状态"] == "completed":
+            raise OSError("QA completion save failure")
+        original_save(outdir, tables, meta)
+        if interrupt_at == "published_completion" and meta["会话状态"] == "completed":
+            raise KeyboardInterrupt("QA interruption after publishing completion")
+        if (
+            interrupt_at == "published_confirmation"
+            and meta["会话状态"] == "running"
+            and meta["正式任务已确认"]
+        ):
+            raise OSError("QA failure after publishing confirmation")
+
+    def start(stage, *, plan=1, retry=None, direction="自动", new_plan=False):
+        return launcher.start_session(
+            {**info, "漂移方向": direction},
+            "formal",
+            root,
+            plan=plan,
+            stage=stage,
+            retry=retry,
+            new_plan=new_plan,
+        )
+
+    def progress(plan=1):
+        return formal_progress(root, code, plan)
+
+    with (
+        patch.object(launcher, "open_timed_keyboard", return_value=keyboard) as opened,
+        patch.object(task.StroopEfficacyExp, "wait_space", wait_space),
+        patch.object(task.StroopEfficacyExp, "run_interval", run_interval),
+        patch.object(task, "write_snapshot", snapshot),
+    ):
+        participant = participant_progress(root, code)
+        assert (
+            participant.plan_candidates() == [1]
+            and participant.next_retest_plan() is None
+        )
+        assert start("prac1", plan=2, new_plan=True).status == "startup_failed"
+        assert start("prac2").status == start("main").status == "startup_failed"
+        with lock_formal_run(root, code, 1):
+            assert "另一个窗口" in start("prac1").detail
+        opened.assert_not_called()
+
+        interrupt_at = "first_save"
+        unsaved = start("prac1")
+        assert (
+            unsaved.status == "error" and unsaved.save_failed and unsaved.path is None
+        )
+        assert not archive.list_sessions(root, code)
+        assert not progress().blocked_reason("prac1")
+
+        interrupt_at = "mapping"
+        assert start("prac1").status == "interrupted"
+        assert start("prac2").status == "startup_failed"
+        interrupt_at = "published_completion"
+        saved_practice = start("prac1")
+        assert saved_practice.status == "completed"
+        assert "after publishing completion" in saved_practice.detail
+        assert progress().completed["prac1"] == 1
+        interrupt_at = ""
+        assert start("prac1").status == "completed"
+        interrupt_at = "mapping"
+        assert start("prac1").status == "interrupted"
+        assert progress().completed["prac1"] == 2
+        assert progress(2).completed["prac1"] == 0
+        assert formal_progress(root, "QA-OTHER", 1).completed["prac1"] == 0
+        assert start("prac2", plan=2).status == "startup_failed"
+
+        interrupt_at = "save"
+        failed = start("prac2")
+        assert (
+            failed.status == "error" and "QA completion save failure" in failed.detail
+        )
+        assert progress().completed["prac2"] == 0
+        assert start("main").status == "startup_failed"
+        interrupt_at = ""
+        saved_practice = start("prac2")
+        assert saved_practice.status == "completed"
+        practice_meta = saved_practice.path / "meta.json"
+        practice_data = practice_meta.read_bytes()
+        practice_meta.write_text("{", encoding="utf-8")
+        assert (
+            archive.describe_session(saved_practice.path, code, "formal").snapshot
+            == "previous"
+        )
+        assert "请先完成练习 2" in start("main").detail
+        practice_meta.write_bytes(practice_data)
+
+        interrupt_at = "third"
+        partial = start("main")
+        assert partial.status == "interrupted"
+        meta, recovered = read_session_snapshot(partial.path)
+        assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 1
+        assert not meta["第三轮练习完成"] and not meta["正式任务已确认"]
+        assert progress().main_entry() == "retry_prac3"
+        assert start("main").status == "startup_failed"
+
+        interrupt_at = "confirmation"
+        before_main = start("main", retry="retry_prac3", direction="正向")
+        assert before_main.status == "interrupted"
+        meta, recovered = read_session_snapshot(before_main.path)
+        assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 4
+        assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
+        assert progress().main_entry() == "confirmation" and formal_starts == 0
+        assert review_requested and practice_three_screens == 3
+
+        interrupt_at = "published_confirmation"
+        failed_confirmation = start("main")
+        assert failed_confirmation.status == "error"
+        assert "after publishing confirmation" in failed_confirmation.detail
+        meta, recovered = read_session_snapshot(failed_confirmation.path)
+        assert not recovered and meta["正式任务已确认"] and formal_starts == 0
+        assert progress().main_entry() == "retry_main"
+        assert progress().confirmed_sequences == {"B"}
+
+        interrupt_at = "confirmed"
+        after_confirm = start("main", retry="retry_main")
+        assert after_confirm.status == "interrupted"
+        assert progress().main_entry() == "retry_main" and formal_starts == 1
+        assert progress().confirmed_sequences == {"B"}
+        practice_meta.write_text("{", encoding="utf-8")
+        damaged_practice = progress()
+        assert (
+            damaged_practice.completed["prac2"] == 0
+            and damaged_practice.recovery_needed
+        )
+        assert "判断字色 · 完成次数待核对" in damaged_practice.summary(sequence="B")
+        assert "确认重跑" in damaged_practice.summary(sequence="B")
+        assert "练习阶段已结束" in start("prac2").detail
+        assert "请核对进度并确认重跑" in start("main").detail
+        wrong_sequence = start("main", retry="retry_main", direction="正向")
+        assert wrong_sequence.status == "startup_failed"
+        assert "请选择序列 B" in wrong_sequence.detail and formal_starts == 1
+        interrupt_at = "published_completion"
+        final = start("main", retry="retry_main")
+        assert final.status == "completed" and formal_starts == 2
+        assert "after publishing completion" in final.detail
+        assert progress().completed["main"] == 1 and progress().completed["prac2"] == 0
+        practice_meta.write_bytes(practice_data)
+        assert progress().completed == {"prac1": 2, "prac2": 1, "prac3": 1, "main": 1}
+        assert start("main", retry="retry_main").status == "startup_failed"
+
+        participant = participant_progress(root, code)
+        assert (
+            participant.plan_candidates() == [1] and participant.next_retest_plan() == 2
+        )
+        interrupt_at = ""
+        assert start("prac1", plan=2, new_plan=True).status == "completed"
+        stale_retest = start("prac1", plan=2, new_plan=True)
+        assert (
+            stale_retest.status == "startup_failed"
+            and "场次进度已更新" in stale_retest.detail
+        )
+        participant = participant_progress(root, code)
+        assert (
+            participant.plan_candidates() == [2]
+            and participant.next_retest_plan() is None
+        )
+        assert start("prac2", plan=2).status == "completed"
+        interrupt_at = "bad_final_snapshot"
+        damaged_completion = start("main", plan=2)
+        assert damaged_completion.status == "error" and damaged_completion.save_failed
+        assert "无法核验" in damaged_completion.detail
+        assert (damaged_completion.path / "meta.json").read_text(
+            encoding="utf-8"
+        ) == "{"
+        assert (damaged_completion.path / "error.log").is_file()
+        entry = archive.describe_session(damaged_completion.path, code, "formal")
+        assert entry.snapshot == "previous" and entry.verified_status != "completed"
+        assert "最新进度待核对" in start("main", plan=2).detail
+
+    entries = [
+        entry
+        for entry in archive.list_sessions(root, code)
+        if entry.planned_session == 1
+    ]
+    assert all(
+        entry.planned_session == 1 and entry.session_id.startswith("p1-")
+        for entry in entries
+    )
+    assert len({entry.session_id for entry in entries}) == len(entries)
+    meta, recovered = read_session_snapshot(final.path)
+    assert not recovered and meta["正式任务已确认"] and meta["第三轮练习完成"]
+    assert meta["完整区段数"] == meta["数据表"]["intervals.csv"]["行数"] == 288
+    assert meta["正式调度"]["来源序列"] == "B"
+    assert len(meta["正式调度"]["探测题"]) == 72
+    meta, recovered = read_session_snapshot(after_confirm.path)
+    assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 0
+
+    legacy = formal_progress(root.parent, CODE, 1)
+    assert not legacy.completed and legacy.unplanned_runs == 1
+    print(
+        "Formal stage gates, archive reload, retries, and the 288-interval run passed."
+    )
+
+
 def verify_snapshot_states(root):
     code = "QA-SNAPSHOT-STATES"
     path = root / "pilot" / code / "qa-snapshot"
@@ -286,6 +533,134 @@ def verify_snapshot_states(root):
     assert unreadable.snapshot == "unreadable" and not unreadable.version
 
 
+def verify_formal_archive_warnings(root):
+    code = "QA-ARCHIVE-02"
+    info = {**INFO, "被试编号": code}
+    subject = root / "formal" / code
+    tables = [(name, []) for name in TABLE_FIELDS]
+
+    def record(
+        plan, stage, *, sequence="B", status="completed", old_id=False, confirmed=True
+    ):
+        path = subject / archive.new_session_id(None if old_id else plan)
+        path.mkdir(parents=True)
+        meta = {
+            "会话编号": path.name,
+            "被试编号": code,
+            "运行模式": "formal",
+            "会话状态": status,
+            "计划采集场次": plan,
+            "采集阶段": stage,
+            "第三轮练习完成": stage == "main",
+            "正式任务已确认": stage == "main" and confirmed,
+            "正式调度": {"来源序列": sequence},
+        }
+        write_snapshot(path, tables, meta)
+        return path, meta
+
+    def progress(plan):
+        return formal_progress(root, code, plan)
+
+    for plan in (1, 2, 3, 5):
+        for stage in ("prac1", "prac2"):
+            record(plan, stage, old_id=True)
+
+    record(1, "main")
+    assert "正式任务 · 已完成" in progress(1).summary(sequence="A")
+    assert "请选择序列" not in progress(1).summary(sequence="A")
+    record(1, "main", sequence="A", status="interrupted")
+    conflict = progress(1).summary(sequence="B")
+    assert "正式任务 · 已完成" in conflict and "有不同序列的正式记录" in conflict
+    assert progress(1).blocked_reason("main", sequence="B")
+
+    damaged, damaged_meta = record(2, "main")
+    write_snapshot(damaged, tables, damaged_meta)  # Preserve a valid previous snapshot.
+    (damaged / "trials.csv").write_text("damaged", encoding="utf-8")
+    assert archive.describe_session(damaged, code, "formal").snapshot == "previous"
+    assert progress(2).completed["main"] and progress(2).recovery_needed
+    backup = damaged / ".previous.zip"
+    good_backup = backup.read_bytes()
+    backup.write_bytes(b"damaged")
+    entry = archive.describe_session(damaged, code, "formal")
+    assert entry.snapshot == "unreadable" and entry.planned_session == 2
+    affected = progress(2)
+    assert not affected.completed["main"] and affected.unreadable_plan
+    assert "该计划场次有无法校验的存档" in affected.summary()
+    assert not progress(3).blocked_reason("main")
+
+    # A plan copied into meta.json cannot move a run to a different planned session.
+    unrelated, _ = record(4, "main")
+    meta_file = unrelated / "meta.json"
+    checked_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    checked_meta["计划采集场次"] = 3
+    meta_file.write_text(json.dumps(checked_meta), encoding="utf-8")
+    entry = archive.describe_session(unrelated, code, "formal")
+    assert entry.planned_session == 4 and entry.snapshot == "unreadable"
+    assert progress(4).unreadable_plan and not progress(3).blocked_reason("main")
+
+    pending = subject / f"{archive.PENDING_FORMAL_PREFIX}qa"
+    pending.mkdir()
+    assert all(entry.path != pending for entry in archive.list_sessions(root, code))
+    assert not progress(3).blocked_reason("main")
+
+    with patch.object(launcher, "open_timed_keyboard") as keyboard:
+        result = launcher.start_session(info, "formal", root, plan=2, stage="main")
+        assert result.status == "startup_failed" and "无法校验" in result.detail
+        keyboard.assert_not_called()
+
+    backup.write_bytes(good_backup)
+    assert progress(2).completed["main"] and not progress(2).unreadable_plan
+
+    stale, pre_confirmation = record(5, "main", status="running", confirmed=False)
+    write_snapshot(stale, tables, {**pre_confirmation, "正式任务已确认": True})
+    assert progress(5).main_entry() == "retry_main"
+    current = stale / "meta.json"
+    confirmed = current.read_bytes()
+    current.write_text("{", encoding="utf-8")
+    assert archive.describe_session(stale, code, "formal").snapshot == "previous"
+    assert "最新进度待核对" in progress(5).summary(sequence="A")
+    assert not progress(3).blocked_reason("main")
+    with patch.object(launcher, "open_timed_keyboard") as keyboard:
+        result = launcher.start_session(
+            {**info, "漂移方向": "正向"}, "formal", root, plan=5, stage="main"
+        )
+        assert result.status == "startup_failed" and "最新进度待核对" in result.detail
+        keyboard.assert_not_called()
+    current.write_bytes(confirmed)
+    assert "请选择序列 B" in progress(5).blocked_reason("main", sequence="A")
+
+    malformed_fields = (
+        {"采集阶段": "unknown"},
+        {"正式调度": {}},
+        {"正式调度": {"来源序列": "C"}},
+        {"正式任务已确认": False},
+        {"第三轮练习完成": "true"},
+    )
+    for plan, changes in enumerate(malformed_fields, start=6):
+        for stage in ("prac1", "prac2"):
+            record(plan, stage)
+        malformed, _ = record(plan, "main")
+        meta_path = malformed / "meta.json"
+        archived = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta_path.write_text(json.dumps({**archived, **changes}), encoding="utf-8")
+        entry = archive.describe_session(malformed, code, "formal")
+        assert entry.snapshot == "unreadable" and entry.planned_session == plan
+        assert "无法校验" in progress(plan).blocked_reason("main", sequence="A")
+        assert not progress(3).blocked_reason("main")
+        with patch.object(launcher, "open_timed_keyboard") as keyboard:
+            result = launcher.start_session(
+                info, "formal", root, plan=plan, stage="main"
+            )
+            assert result.status == "startup_failed" and "无法校验" in result.detail
+            keyboard.assert_not_called()
+
+    unknown = subject / archive.new_session_id()
+    unknown.mkdir()
+    (unknown / "meta.json").write_text("{", encoding="utf-8")
+    assert "场次未知" in progress(3).blocked_reason("main")
+    assert not formal_progress(root, "QA-OTHER", 3).blocked_reason("prac1")
+
+
 def verify_startup_checks(root):
     blocked = root / "blocked"
     blocked.write_text("This is a file.", encoding="utf-8")
@@ -304,7 +679,7 @@ def verify_startup_checks(root):
 
 def verify_studio_dialogs(root):
     """在真实 Qt 事件循环中验证同一窗口连续开场、失败后重试与关闭。"""
-    from PyQt6 import QtCore, QtTest, QtWidgets
+    from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
     operator_ui.ensureQtApp()
     app = QtWidgets.QApplication.instance()
@@ -319,8 +694,25 @@ def verify_studio_dialogs(root):
             launcher.SessionResult("completed", completed.path),
         ]
     )
+    formal_code = "QA-UI-FORMAL-02"
+    repair_code = "QA-UI-REPAIR-02"
     actions = iter(
         [
+            ("实验员登记", "formal_initial"),
+            ("选择练习", "mapping_only"),
+            ("实验员登记", "formal_second"),
+            ("选择练习", "判断字色"),
+            ("实验员登记", "formal_ready"),
+            ("实验员登记", "formal_resume"),
+            ("实验员登记", "formal_retry"),
+            ("确认重跑", "返回修改"),
+            ("实验员登记", "formal_completed"),
+            ("确认安排复测", "确认并开始练习"),
+            ("实验员登记", "formal_retest"),
+            ("实验员登记", "formal_ambiguous"),
+            ("实验员登记", "formal_damaged"),
+            ("查找场次", "repair_snapshot"),
+            ("实验员登记", "formal_repaired"),
             ("实验员登记", "invalid"),
             ("请核对参与者编码", "OK"),
             ("实验员登记", "device"),
@@ -344,9 +736,43 @@ def verify_studio_dialogs(root):
     launches = []
     panel = None
 
-    def start_session(info, mode):
-        launches.append((info, mode))
-        return next(cases)
+    formal_launches = []
+
+    def record_formal(plan, stage, status, *, confirmed=False, code=formal_code):
+        path = root / "formal" / code / archive.new_session_id(plan)
+        path.mkdir(parents=True)
+        write_snapshot(
+            path,
+            [(name, []) for name in TABLE_FIELDS],
+            {
+                "会话编号": path.name,
+                "被试编号": code,
+                "运行模式": "formal",
+                "会话状态": status,
+                "计划采集场次": plan,
+                "采集阶段": stage,
+                "第三轮练习完成": stage == "main",
+                "正式任务已确认": confirmed,
+                "正式调度": {"来源序列": "B"},
+            },
+        )
+        return path
+
+    record_formal(1, "prac1", "completed", code=repair_code)
+    repair_meta = record_formal(1, "prac2", "completed", code=repair_code) / "meta.json"
+    repair_data = repair_meta.read_bytes()
+    repair_meta.write_text("{", encoding="utf-8")
+
+    def start_session(info, mode, **kwargs):
+        if mode != "formal":
+            assert not kwargs
+            launches.append((info, mode))
+            return next(cases)
+        formal_launches.append((info, kwargs))
+        stage = kwargs["stage"]
+        status = "interrupted" if stage == "main" else "completed"
+        path = record_formal(kwargs["plan"], stage, status)
+        return launcher.SessionResult(status, path)
 
     def button(widget, text):
         return next(
@@ -374,7 +800,120 @@ def verify_studio_dialogs(root):
                 field = widget.findChild(QtWidgets.QLineEdit, "participant_code")
                 mode = widget.findChild(QtWidgets.QComboBox, "run_mode")
                 result = widget.findChild(QtWidgets.QLabel, "session_result")
-                if action == "invalid":
+                if action.startswith("formal_"):
+                    plan_choice = widget.findChild(
+                        QtWidgets.QComboBox, "formal_plan_choice"
+                    )
+                    stage_view = widget.findChild(QtWidgets.QWidget, "formal_progress")
+                    formal_start = button(widget, "开始正式任务")
+                    retest = button(widget, "安排复测")
+
+                    def progress_text():
+                        return "\n".join(
+                            label.text()
+                            for label in stage_view.findChildren(QtWidgets.QLabel)
+                            if not label.isHidden()
+                        )
+
+                    def refresh_code():
+                        field.setText("QA-OTHER")
+                        assert not formal_start.isEnabled()
+                        field.setText(formal_code)
+
+                    if action == "formal_initial":
+                        field.setText(formal_code.lower())
+                        assert (
+                            "第 1 场" in progress_text() and "练习 1" in progress_text()
+                        )
+                        assert not plan_choice.isVisible() and not retest.isVisible()
+                        assert not formal_start.isEnabled()
+                        action = "练习"
+                    elif action == "formal_second":
+                        assert "颜色与按键 · 已完成 1 次" in progress_text()
+                        assert (
+                            not formal_start.isEnabled() and not plan_choice.isVisible()
+                        )
+                        action = "练习"
+                    elif action == "formal_ready":
+                        refresh_code()
+                        assert formal_start.isEnabled()
+                        assert "判断字色 · 已完成 1 次" in progress_text()
+                        assert not plan_choice.isVisible()
+                        action = "开始正式任务"
+                    elif action == "formal_resume":
+                        assert "第 1 场" in progress_text()
+                        assert (
+                            "进入正式任务确认页" in progress_text()
+                            and formal_start.isEnabled()
+                        )
+                        action = "开始正式任务"
+                    elif action == "formal_retry":
+                        record_formal(1, "main", "interrupted", confirmed=True)
+                        direction = widget.findChild(
+                            QtWidgets.QComboBox, "sequence_assignment"
+                        )
+                        direction.setCurrentIndex(direction.findData("正向"))
+                        assert (
+                            not formal_start.isEnabled()
+                            and "请选择序列 B" in progress_text()
+                        )
+                        direction.setCurrentIndex(direction.findData("自动"))
+                        assert formal_start.isEnabled()
+                        action = "开始正式任务"
+                    elif action == "formal_completed":
+                        record_formal(1, "main", "completed", confirmed=True)
+                        refresh_code()
+                        assert "正式任务 · 已完成" in progress_text()
+                        assert retest.isVisible() and not formal_start.isEnabled()
+                        assert not plan_choice.isVisible()
+                        action = "安排复测"
+                    elif action == "formal_retest":
+                        assert "第 2 场" in progress_text()
+                        assert "颜色与按键 · 已完成 1 次" in progress_text()
+                        assert not retest.isVisible() and not plan_choice.isVisible()
+                        action = None
+                    elif action == "formal_ambiguous":
+                        record_formal(3, "prac1", "completed")
+                        refresh_code()
+                        assert (
+                            plan_choice.isVisible()
+                            and plan_choice.currentData() is None
+                        )
+                        assert "有多个场次待处理" in progress_text()
+                        assert (
+                            not button(widget, "练习").isEnabled()
+                            and not formal_start.isEnabled()
+                        )
+                        plan_choice.setCurrentIndex(plan_choice.findData(3))
+                        assert "第 3 场" in progress_text()
+                        assert (
+                            button(widget, "练习").isEnabled()
+                            and not formal_start.isEnabled()
+                        )
+                        action = None
+                    elif action == "formal_damaged":
+                        field.setText(repair_code)
+                        assert "无法校验" in progress_text()
+                        assert (
+                            not formal_start.isEnabled()
+                            and not button(widget, "练习").isEnabled()
+                        )
+                        action = "查找场次"
+                    elif action == "formal_repaired":
+                        assert field.text() == repair_code
+                        assert "判断字色 · 已完成 1 次" in progress_text()
+                        assert (
+                            formal_start.isEnabled()
+                            and button(widget, "练习").isEnabled()
+                        )
+                        action = None
+                elif action == "invalid":
+                    assert button(widget, "练习").isVisible()
+                    field.clear()
+                    assert not button(widget, "开始正式任务").isEnabled()
+                    assert not mode.isVisible()
+                    widget.findChild(QtGui.QAction, "development_toggle").trigger()
+                    assert mode.isVisible()
                     field.setText("A/B")
                     action = "核对并启动"
                 elif action == "device":
@@ -382,7 +921,9 @@ def verify_studio_dialogs(root):
                 elif action == "history":
                     field.setText(CODE.lower())
                     mode.setCurrentIndex(mode.findData("quick"))
-                    path = widget.findChild(QtWidgets.QLabel, "archive_path")
+                    path = widget.findChild(
+                        QtWidgets.QLabel, "development_archive_path"
+                    )
                     assert path.text() == str(root / "quick" / CODE)
                     action = "查找场次"
                 elif action == "failed":
@@ -411,7 +952,24 @@ def verify_studio_dialogs(root):
                     else:
                         QtTest.QTest.keyClick(widget, QtCore.Qt.Key.Key_Escape)
                         assert widget.isVisible()
-            if title == "查找场次":
+            if title == "选择练习":
+                assert button(widget, "颜色与按键").isEnabled()
+                if action == "mapping_only":
+                    assert not button(widget, "判断字色").isEnabled()
+                    action = "颜色与按键"
+                else:
+                    assert button(widget, "判断字色").isEnabled()
+            if title == "确认重跑":
+                assert f"{formal_code} · 第 1 场" in widget.text()
+                assert "从首段重新开始" in widget.informativeText()
+            if title == "确认安排复测":
+                assert f"{formal_code} · 新建第 2 场" in widget.text()
+                assert "从练习 1" in widget.informativeText()
+            if title == "查找场次" and action == "repair_snapshot":
+                repair_meta.write_bytes(repair_data)
+                button(widget, "查找").click()
+                action = "返回登记"
+            elif title == "查找场次":
                 table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
                 assert table.rowCount() == 5
                 mode = widget.findChild(QtWidgets.QComboBox, "archive_mode_filter")
@@ -434,12 +992,14 @@ def verify_studio_dialogs(root):
             if title == "确认启动":
                 assert "效能序列 B" in widget.text()
                 assert "已有 5 场" in widget.informativeText()
+                if "快跑" in widget.text():
+                    assert "12 个区段，仅供检查流程" in widget.informativeText()
             pending = next(actions, None)
             if pending:
                 QtCore.QTimer.singleShot(40, tick)
             if action == "close":
                 widget.close()
-            else:
+            elif action:
                 button(widget, action).click()
         except Exception as exc:
             errors.append(exc)
@@ -467,6 +1027,19 @@ def verify_studio_dialogs(root):
         assert launches == [
             (INFO, mode) for mode in ("quick", "pilot", "quick", "quick")
         ]
+        assert formal_launches == [
+            (
+                {**INFO, "被试编号": formal_code},
+                {"plan": plan, "stage": stage, "retry": retry, "new_plan": new_plan},
+            )
+            for plan, stage, retry, new_plan in (
+                (1, "prac1", None, False),
+                (1, "prac2", None, False),
+                (1, "main", "prac3", False),
+                (1, "main", "confirmation", False),
+                (2, "prac1", None, True),
+            )
+        ]
         check.assert_called_once()
         assert open_folder.call_args.args[0] == completed.path
 
@@ -481,6 +1054,7 @@ if __name__ == "__main__":
         root = Path(directory)
         verify_archive(root)
         verify_snapshot_states(root)
+        verify_formal_archive_warnings(root)
         verify_startup_checks(root)
         if arguments.studio_ui:
             verify_studio_dialogs(root)
