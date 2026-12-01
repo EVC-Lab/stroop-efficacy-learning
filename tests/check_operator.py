@@ -458,7 +458,7 @@ def verify_formal_protocol(root, keyboard):
             failed.status == "error" and "QA completion save failure" in failed.detail
         )
         assert progress().completed["prac2"] == 0
-        assert "请先完成练习 2" in start("prac3").detail
+        assert "请先完成「字色」。" in start("prac3").detail
         assert start("main").status == "startup_failed"
         interrupt_at = ""
         saved_practice = start("prac2")
@@ -470,10 +470,10 @@ def verify_formal_protocol(root, keyboard):
             archive.describe_session(saved_practice.path, code, "formal").snapshot
             == "previous"
         )
-        assert "请先完成练习 2" in start("main").detail
+        assert "请先完成「字色」。" in start("main").detail
         practice_meta.write_bytes(practice_data)
 
-        assert "请先完成练习 3" in start("main").detail
+        assert "请先完成「连续作答」。" in start("main").detail
         interrupt_at = "third_intro"
         before_third_trial = start("prac3")
         assert before_third_trial.status == "interrupted"
@@ -488,7 +488,7 @@ def verify_formal_protocol(root, keyboard):
         )
         assert progress().retry_action("prac3") == "retry_prac3"
         assert "请核对进度并确认重做" in start("prac3").detail
-        assert "请先完成练习 3" in start("main").detail
+        assert "请先完成「连续作答」。" in start("main").detail
 
         interrupt_at = "third"
         partial = start("prac3", retry="retry_prac3")
@@ -497,7 +497,7 @@ def verify_formal_protocol(root, keyboard):
         assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 1
         assert not meta["第三轮练习完成"] and not meta["正式任务已确认"]
         assert progress().retry_action("prac3") == "retry_prac3"
-        assert "请先完成练习 3" in start("main").detail
+        assert "请先完成「连续作答」。" in start("main").detail
 
         interrupt_at = ""
         third = start("prac3", retry="retry_prac3")
@@ -507,7 +507,7 @@ def verify_formal_protocol(root, keyboard):
         assert meta["数据表"]["intervals.csv"]["行数"] == 4
         assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
         assert progress().retry_action("prac3") is None
-        assert "练习 3 已完成" in start("prac3").detail
+        assert "本场次已完成「连续作答」。" in start("prac3").detail
 
         third_meta = third.path / "meta.json"
         saved_third_meta = third_meta.read_bytes()
@@ -599,7 +599,7 @@ def verify_formal_protocol(root, keyboard):
             and participant.next_retest_plan() is None
         )
         assert start("prac2", plan=2).status == "completed"
-        assert "请先完成练习 3" in start("main", plan=2).detail
+        assert "请先完成「连续作答」。" in start("main", plan=2).detail
         assert start("prac3", plan=2).status == "completed"
         interrupt_at = "bad_final_snapshot"
         damaged_completion = start("main", plan=2)
@@ -614,7 +614,7 @@ def verify_formal_protocol(root, keyboard):
         assert "最新进度待核对" in start("main", plan=2).detail
 
         interrupt_at = ""
-        assert "请先完成练习 1" in start("main", mode="pilot").detail
+        assert "请先完成「按键」。" in start("main", mode="pilot").detail
         # Change only the mode of the lock key to verify isolation.
         with lock_formal_run(root, pilot_code, 1, mode="formal"):
             pretest_stage = start("prac1", mode="pilot")
@@ -623,9 +623,9 @@ def verify_formal_protocol(root, keyboard):
         meta, recovered = read_session_snapshot(pretest_stage.path)
         assert not recovered and meta["预实验"] is True and meta["计划采集场次"] == 1
         assert meta["运行模式"] == "pilot"
-        assert "请先完成练习 2" in start("main", mode="pilot").detail
+        assert "请先完成「字色」。" in start("main", mode="pilot").detail
         assert start("prac2", mode="pilot").status == "completed"
-        assert "请先完成练习 3" in start("main", mode="pilot").detail
+        assert "请先完成「连续作答」。" in start("main", mode="pilot").detail
         assert start("prac3", mode="pilot").status == "completed"
         pretest_main = start("main", mode="pilot")
         assert pretest_main.status == "completed"
@@ -871,7 +871,7 @@ def verify_formal_archive_warnings(root):
     assert archive.describe_session(complete, code, "formal").snapshot == "previous"
     recovered = progress(11)
     assert recovered.recovery_needed and recovered.completed["prac3"] == 1
-    assert "练习 3 已完成" in recovered.blocked_reason("prac3")
+    assert "本场次已完成「连续作答」。" in recovered.blocked_reason("prac3")
     assert not recovered.blocked_reason("main") and not recovered.archive_problem()
 
     unknown = subject / archive.new_session_id()
@@ -1275,7 +1275,8 @@ def verify_studio_dialogs(root):
                         )
                         assert field.text() == formal_code
                         assert (
-                            "第 1 场" in progress_text() and "练习 1" in progress_text()
+                            "第 1 场" in progress_text()
+                            and "在「练习」中选择「按键」" in progress_text()
                         )
                         assert not plan_choice.isVisible() and not retest.isVisible()
                         assert not formal_start.isEnabled()
@@ -1295,7 +1296,7 @@ def verify_studio_dialogs(root):
                         refresh_code()
                         assert not formal_start.isEnabled()
                         assert "判断字色 · 已完成 1 次" in progress_text()
-                        assert "下一步：练习 3" in progress_text()
+                        assert "在「练习」中选择「连续作答」" in progress_text()
                         assert not plan_choice.isVisible()
                         action = "练习"
                     elif action == "formal_third_interrupted":
@@ -1423,7 +1424,7 @@ def verify_studio_dialogs(root):
                     stage_view = widget.findChild(QtWidgets.QWidget, "formal_progress")
                     pretest_start = button(widget, "开始预实验任务")
                     for stage, status, confirmed, next_step in (
-                        ("prac2", "completed", False, "练习 3「连续作答与来源反馈」。"),
+                        ("prac2", "completed", False, "在「练习」中选择「连续作答」。"),
                         ("prac3", "completed", False, "进入正式任务确认页"),
                         ("main", "interrupted", True, "核对并确认重跑"),
                     ):
@@ -1594,13 +1595,20 @@ def verify_studio_dialogs(root):
                 hints = [
                     label.text() for label in widget.findChildren(QtWidgets.QLabel)
                 ]
-                assert ("上次未完成，本次从首段开始。" in hints) == retrying
+                expected_hints = {
+                    "mapping_only": ["请先完成「按键」。"],
+                    "字色": ["请先完成「字色」。"],
+                    "连续作答": [],
+                    "third_retry": ["上次未完成，本次从首段开始。"],
+                    "third_locked": ["本场次已完成「连续作答」。"],
+                }
+                assert hints == expected_hints[action]
                 if action == "mapping_only":
                     action = "按键"
                 elif retrying:
                     action = "连续作答"
                 elif action == "third_locked":
-                    action = "返回登记"
+                    action = "返回"
             if title == "确认重跑":
                 assert f"{formal_code} · 第 1 场" in widget.text()
                 assert "从首段重新开始" in widget.informativeText()

@@ -13,7 +13,11 @@ from stroop_efficacy.archive import (
     new_session_id,
     performance_first,
 )
-from stroop_efficacy.formal_progress import STAGE_LABELS, participant_progress
+from stroop_efficacy.formal_progress import (
+    PRACTICE_BUTTON_LABELS,
+    STAGE_LABELS,
+    participant_progress,
+)
 from stroop_efficacy.registration import RegistrationError, require_registered_code
 
 from .common import confirm_action, open_folder, plain_label
@@ -41,8 +45,9 @@ def choose_practice(parent, progress):
         selection = stage
         choices.accept()
 
-    practice_labels = {"prac1": "按键", "prac2": "字色", "prac3": "连续作答"}
-    for stage, label in practice_labels.items():
+    hints = []
+    for stage in PRACTICE_STAGES:
+        label = PRACTICE_BUTTON_LABELS[stage]
         button = QtWidgets.QPushButton(label)
         button.setObjectName(stage)
         reason = progress.blocked_reason(stage)
@@ -50,10 +55,12 @@ def choose_practice(parent, progress):
         button.clicked.connect(lambda checked=False, step=stage: select(step))
         layout.addWidget(button)
         if reason:
-            layout.addWidget(plain_label(reason))
+            hints.append(reason)
         elif progress.retry_action(stage) == "retry_prac3":
-            layout.addWidget(plain_label("上次未完成，本次从首段开始。"))
-    back = QtWidgets.QPushButton("返回登记")
+            hints.append("上次未完成，本次从首段开始。")
+    for hint in dict.fromkeys(hints):
+        layout.addWidget(plain_label(hint))
+    back = QtWidgets.QPushButton("返回")
     back.clicked.connect(choices.reject)
     layout.addWidget(back)
     choices.exec()

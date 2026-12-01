@@ -16,6 +16,7 @@ from .archive import (
 )
 
 
+PRACTICE_BUTTON_LABELS = {"prac1": "按键", "prac2": "字色", "prac3": "连续作答"}
 STAGE_LABELS = {
     "prac1": "颜色与按键",
     "prac2": "判断字色",
@@ -72,13 +73,13 @@ class FormalProgress:
             if stage == "main":
                 return self.sequence_conflict(sequence)
             return "本计划场次已进入正式任务，练习阶段已结束。"
-        for number, previous in enumerate(FORMAL_RUN_STAGES, start=1):
+        for previous in PRACTICE_STAGES:
             if previous == stage:
                 break
             if not self.completed[previous]:
-                return f"请先完成练习 {number}「{STAGE_LABELS[previous]}」。"
+                return f"请先完成「{PRACTICE_BUTTON_LABELS[previous]}」。"
         if stage == "prac3" and self.completed[stage]:
-            return "本计划场次的练习 3 已完成。"
+            return f"本场次已完成「{PRACTICE_BUTTON_LABELS[stage]}」。"
         if stage == "main":
             return self.sequence_conflict(sequence)
         return ""
@@ -120,17 +121,18 @@ class FormalProgress:
                 elif stage in self.attempted:
                     state = "有未完成记录"
             lines.append(f"{label} · {state}")
+        next_practice = next(
+            (stage for stage in PRACTICE_STAGES if not self.completed[stage]), None
+        )
         start_prompt = f"下一步：选择「{start_label}」"
         if self.completed["main"]:
             next_step = self.blocked_reason("main")
         elif "main" in self.attempted:
             next_step = f"{start_prompt}，核对并确认重跑。"
-        elif not self.completed["prac1"]:
-            next_step = "下一步：练习 1「颜色与按键」。"
-        elif not self.completed["prac2"]:
-            next_step = "下一步：练习 2「判断字色」。"
-        elif not self.completed["prac3"]:
-            next_step = "下一步：练习 3「连续作答与来源反馈」。"
+        elif next_practice:
+            next_step = (
+                f"下一步：在「练习」中选择「{PRACTICE_BUTTON_LABELS[next_practice]}」。"
+            )
         else:
             next_step = f"{start_prompt}，进入正式任务确认页。"
         conflict = self.sequence_conflict(None if self.completed["main"] else sequence)
