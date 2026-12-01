@@ -8,15 +8,18 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from uuid import NAMESPACE_OID, uuid4, uuid5
 
-from .archive import participant_code
+from .archive import is_session_directory, participant_code
 
 REGISTRY_DIRECTORY = ".participant-registry"
+ARCHIVE_OWNER_PREFIX = ".registration-owner-"
 PREFIXES = {"formal": "S", "pilot": "P"}
 SEX_OPTIONS = ("女", "男", "其他")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS participants (
     person_id INTEGER PRIMARY KEY,
+    owner_key TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
     name_key TEXT NOT NULL,
     sex TEXT NOT NULL,
@@ -146,12 +149,15 @@ def _registry(root, *, write=False):
             with db:
                 if write:
                     db.execute("BEGIN IMMEDIATE")
-                has_table = (
-                    db.execute(
-                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'participants'"
-                    ).fetchone()
-                    is not None
-                )
+                columns = {
+                    column[1]
+                    for column in db.execute("PRAGMA table_info(participants)")
+                }
+                has_table = bool(columns)
+                if has_table and "owner_key" not in columns:
+                    raise RegistrationError(
+                        "登记表格式与本版不一致。首次使用本版请选择空数据目录。"
+                    )
                 if _has_staged_data(root):
                     if (
                         not has_table
@@ -228,20 +234,46 @@ def get_registration_by_code(root, mode, value):
     return _registration(row) if row is not None else None
 
 
-def require_registered_code(root, mode, code):
-    """Use only the code issued by this registry for the selected mode."""
+def _check_archive_owner(directory, mode, marker):
+    try:
+        entries = tuple(directory.iterdir())
+    except FileNotFoundError:
+        return False
+    markers = {
+        entry for entry in entries if entry.name.startswith(ARCHIVE_OWNER_PREFIX)
+    }
+    if markers:
+        if markers == {marker} and marker.is_file() and not marker.is_symlink():
+            return True
+        raise RegistrationError("登记表与此编号的场次归属不符。请核对配套备份。")
+    if any(is_session_directory(entry, mode) for entry in entries):
+        raise RegistrationError("此编号的场次缺少归属标记。请核对配套备份。")
+    return False
+
+
+def require_registered_code(root, mode, code, *, prepare_archive=False):
+    """Verify the code and its archive before preview, or bind it before saving."""
     column = _column(mode)
     with _registry(root) as db:
-        if (
-            db is not None
-            and db.execute(
-                f"SELECT 1 FROM participants WHERE {column} = ?", (code,)
+        row = (
+            db.execute(
+                f"SELECT owner_key FROM participants WHERE {column} = ?", (code,)
             ).fetchone()
-        ):
-            return
-    raise RegistrationError(
-        "此编号在当前模式未登记。请核对编号，或使用「登记参与者」。"
-    )
+            if db is not None
+            else None
+        )
+    if row is None:
+        raise RegistrationError(
+            "此编号在当前模式未登记。请核对编号，或使用「登记参与者」。"
+        )
+    directory = Path(root) / mode / code
+    token = uuid5(NAMESPACE_OID, f"{row[0]}:{mode}").hex
+    marker = directory / f"{ARCHIVE_OWNER_PREFIX}{token}"
+    bound = _check_archive_owner(directory, mode, marker)
+    if prepare_archive and not bound:
+        directory.mkdir(parents=True, exist_ok=True)
+        marker.touch(mode=0o600, exist_ok=True)
+        _check_archive_owner(directory, mode, marker)
 
 
 def _next_code(db, root, mode, column):
@@ -281,8 +313,15 @@ def register_participant(root, mode, identity, *, reviewed, selected=None):
             return _use_registration(db, root, mode, column, selected)
         code = _next_code(db, root, mode, column)
         db.execute(
-            f"INSERT INTO participants (name, name_key, sex, birthday, {column}) VALUES (?, ?, ?, ?, ?)",
-            (identity.name, identity.name_key, identity.sex, identity.birthday, code),
+            f"INSERT INTO participants (owner_key, name, name_key, sex, birthday, {column}) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                uuid4().hex,
+                identity.name,
+                identity.name_key,
+                identity.sex,
+                identity.birthday,
+                code,
+            ),
         )
     return code
 

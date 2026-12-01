@@ -3,10 +3,12 @@
 import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from shutil import copytree
 from threading import Barrier
 from unittest.mock import patch
 
 from stroop_efficacy import registration as registry
+from stroop_efficacy.archive import new_session_id
 
 
 def issue_code(root, mode, name):
@@ -25,11 +27,52 @@ def expect_registration_error(action, message):
         raise AssertionError("Invalid registration operation was accepted.")
 
 
+def verify_archive_ownership(root):
+    source = root / "collected"
+    foreign = root / "foreign"
+    assert issue_code(source, "formal", "归档甲") == "S001"
+    assert issue_code(foreign, "formal", "归档乙") == "S001"
+    subject = source / "formal" / "S001"
+    registry.require_registered_code(source, "formal", "S001")
+    assert not subject.exists()
+    registry.require_registered_code(source, "formal", "S001", prepare_archive=True)
+    (subject / new_session_id(1)).mkdir()
+
+    restored = root / "restored"
+    copytree(source, restored)
+    registry.require_registered_code(restored, "formal", "S001")
+    original = registry.get_registration_by_code(restored, "formal", "S001")
+    corrected = registry.Identity("更正档案甲", "女", "2000-01-02")
+    assert (
+        registry.correct_registration(
+            restored, "formal", original, corrected, reviewed=()
+        )
+        == "S001"
+    )
+    registry.require_registered_code(restored, "formal", "S001")
+
+    mixed = foreign / "formal" / "S001"
+    copytree(subject, mixed)
+    expect_registration_error(
+        lambda: registry.require_registered_code(foreign, "formal", "S001"), "归属不符"
+    )
+    (marker,) = mixed.glob(f"{registry.ARCHIVE_OWNER_PREFIX}*")
+    marker.unlink()
+    expect_registration_error(
+        lambda: registry.require_registered_code(
+            foreign, "formal", "S001", prepare_archive=True
+        ),
+        "缺少归属标记",
+    )
+    assert not list(mixed.glob(f"{registry.ARCHIVE_OWNER_PREFIX}*"))
+
+
 def verify_registration(root):
+    verify_archive_ownership(root / "ownership")
     first = registry.Identity("  合成一号  ", "女", "2000-02-29")
     second = registry.Identity("合成二号", "男", "2000-03-01")
     assert registry.find_registrations(root, first) == ()
-    assert not root.exists()
+    assert not (root / registry.REGISTRY_DIRECTORY).exists()
     for bad_input in (
         ("", "女", "2000-02-29"),
         ("合成一号", "", "2000-02-29"),

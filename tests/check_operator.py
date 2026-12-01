@@ -614,6 +614,7 @@ def verify_formal_archive_warnings(root):
     code = issue_code(root, "formal", "QA-Archive-Second")
     info = {**INFO, "被试编号": code}
     subject = root / "formal" / code
+    registry.require_registered_code(root, "formal", code, prepare_archive=True)
     tables = [(name, []) for name in TABLE_FIELDS]
 
     def record(plan, stage, *, sequence="B", status="completed", confirmed=True):
@@ -834,6 +835,7 @@ def verify_studio_dialogs(root):
     def record_formal(
         plan, stage, status, *, confirmed=False, code=formal_code, mode="formal"
     ):
+        registry.require_registered_code(root, mode, code, prepare_archive=True)
         path = root / mode / code / archive.new_session_id(plan)
         path.mkdir(parents=True)
         write_snapshot(
@@ -1347,7 +1349,8 @@ def verify_studio_dialogs(root):
                     )
                     action = "保存更正"
                 else:
-                    button(widget, "核对登记").click()
+                    name.setFocus()
+                    QtTest.QTest.keyClick(name, QtCore.Qt.Key.Key_Return)
                     assert "请输入姓名" in status.text()
                     sex.setCurrentIndex(sex.findData(identity_before.sex))
                     birth.setText(identity_before.birthday)
@@ -1356,7 +1359,9 @@ def verify_studio_dialogs(root):
                     button(widget, "核对登记").click()
                     assert "最多 64 字" in status.text()
                     name.setText(identity_before.name.replace(" ", " " * 70))
-                    button(widget, "核对登记").click()
+                    birth.setFocus()
+                    QtTest.QTest.keyClick(birth, QtCore.Qt.Key.Key_Return)
+                    assert button(widget, "登记并发号").isVisible()
                     action = "登记并发号"
             if title == "核对更新后的原登记":
                 assert registered_in_ui in widget.text() and "预实验 P" in widget.text()

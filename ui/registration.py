@@ -149,6 +149,8 @@ def request_registration(parent, root, mode, *, current_code=None):
 
     def check():
         nonlocal identity, matches
+        if details or editing is not None:
+            return
         clear_lookup()
         try:
             entered = entered_identity()
@@ -385,6 +387,8 @@ def request_registration(parent, root, mode, *, current_code=None):
     name.textChanged.connect(clear_lookup)
     sex.currentIndexChanged.connect(clear_lookup)
     birthday.textChanged.connect(clear_lookup)
+    name.returnPressed.connect(check)
+    birthday.returnPressed.connect(check)
     candidates.currentRowChanged.connect(update_selection)
     lookup.clicked.connect(check)
     use.clicked.connect(lambda: save(existing=True))
