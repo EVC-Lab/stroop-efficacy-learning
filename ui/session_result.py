@@ -26,6 +26,10 @@ def performance_lines(entry, stage, *, completed):
 
     if not summary.trials and stage in ("prac1", "prac2"):
         lines.append("本轮练习暂无可评估作答。")
+    elif (
+        stage == "main" and not entry.third_completed and "prac3" not in summary.trials
+    ):
+        lines.append(f"{STAGE_LABELS['prac3']}  暂无可评估作答")
     if summary.points is not None:
         total = (
             completed

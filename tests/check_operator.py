@@ -340,6 +340,8 @@ def verify_formal_protocol(root, keyboard):
         nonlocal review_requested, practice_three_screens
         if text.startswith("练习 3"):
             practice_three_screens += 1
+            if interrupt_at == "third_intro":
+                exp.abort()
         if interrupt_at == "bad_final_snapshot" and text.startswith("实验结束"):
             (exp.outdir / "meta.json").write_text("{", encoding="utf-8")
             raise RuntimeError("QA end screen failure with invalid completed snapshot")
@@ -473,8 +475,22 @@ def verify_formal_protocol(root, keyboard):
         assert "请先完成练习 2" in start("main").detail
         practice_meta.write_bytes(practice_data)
 
+        interrupt_at = "third_intro"
+        before_third_trial = start("main")
+        assert before_third_trial.status == "interrupted"
+        entry = archive.describe_session(
+            before_third_trial.path, code, "formal", include_summary=True
+        )
+        assert entry.snapshot == "current" and not entry.third_completed
+        assert entry.summary is not None and not entry.summary.trials
+        no_practice_responses = "连续作答与来源反馈  暂无可评估作答"
+        assert no_practice_responses in performance_lines(
+            entry, "main", completed=False
+        )
+        assert progress().main_entry() == "retry_prac3"
+
         interrupt_at = "third"
-        partial = start("main")
+        partial = start("main", retry="retry_prac3")
         assert partial.status == "interrupted"
         meta, recovered = read_session_snapshot(partial.path)
         assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 1
@@ -489,7 +505,7 @@ def verify_formal_protocol(root, keyboard):
         assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 4
         assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
         assert progress().main_entry() == "confirmation" and formal_starts == 0
-        assert review_requested and practice_three_screens == 3
+        assert review_requested and practice_three_screens == 4
 
         interrupt_at = "published_confirmation"
         failed_confirmation = start("main")
@@ -503,6 +519,14 @@ def verify_formal_protocol(root, keyboard):
         interrupt_at = "confirmed"
         after_confirm = start("main", retry="retry_main")
         assert after_confirm.status == "interrupted"
+        entry = archive.describe_session(
+            after_confirm.path, code, "formal", include_summary=True
+        )
+        assert entry.snapshot == "current" and entry.third_completed
+        assert entry.summary is not None and not entry.summary.trials
+        assert no_practice_responses not in performance_lines(
+            entry, "main", completed=False
+        )
         assert progress().main_entry() == "retry_main" and formal_starts == 1
         assert progress().confirmed_sequences == {"B"}
         practice_meta.write_text("{", encoding="utf-8")
