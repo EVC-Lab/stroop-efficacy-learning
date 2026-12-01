@@ -212,24 +212,29 @@ def checked_snapshot(read_file):
         return None
 
 
-def read_verified_snapshot(directory, *, matches_meta=None):
+def read_verified_snapshot(directory, *, matches_snapshot=None):
     """Return validated metadata and the CSV bytes from a single snapshot."""
     current = checked_snapshot(lambda name: (directory / name).read_bytes())
-    if current and (matches_meta is None or matches_meta(current[0])):
+    if current and (matches_snapshot is None or matches_snapshot(*current)):
         return current, False
     try:
         with ZipFile(directory / RECOVERY_FILE) as archive:
             previous = checked_snapshot(archive.read)
     except (OSError, BadZipFile):
         previous = None
-    if previous and (matches_meta is None or matches_meta(previous[0])):
+    if previous and (matches_snapshot is None or matches_snapshot(*previous)):
         return previous, True
     return None, False
 
 
 def read_session_snapshot(directory, *, matches_meta=None):
     """先查当前快照，校验或身份核对失败时查上一份。"""
-    snapshot, recovered = read_verified_snapshot(directory, matches_meta=matches_meta)
+    snapshot, recovered = read_verified_snapshot(
+        directory,
+        matches_snapshot=(lambda meta, _: matches_meta(meta))
+        if matches_meta is not None
+        else None,
+    )
     return (snapshot[0] if snapshot is not None else None), recovered
 
 

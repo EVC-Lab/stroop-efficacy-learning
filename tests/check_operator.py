@@ -505,8 +505,38 @@ def verify_formal_protocol(root, keyboard):
         meta, recovered = read_session_snapshot(partial.path)
         assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 1
         assert not meta["第三轮练习完成"] and not meta["正式任务已确认"]
+        assert archive.describe_session(partial.path, code, "formal").completed == 1
         assert progress().retry_action("prac3") == "retry_prac3"
         assert "请先完成「连续作答」。" in start("main").detail
+
+        partial_meta = partial.path / "meta.json"
+        saved_partial_meta = partial_meta.read_bytes()
+        partial_meta.write_text(
+            json.dumps({**meta, "第三轮练习完成": True}), encoding="utf-8"
+        )
+        try:
+            entry = archive.describe_session(partial.path, code, "formal")
+            assert entry.snapshot == "previous" and not entry.third_completed
+            assert entry.completed == 1
+            with patch.object(launcher, "open_timed_keyboard") as keyboard:
+                result = start("main")
+                assert (
+                    result.status == "startup_failed"
+                    and "最新进度待核对" in result.detail
+                )
+                keyboard.assert_not_called()
+
+            backup = partial.path / ".previous.zip"
+            saved_backup = backup.read_bytes()
+            try:
+                backup.write_bytes(b"invalid")
+                entry = archive.describe_session(partial.path, code, "formal")
+                assert entry.snapshot == "unreadable" and entry.completed == "—"
+                assert "无法校验" in start("main").detail
+            finally:
+                backup.write_bytes(saved_backup)
+        finally:
+            partial_meta.write_bytes(saved_partial_meta)
 
         interrupt_at = ""
         third = start("prac3", retry="retry_prac3")
@@ -515,6 +545,12 @@ def verify_formal_protocol(root, keyboard):
         assert not recovered and meta["采集阶段"] == "prac3"
         assert meta["数据表"]["intervals.csv"]["行数"] == 4
         assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
+        listed_third = next(
+            entry
+            for entry in archive.list_sessions(root, code)
+            if entry.path == third.path
+        )
+        assert listed_third.completed == CFG["N_PRAC3"]
         assert progress().retry_action("prac3") is None
 
         third_meta = third.path / "meta.json"
@@ -760,6 +796,15 @@ def verify_snapshot_states(root):
     assert not performance_lines(unreadable, "main", completed=True)
 
 
+def synthetic_third_intervals(stage, status):
+    if stage != "prac3" or status != "completed":
+        return []
+    return [
+        dict(阶段="prac3", 区段=number, 区段状态="completed")
+        for number in range(1, CFG["N_PRAC3"] + 1)
+    ]
+
+
 def verify_formal_archive_warnings(root):
     issue_code(root, "formal", "QA-Archive-First")
     code = issue_code(root, "formal", "QA-Archive-Second")
@@ -783,9 +828,12 @@ def verify_formal_archive_warnings(root):
             and status == "completed",
             "正式任务已确认": stage == "main" and confirmed,
             "正式调度": {"来源序列": sequence},
+            "运行参数": {"N_PRAC3": CFG["N_PRAC3"]},
             archive.SESSION_OWNER_FIELD: archive.session_owner_tag(owner, path.name),
         }
-        write_snapshot(path, tables, meta)
+        saved_tables = dict(tables)
+        saved_tables["intervals.csv"] = synthetic_third_intervals(stage, status)
+        write_snapshot(path, saved_tables.items(), meta)
         return path, meta
 
     def progress(plan):
@@ -891,9 +939,13 @@ def verify_formal_archive_warnings(root):
     write_snapshot(incomplete, tables, incomplete_meta)
     (incomplete / "meta.json").write_text("{", encoding="utf-8")
     complete, complete_meta = record(11, "prac3")
-    write_snapshot(complete, tables, complete_meta)
+    complete_tables = dict(tables)
+    complete_tables["intervals.csv"] = synthetic_third_intervals("prac3", "completed")
+    write_snapshot(complete, complete_tables.items(), complete_meta)
     (complete / "meta.json").write_text("{", encoding="utf-8")
-    assert archive.describe_session(complete, code, "formal").snapshot == "previous"
+    previous_complete = archive.describe_session(complete, code, "formal")
+    assert previous_complete.snapshot == "previous"
+    assert previous_complete.completed == CFG["N_PRAC3"]
     recovered = progress(11)
     assert recovered.recovery_needed and recovered.completed["prac3"] == 1
     assert not recovered.blocked_reason("prac3")
@@ -1033,9 +1085,12 @@ def verify_studio_dialogs(root):
         owner = registry.require_registered_code(root, mode, code, prepare_archive=True)
         path = root / mode / code / archive.new_session_id(plan)
         path.mkdir(parents=True)
+        saved_tables = {name: [] for name in TABLE_FIELDS}
+        saved_tables["trials.csv"] = trials
+        saved_tables["intervals.csv"] = synthetic_third_intervals(stage, status)
         write_snapshot(
             path,
-            [(name, trials if name == "trials.csv" else []) for name in TABLE_FIELDS],
+            saved_tables.items(),
             {
                 "会话编号": path.name,
                 "被试编号": code,
@@ -1050,6 +1105,7 @@ def verify_studio_dialogs(root):
                 or stage == "prac3"
                 and status == "completed",
                 "正式任务已确认": confirmed,
+                "运行参数": {"N_PRAC3": CFG["N_PRAC3"]},
                 "正式调度": {
                     "来源序列": "B" if archive.performance_first(code) else "A"
                 },
