@@ -399,17 +399,16 @@ class StroopEfficacyExp:
             meta[SESSION_OWNER_FIELD] = session_owner_tag(
                 self.formal_run.archive_owner, self.session_id
             )
-            completed_practice = sum(
-                row["阶段"] == "prac3" and row["区段状态"] == "completed"
-                for row in self.rows_intervals
-            )
             meta.update(
                 预实验=self.mode == "pilot",
                 计划采集场次=self.formal_run.plan,
                 采集阶段=self.formal_run.stage,
                 第三轮练习完成=(
-                    self.formal_run.third_completed
-                    or completed_practice == self.settings["N_PRAC3"]
+                    self.formal_run.stage == "main"
+                    or (
+                        self.formal_run.stage == "prac3"
+                        and self.session_status == "completed"
+                    )
                 ),
                 正式任务已确认=self.main_confirmed,
             )
@@ -913,7 +912,7 @@ class StroopEfficacyExp:
             pos=(0, -0.33),
         ).draw()
 
-    def show_free_window_instructions(self, caption):
+    def practice_free_window(self):
         self.wait_space(
             "练习 3 / 3：在一个区段内连续作答\n\n"
             "在每段规定的时间内，每答完一题就可以继续做下一题。\n"
@@ -923,11 +922,8 @@ class StroopEfficacyExp:
             % self.settings["POINT_PER_CORRECT"],
             height=0.036,
             pos=(0, 0.18),
-            draw_extra=lambda: self._draw_feedback_legend(caption),
+            draw_extra=lambda: self._draw_feedback_legend("按空格开始。"),
         )
-
-    def practice_free_window(self):
-        self.show_free_window_instructions("按空格开始。")
         history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])
         for i in range(self.settings["N_PRAC3"]):
             eff_type = "performance" if i % 2 == 0 else "random"
@@ -961,14 +957,8 @@ class StroopEfficacyExp:
             "作答时请兼顾速度和准确性。任务中会偶尔出现滑块问题，请按当下的判断作答。\n\n"
             "共 %d 个区段。按空格开始。" % (self.settings["POINT_PER_CORRECT"], n)
         )
-        if self.formal_run is None:
-            self.wait_space(instructions, height=0.036)
-        else:
-            instructions += "\n按 I 重看第三轮练习说明。"
-            while (
-                self.wait_space(instructions, height=0.036, keys=("space", "i")) == "i"
-            ):
-                self.show_free_window_instructions("按空格返回正式任务确认页。")
+        self.wait_space(instructions, height=0.036)
+        if self.formal_run is not None:
             self.main_confirmed = True
             try:
                 self.save()
@@ -996,15 +986,12 @@ class StroopEfficacyExp:
             practice = {
                 "prac1": self.practice_mapping,
                 "prac2": self.practice_color_word,
+                "prac3": self.practice_free_window,
             }.get(self.formal_run.stage)
             if practice is not None:
                 practice()
                 self.finish("completed")
                 return
-            if not self.formal_run.third_completed:
-                self.practice_free_window()
-            # 继续已存档的场次时，正式刺激序列与第三轮是否刚完成无关。
-            self.rng.seed(f"{self.subj}-{self.group}")
         else:
             self.practice_mapping()
             self.practice_color_word()

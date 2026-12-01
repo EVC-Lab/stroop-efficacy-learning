@@ -114,16 +114,11 @@ def start_session(
             reason = progress.blocked_reason(request.stage, sequence=sequence)
             if reason:
                 return SessionResult("startup_failed", detail=reason)
-            formal_run = request
-            if stage == "main":
-                entry = progress.main_entry()
-                if entry.startswith("retry_") and retry != entry:
-                    return SessionResult(
-                        "startup_failed",
-                        detail="该场次已有中断记录，请核对进度并确认重跑后再启动。",
-                    )
-                formal_run = replace(
-                    request, third_completed=bool(progress.completed["prac3"])
+            expected_retry = progress.retry_action(stage)
+            if expected_retry and retry != expected_retry:
+                return SessionResult(
+                    "startup_failed",
+                    detail="该阶段已有中断记录，请核对进度并确认重做后再启动。",
                 )
             owner = require_registered_code(
                 archive_root, mode, code, prepare_archive=True
@@ -132,7 +127,7 @@ def start_session(
                 info,
                 mode,
                 archive_root,
-                formal_run=replace(formal_run, archive_owner=owner),
+                formal_run=replace(request, archive_owner=owner),
             )
     except (OSError, ValueError) as exc:
         return SessionResult("startup_failed", detail=f"无法开始该阶段。{exc}")

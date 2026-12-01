@@ -5,6 +5,7 @@ from psychopy.gui.qtgui import ensureQtApp
 
 from stroop_efficacy.archive import (
     MODES,
+    PRACTICE_STAGES,
     SNAPSHOT_STATUS,
     STAGED_MODES,
     STATUS,
@@ -40,8 +41,9 @@ def choose_practice(parent, progress):
         selection = stage
         choices.accept()
 
-    for stage in ("prac1", "prac2"):
-        button = QtWidgets.QPushButton(STAGE_LABELS[stage])
+    practice_labels = {"prac1": "按键", "prac2": "字色", "prac3": "连续作答"}
+    for stage, label in practice_labels.items():
+        button = QtWidgets.QPushButton(label)
         button.setObjectName(stage)
         reason = progress.blocked_reason(stage)
         button.setEnabled(not reason)
@@ -263,7 +265,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
                 f"会话编号  {entry.session_id}",
                 f"保存状态  {SNAPSHOT_STATUS[entry.snapshot]}",
             ]
-            if stage not in ("prac1", "prac2"):
+            if stage not in PRACTICE_STAGES:
                 lines.append(f"完整区段数  {entry.completed}")
             lines += performance_lines(
                 entry,
@@ -428,8 +430,8 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         if reason:
             QtWidgets.QMessageBox.warning(dialog, "请核对练习进度", reason)
             return
-        retry = progress.main_entry() if stage == "main" else None
-        if retry in ("retry_main", "retry_prac3"):
+        retry = progress.retry_action(stage)
+        if retry:
             action, next_step = {
                 "retry_main": (
                     "确认重跑任务",
@@ -440,10 +442,13 @@ def run_operator_panel(root, *, start_session, check_devices, version):
                     "第三轮有未完成的记录。确认后将从第三轮首段重新开始。",
                 ),
             }[retry]
+            heading = f"{code} · 第 {plan} 场"
+            if retry == "retry_main":
+                heading += f" · 效能序列 {sequence}"
             if not confirm_action(
                 dialog,
                 "确认重跑",
-                f"{code} · 第 {plan} 场 · 效能序列 {sequence}",
+                heading,
                 next_step,
                 action,
             ):

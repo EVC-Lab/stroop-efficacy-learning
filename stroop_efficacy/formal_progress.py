@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .archive import (
     FORMAL_RUN_STAGES,
+    PRACTICE_STAGES,
     describe_session,
     is_session_directory,
     participant_code,
@@ -31,7 +32,6 @@ class StageUnavailable(ValueError):
 class FormalRun:
     plan: int
     stage: str
-    third_completed: bool = False
     archive_owner: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
@@ -66,13 +66,15 @@ class FormalProgress:
         if "main" in self.attempted:
             if stage == "main":
                 return self.sequence_conflict(sequence)
-            if stage in ("prac1", "prac2"):
-                return "本计划场次已进入正式任务，练习阶段已结束。"
-        if stage in ("prac2", "main") and not self.completed["prac1"]:
-            return "请先完成练习 1「颜色与按键」。"
+            return "本计划场次已进入正式任务，练习阶段已结束。"
+        for number, previous in enumerate(FORMAL_RUN_STAGES, start=1):
+            if previous == stage:
+                break
+            if not self.completed[previous]:
+                return f"请先完成练习 {number}「{STAGE_LABELS[previous]}」。"
+        if stage == "prac3" and self.completed[stage]:
+            return "本计划场次的练习 3 已完成。"
         if stage == "main":
-            if not self.completed["prac2"]:
-                return "请先完成练习 2「判断字色」。"
             return self.sequence_conflict(sequence)
         return ""
 
@@ -88,10 +90,14 @@ class FormalProgress:
             return f"该计划场次已用序列 {assigned} 启动。请选择序列 {assigned} 后重跑。"
         return ""
 
-    def main_entry(self):
-        if self.completed["prac3"]:
-            return "retry_main" if "main" in self.attempted else "confirmation"
-        return "retry_prac3" if "prac3" in self.attempted else "prac3"
+    def retry_action(self, stage):
+        if (
+            stage in ("prac3", "main")
+            and stage in self.attempted
+            and not self.completed[stage]
+        ):
+            return f"retry_{stage}"
+        return None
 
     def summary(self, *, sequence=None, start_label="开始正式任务"):
         lines = []
@@ -117,7 +123,7 @@ class FormalProgress:
         elif not self.completed["prac2"]:
             next_step = "下一步：练习 2「判断字色」。"
         elif not self.completed["prac3"]:
-            next_step = f"{start_prompt}，进入第三轮练习。"
+            next_step = "下一步：练习 3「连续作答与来源反馈」。"
         else:
             next_step = f"{start_prompt}，进入正式任务确认页。"
         conflict = self.sequence_conflict(None if self.completed["main"] else sequence)
@@ -183,10 +189,13 @@ def participant_progress(root, code, *, mode="formal"):
             progress.recovery_needed = True
             if entry.stage == "main" and not main_completed:
                 progress.main_recovery_pending = True
-        if entry.stage in ("prac1", "prac2"):
+        if entry.stage in PRACTICE_STAGES:
             progress.attempted.add(entry.stage)
             if entry.verified_status == "completed":
-                progress.completed[entry.stage] += 1
+                if entry.stage == "prac3":
+                    progress.completed["prac3"] = 1
+                else:
+                    progress.completed[entry.stage] += 1
         elif entry.stage == "main":
             if entry.third_completed:
                 progress.completed["prac3"] = 1

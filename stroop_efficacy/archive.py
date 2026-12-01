@@ -12,7 +12,8 @@ from .session_summary import SessionSummary, summarize_session
 
 MODES = {"formal": "正式采集", "pilot": "预实验", "quick": "快跑"}
 STAGED_MODES = ("formal", "pilot")
-FORMAL_RUN_STAGES = ("prac1", "prac2", "main")
+PRACTICE_STAGES = ("prac1", "prac2", "prac3")
+FORMAL_RUN_STAGES = (*PRACTICE_STAGES, "main")
 STATUS = {
     "running": "未完成",
     "completed": "已完成",
@@ -139,6 +140,8 @@ def _valid_formal_lifecycle(meta):
         or type(confirmed) is not bool
     ):
         return False
+    if stage == "prac3":
+        return not confirmed and third_completed == (status == "completed")
     if stage != "main":
         return not (third_completed or confirmed)
     if confirmed:
