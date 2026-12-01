@@ -70,9 +70,14 @@ def verify_registration(root):
     original = registry.find_registrations(root, first)[0]
     corrected = registry.Identity("Élodie", "其他", "2000-02-28")
     assert registry.find_registrations(root, corrected) == ()
-    assert registry.correct_registration(root, "formal", original, corrected) == "S001"
+    assert (
+        registry.correct_registration(root, "formal", original, corrected, reviewed=())
+        == "S001"
+    )
     expect_registration_error(
-        lambda: registry.correct_registration(root, "formal", original, first),
+        lambda: registry.correct_registration(
+            root, "formal", original, first, reviewed=()
+        ),
         "重新核对",
     )
     same_name = registry.Identity("E\u0301LODIE", "男", "2000-05-02")
@@ -84,6 +89,26 @@ def verify_registration(root):
         == "S003"
     )
     assert len(registry.find_registrations(root, corrected)) == 2
+
+    updated = registry.get_registration(root, original.person_id)
+    reviewed = registry.find_correction_matches(root, updated, second)
+    assert [record.formal_code for record in reviewed] == ["S002"]
+    expect_registration_error(
+        lambda: registry.correct_registration(
+            root, "formal", updated, second, reviewed=()
+        ),
+        "再次核对",
+    )
+    assert registry.get_registration(root, original.person_id) == updated
+    assert (
+        registry.correct_registration(
+            root, "formal", updated, second, reviewed=reviewed
+        )
+        == "S001"
+    )
+    assert {
+        record.formal_code for record in registry.find_registrations(root, second)
+    } == {"S001", "S002"}
 
     existing = root / "formal" / "S004"
     existing.mkdir(parents=True)
@@ -106,6 +131,33 @@ def verify_registration(root):
         lambda: registry.register_participant(orphan_root, "pilot", first, reviewed=()),
         "缺少对应的登记表",
     )
+
+    blank_path = orphan_root / registry.REGISTRY_DIRECTORY / "participants.sqlite3"
+    blank_path.parent.mkdir(mode=0o700)
+    blank_path.touch(mode=0o600)
+    expect_registration_error(
+        lambda: registry.find_registrations(orphan_root, first), "登记表为空"
+    )
+    expect_registration_error(
+        lambda: registry.register_participant(orphan_root, "pilot", first, reviewed=()),
+        "登记表为空",
+    )
+    assert blank_path.stat().st_size == 0
+    connection = sqlite3.connect(blank_path)
+    try:
+        with connection:
+            connection.execute(registry.SCHEMA)
+        expect_registration_error(
+            lambda: registry.register_participant(
+                orphan_root, "pilot", first, reviewed=()
+            ),
+            "登记表为空",
+        )
+        assert connection.execute("SELECT COUNT(*) FROM participants").fetchone() == (
+            0,
+        )
+    finally:
+        connection.close()
 
     if os.name == "posix":
         db = root / registry.REGISTRY_DIRECTORY / "participants.sqlite3"

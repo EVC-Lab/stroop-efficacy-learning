@@ -6,13 +6,26 @@ from stroop_efficacy.archive import MODES
 from stroop_efficacy.registration import (
     SEX_OPTIONS,
     Identity,
+    RegistrationChanged,
     RegistrationError,
     correct_registration,
+    find_correction_matches,
     find_registrations,
+    get_registration,
     register_participant,
 )
 
 from .common import confirm_action, plain_label
+
+
+def _describe_registration(record):
+    identity = record.identity
+    codes = " · ".join(
+        f"{MODES[mode]} {code}"
+        for mode in ("formal", "pilot")
+        if (code := record.code_for(mode))
+    )
+    return f"{identity.name} · {identity.sex} · {identity.birthday} · {codes}"
 
 
 def request_registration(parent, root, mode):
@@ -24,7 +37,6 @@ def request_registration(parent, root, mode):
     form = QtWidgets.QFormLayout()
     name = QtWidgets.QLineEdit()
     name.setObjectName("registration_name")
-    name.setMaxLength(64)
     sex = QtWidgets.QComboBox()
     sex.setObjectName("registration_sex")
     sex.addItem("请选择", "")
@@ -51,6 +63,7 @@ def request_registration(parent, root, mode):
     use = QtWidgets.QPushButton("使用所选登记")
     correct = QtWidgets.QPushButton("更正资料")
     save_correction = QtWidgets.QPushButton("保存更正")
+    review_correction = QtWidgets.QPushButton("重新核对原登记")
     return_to_lookup = QtWidgets.QPushButton("返回查找")
     create = QtWidgets.QPushButton("登记并发号")
     cancel = QtWidgets.QPushButton("取消")
@@ -60,6 +73,7 @@ def request_registration(parent, root, mode):
         correct,
         create,
         save_correction,
+        review_correction,
         return_to_lookup,
         cancel,
     ):
@@ -69,7 +83,7 @@ def request_registration(parent, root, mode):
     identity = None
     matches = ()
     editing = None
-    code = None
+    result = None
 
     def entered_identity():
         return Identity(name.text(), sex.currentData(), birthday.text().strip())
@@ -85,6 +99,7 @@ def request_registration(parent, root, mode):
         correct.hide()
         create.hide()
         save_correction.hide()
+        review_correction.hide()
         return_to_lookup.hide()
         lookup.show()
         status.setText("填写三项后点击「核对登记」。")
@@ -109,16 +124,10 @@ def request_registration(parent, root, mode):
             return
         identity = entered
         for record in matches:
-            contact = record.identity
-            codes = " · ".join(
-                f"{MODES[key]} {value}"
-                for key in ("formal", "pilot")
-                if (value := record.code_for(key))
+            match_type = (
+                "三项一致" if record.identity.matches(entered) else "部分资料一致"
             )
-            match_type = "三项一致" if contact.matches(entered) else "部分资料一致"
-            candidates.addItem(
-                f"{contact.name} · {contact.sex} · {contact.birthday} · {codes} · {match_type}"
-            )
+            candidates.addItem(f"{_describe_registration(record)} · {match_type}")
         candidates.setVisible(bool(matches))
         use.setVisible(bool(matches))
         correct.setVisible(bool(matches))
@@ -143,8 +152,12 @@ def request_registration(parent, root, mode):
             back_label="返回核对",
         )
 
+    def accept_registration(code, previous_code):
+        nonlocal result
+        result = code, previous_code is None
+        dialog.accept()
+
     def save(*, existing=False):
-        nonlocal code
         selected = selected_record() if existing else None
         if identity is None or (existing and selected is None):
             return
@@ -182,7 +195,9 @@ def request_registration(parent, root, mode):
             clear_lookup()
             status.setText(str(exc))
             return
-        dialog.accept()
+        accept_registration(
+            code, selected.code_for(mode) if selected is not None else None
+        )
 
     def begin_correction():
         nonlocal editing
@@ -192,6 +207,7 @@ def request_registration(parent, root, mode):
         candidates.hide()
         for button in (lookup, use, correct, create):
             button.hide()
+        save_correction.setEnabled(True)
         save_correction.show()
         return_to_lookup.show()
         name.setText(editing.identity.name)
@@ -212,17 +228,56 @@ def request_registration(parent, root, mode):
         birthday.setText(original.birthday)
         check()
 
+    def review_updated_registration():
+        nonlocal editing
+        try:
+            current = get_registration(root, editing.person_id)
+        except RegistrationError as exc:
+            status.setText(str(exc))
+            return
+        if current is None:
+            status.setText("原登记已无法找到。请返回查找。")
+            return
+        if confirm_action(
+            dialog,
+            "核对更新后的原登记",
+            _describe_registration(current),
+            "请确认这仍是要更正的参与者。当前编辑内容会保留。",
+            "确认原登记",
+            back_label="返回更正",
+        ):
+            editing = current
+            review_correction.hide()
+            save_correction.setEnabled(True)
+            status.setText("已重新核对原登记。请检查草稿并保存更正。")
+
     def commit_correction():
-        nonlocal code
         try:
             corrected = entered_identity()
+            reviewed = find_correction_matches(root, editing, corrected)
+            if reviewed and not confirm_action(
+                dialog,
+                "核对更正后的匹配记录",
+                "更正后的资料与其他登记一致或相近",
+                "\n".join(_describe_registration(record) for record in reviewed),
+                "确认是不同参与者",
+                back_label="返回更正",
+            ):
+                return
             if not confirm_mode(editing):
                 return
-            code = correct_registration(root, mode, editing, corrected)
+            code = correct_registration(
+                root, mode, editing, corrected, reviewed=reviewed
+            )
+        except RegistrationChanged as exc:
+            status.setText(str(exc))
+            save_correction.setEnabled(False)
+            review_correction.show()
+            return
         except (RegistrationError, ValueError) as exc:
             status.setText(str(exc))
             return
-        dialog.accept()
+        accept_registration(code, editing.code_for(mode))
 
     clear_lookup()
     name.textChanged.connect(clear_lookup)
@@ -233,10 +288,11 @@ def request_registration(parent, root, mode):
     use.clicked.connect(lambda: save(existing=True))
     correct.clicked.connect(begin_correction)
     save_correction.clicked.connect(commit_correction)
+    review_correction.clicked.connect(review_updated_registration)
     return_to_lookup.clicked.connect(cancel_correction)
     create.clicked.connect(lambda: save())
     cancel.clicked.connect(dialog.reject)
     lookup.setDefault(True)
     name.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
     dialog.exec()
-    return code
+    return result

@@ -304,12 +304,14 @@ def run_operator_panel(root, *, start_session, check_devices, version):
 
     def create_registration():
         nonlocal last_path
-        code = request_registration(dialog, root, collection_mode())
-        if code is None:
+        result = request_registration(dialog, root, collection_mode())
+        if result is None:
             return
+        code, newly_issued = result
         with QtCore.QSignalBlocker(code_field), QtCore.QSignalBlocker(direction_field):
             code_field.setText(code)
-            direction_field.setCurrentIndex(0)
+            if newly_issued or code != displayed_code:
+                direction_field.setCurrentIndex(0)
         last_path = None
         latest.hide()
         notice.clear()

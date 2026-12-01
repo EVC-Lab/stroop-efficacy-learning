@@ -14,6 +14,7 @@ from check_registration import issue_code, verify_registration  # noqa: E402
 from check_timing import ScriptedKeyboard, VirtualClock, VirtualStim  # noqa: E402
 from stroop_efficacy import archive  # noqa: E402
 from stroop_efficacy import experiment as task  # noqa: E402
+from stroop_efficacy import registration as registry  # noqa: E402
 from stroop_efficacy.design import CFG, run_settings  # noqa: E402
 from stroop_efficacy.formal_progress import (  # noqa: E402
     FormalRun,
@@ -766,6 +767,8 @@ def verify_studio_dialogs(root):
     pilot_code = issue_code(root, "pilot", "QA-UI-Pilot")
     repair_code = issue_code(root, "formal", "QA-UI-Repair")
     registered_in_ui = f"S{int(repair_code[1:]) + 1:03d}"
+    identity_before = registry.Identity("合成界面登记 Junior", "其他", "2000-02-29")
+    identity_after = registry.Identity("合成更正", "女", "2000-03-01")
     actions = iter(
         [
             ("实验员登记", "new_registration"),
@@ -773,6 +776,12 @@ def verify_studio_dialogs(root):
             ("实验员登记", "registration_created"),
             ("参与者登记", "registration_match"),
             ("参与者登记", "registration_correct"),
+            ("参与者登记", "registration_stale"),
+            ("核对更新后的原登记", "确认原登记"),
+            ("参与者登记", "registration_retry"),
+            ("核对更正后的匹配记录", "返回更正"),
+            ("参与者登记", "registration_confirm"),
+            ("核对更正后的匹配记录", "确认是不同参与者"),
             ("实验员登记", "formal_initial"),
             ("选择练习", "mapping_only"),
             ("实验员登记", "formal_second"),
@@ -912,7 +921,7 @@ def verify_studio_dialogs(root):
                         QtWidgets.QComboBox, "sequence_assignment"
                     )
                     if action == "new_registration":
-                        field.setText("S999")
+                        field.setText(registered_in_ui.lower())
                         assert not button(widget, "练习").isEnabled()
                         direction.setCurrentIndex(direction.findData("反向"))
                     else:
@@ -921,6 +930,8 @@ def verify_studio_dialogs(root):
                             and direction.currentData() == "自动"
                         )
                         assert button(widget, "练习").isEnabled()
+                        field.setText(registered_in_ui.lower())
+                        direction.setCurrentIndex(direction.findData("反向"))
                     action = "登记参与者"
                 elif action.startswith("formal_"):
                     plan_choice = widget.findChild(
@@ -944,6 +955,22 @@ def verify_studio_dialogs(root):
 
                     if action == "formal_initial":
                         assert field.text() == registered_in_ui
+                        direction = widget.findChild(
+                            QtWidgets.QComboBox, "sequence_assignment"
+                        )
+                        assert direction.currentData() == "反向"
+                        direction.setCurrentIndex(direction.findData("自动"))
+                        updated_records = registry.find_registrations(
+                            root, identity_after
+                        )
+                        assert {record.formal_code for record in updated_records} == {
+                            registered_in_ui,
+                            f"S{int(registered_in_ui[1:]) + 1:03d}",
+                        }
+                        assert all(
+                            record.identity == identity_after
+                            for record in updated_records
+                        )
                         assert [
                             mode_tabs.tabText(i) for i in range(mode_tabs.count())
                         ] == ["正式采集", "预实验"]
@@ -1214,18 +1241,53 @@ def verify_studio_dialogs(root):
                 sex = widget.findChild(QtWidgets.QComboBox, "registration_sex")
                 birth = widget.findChild(QtWidgets.QLineEdit, "registration_birthday")
                 status = widget.findChild(QtWidgets.QLabel, "registration_status")
-                if action == "registration_correct":
+                if action in {
+                    "registration_stale",
+                    "registration_retry",
+                    "registration_confirm",
+                }:
+                    assert (name.text(), sex.currentData(), birth.text()) == (
+                        identity_after.name,
+                        identity_after.sex,
+                        identity_after.birthday,
+                    )
+                    if action == "registration_stale":
+                        assert not button(widget, "保存更正").isEnabled()
+                        action = "重新核对原登记"
+                    else:
+                        assert button(widget, "保存更正").isEnabled()
+                        if action == "registration_retry":
+                            registry.register_participant(
+                                root, "formal", identity_after, reviewed=()
+                            )
+                        action = "保存更正"
+                elif action == "registration_correct":
                     assert registered_in_ui in status.text()
-                    name.setText("合成更正")
-                    sex.setCurrentIndex(sex.findData("女"))
-                    birth.setText("2000-03-01")
+                    assert name.text() == identity_before.name
+                    name.setText(identity_after.name)
+                    sex.setCurrentIndex(sex.findData(identity_after.sex))
+                    birth.setText(identity_after.birthday)
+                    existing = registry.find_registrations(root, identity_before)
+                    registry.register_participant(
+                        root,
+                        "pilot",
+                        identity_before,
+                        reviewed=existing,
+                        selected=existing[0],
+                    )
                     action = "保存更正"
                 else:
                     button(widget, "核对登记").click()
                     assert "请输入姓名" in status.text()
-                    name.setText("合成界面登记")
-                    sex.setCurrentIndex(sex.findData("其他"))
-                    birth.setText("2000-02-29")
+                    sex.setCurrentIndex(sex.findData(identity_before.sex))
+                    birth.setText(identity_before.birthday)
+                    if action == "registration_fill":
+                        name.setText("合" * 65)
+                        button(widget, "核对登记").click()
+                        assert "最多 64 字" in status.text()
+                        name.setText(identity_before.name.replace(" ", " " * 70))
+                    else:
+                        name.setText(identity_before.name)
                     button(widget, "核对登记").click()
                     if action == "registration_fill":
                         action = "登记并发号"
@@ -1237,6 +1299,10 @@ def verify_studio_dialogs(root):
                         assert registered_in_ui in candidates.item(0).text()
                         candidates.setCurrentRow(0)
                         action = "更正资料"
+            if title == "核对更新后的原登记":
+                assert registered_in_ui in widget.text() and "预实验 P" in widget.text()
+            if title == "核对更正后的匹配记录":
+                assert identity_after.name in widget.informativeText()
             if title == "选择练习":
                 assert button(widget, "颜色与按键").isEnabled()
                 if action == "mapping_only":

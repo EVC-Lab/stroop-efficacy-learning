@@ -28,10 +28,17 @@ SELECT_REGISTRATION = (
     "SELECT person_id, name, sex, birthday, formal_code, pilot_code FROM participants"
 )
 STALE_REGISTRATION = "登记已被其他窗口更新。请重新核对后再提交。"
+STAGED_REGISTRY_ERROR = (
+    "采集目录有场次数据，但缺少对应的登记表或登记表为空。请核对保存位置与备份。"
+)
 
 
 class RegistrationError(OSError):
     """An operator-facing error that omits identity data."""
+
+
+class RegistrationChanged(RegistrationError):
+    """The selected registration must be reviewed again before correction."""
 
 
 @dataclass(frozen=True)
@@ -113,9 +120,7 @@ def _registry(root, *, write=False):
             path.lstat()
         except FileNotFoundError:
             if _has_staged_data(root):
-                raise RegistrationError(
-                    "采集目录有场次数据，但缺少对应的登记表。请核对保存位置与备份。"
-                )
+                raise RegistrationError(STAGED_REGISTRY_ERROR)
             if not write:
                 yield None
                 return
@@ -138,8 +143,27 @@ def _registry(root, *, write=False):
         ) as db:
             with db:
                 if write:
-                    db.execute(SCHEMA)
                     db.execute("BEGIN IMMEDIATE")
+                has_table = (
+                    db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'participants'"
+                    ).fetchone()
+                    is not None
+                )
+                if _has_staged_data(root):
+                    if (
+                        not has_table
+                        or db.execute(
+                            SELECT_REGISTRATION + " WHERE name_key IS NOT NULL LIMIT 1"
+                        ).fetchone()
+                        is None
+                    ):
+                        raise RegistrationError(STAGED_REGISTRY_ERROR)
+                if not has_table:
+                    if not write:
+                        yield None
+                        return
+                    db.execute(SCHEMA)
                 yield db
     except RegistrationError:
         raise
@@ -173,6 +197,20 @@ def find_registrations(root, identity):
     """Read possible matches across both collection modes."""
     with _registry(root) as db:
         return _find(db, identity)
+
+
+def _get_registration(db, person_id):
+    if db is None:
+        return None
+    row = db.execute(
+        SELECT_REGISTRATION + " WHERE person_id = ?", (person_id,)
+    ).fetchone()
+    return _registration(row) if row is not None else None
+
+
+def get_registration(root, person_id):
+    with _registry(root) as db:
+        return _get_registration(db, person_id)
 
 
 def require_registered_code(root, mode, code):
@@ -234,15 +272,22 @@ def register_participant(root, mode, identity, *, reviewed, selected=None):
     return code
 
 
-def correct_registration(root, mode, original, identity):
-    """Correct the selected person even when all the match fields change."""
+def _other_registrations(records, person_id):
+    return tuple(record for record in records if record.person_id != person_id)
+
+
+def find_correction_matches(root, original, identity):
+    return _other_registrations(find_registrations(root, identity), original.person_id)
+
+
+def correct_registration(root, mode, original, identity, *, reviewed):
+    """Save the reviewed correction only while both registry snapshots still match."""
     column = _column(mode)
     with _registry(root, write=True) as db:
-        row = db.execute(
-            SELECT_REGISTRATION + " WHERE person_id = ?", (original.person_id,)
-        ).fetchone()
-        if row is None or _registration(row) != original:
-            raise RegistrationError(STALE_REGISTRATION)
+        if _get_registration(db, original.person_id) != original:
+            raise RegistrationChanged(STALE_REGISTRATION)
+        if _other_registrations(_find(db, identity), original.person_id) != reviewed:
+            raise RegistrationError("可能匹配的登记已更新。请再次核对后提交。")
         db.execute(
             "UPDATE participants SET name = ?, name_key = ?, sex = ?, birthday = ? WHERE person_id = ?",
             (
