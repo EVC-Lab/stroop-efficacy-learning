@@ -949,8 +949,7 @@ def verify_studio_dialogs(root):
             ("实验员登记", "formal_before_third"),
             ("选择练习", "连续作答"),
             ("实验员登记", "formal_third_interrupted"),
-            ("选择练习", "连续作答"),
-            ("确认重跑", "确认重做第三轮练习"),
+            ("选择练习", "third_retry"),
             ("实验员登记", "formal_third_complete"),
             ("选择练习", "third_locked"),
             ("实验员登记", "formal_ready"),
@@ -1588,17 +1587,23 @@ def verify_studio_dialogs(root):
             if title == "选择练习":
                 assert button(widget, "按键").isEnabled()
                 assert button(widget, "字色").isEnabled() == (action != "mapping_only")
-                assert button(widget, "连续作答").isEnabled() == (action == "连续作答")
+                retrying = action == "third_retry"
+                assert button(widget, "连续作答").isEnabled() == (
+                    action in ("连续作答", "third_retry")
+                )
+                hints = [
+                    label.text() for label in widget.findChildren(QtWidgets.QLabel)
+                ]
+                assert ("上次未完成，本次从首段开始。" in hints) == retrying
                 if action == "mapping_only":
                     action = "按键"
+                elif retrying:
+                    action = "连续作答"
                 elif action == "third_locked":
                     action = "返回登记"
             if title == "确认重跑":
                 assert f"{formal_code} · 第 1 场" in widget.text()
-                if action == "确认重做第三轮练习":
-                    assert "从第三轮首段重新开始" in widget.informativeText()
-                else:
-                    assert "从首段重新开始" in widget.informativeText()
+                assert "从首段重新开始" in widget.informativeText()
             if title == "确认安排复测":
                 assert f"{formal_code} · 新建第 2 场" in widget.text()
                 assert "从练习 1" in widget.informativeText()

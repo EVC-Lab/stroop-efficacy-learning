@@ -51,6 +51,8 @@ def choose_practice(parent, progress):
         layout.addWidget(button)
         if reason:
             layout.addWidget(plain_label(reason))
+        elif progress.retry_action(stage) == "retry_prac3":
+            layout.addWidget(plain_label("上次未完成，本次从首段开始。"))
     back = QtWidgets.QPushButton("返回登记")
     back.clicked.connect(choices.reject)
     layout.addWidget(back)
@@ -431,26 +433,13 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             QtWidgets.QMessageBox.warning(dialog, "请核对练习进度", reason)
             return
         retry = progress.retry_action(stage)
-        if retry:
-            action, next_step = {
-                "retry_main": (
-                    "确认重跑任务",
-                    "该场次已确认进入过完整任务。确认重跑后将从首段重新开始。",
-                ),
-                "retry_prac3": (
-                    "确认重做第三轮练习",
-                    "第三轮有未完成的记录。确认后将从第三轮首段重新开始。",
-                ),
-            }[retry]
-            heading = f"{code} · 第 {plan} 场"
-            if retry == "retry_main":
-                heading += f" · 效能序列 {sequence}"
+        if retry == "retry_main":
             if not confirm_action(
                 dialog,
                 "确认重跑",
-                heading,
-                next_step,
-                action,
+                f"{code} · 第 {plan} 场 · 效能序列 {sequence}",
+                "该场次已确认进入过完整任务。确认重跑后将从首段重新开始。",
+                "确认重跑任务",
             ):
                 return
         run_formal_stage(info, plan, stage, retry=retry)
