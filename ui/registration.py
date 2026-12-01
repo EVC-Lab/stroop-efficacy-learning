@@ -12,6 +12,7 @@ from stroop_efficacy.registration import (
     find_correction_matches,
     find_registrations,
     get_registration,
+    get_registration_by_code,
     register_participant,
 )
 
@@ -28,12 +29,35 @@ def _describe_registration(record):
     return f"{identity.name} · {identity.sex} · {identity.birthday} · {codes}"
 
 
-def request_registration(parent, root, mode):
+def request_registration(parent, root, mode, *, current_code=None):
+    details = current_code is not None
+    record = None
+    if details:
+        try:
+            record = get_registration_by_code(root, mode, current_code)
+            if record is None:
+                raise RegistrationError("当前模式下找不到此参与者的登记。")
+        except (RegistrationError, ValueError) as exc:
+            QtWidgets.QMessageBox.warning(parent, "无法查看资料", str(exc))
+            return None
+
     dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle("参与者登记")
+    dialog.setWindowTitle("参与者资料" if details else "参与者登记")
     dialog.setMinimumWidth(520)
     layout = QtWidgets.QVBoxLayout(dialog)
-    layout.addWidget(plain_label(f"{MODES[mode]} · 核对身份后领取编号"))
+    layout.addWidget(plain_label(f"{MODES[mode]} · 参与者登记"))
+    code_search = QtWidgets.QWidget()
+    code_row = QtWidgets.QHBoxLayout(code_search)
+    code_row.setContentsMargins(0, 0, 0, 0)
+    code_input = QtWidgets.QLineEdit()
+    code_input.setObjectName("registration_code_search")
+    code_input.setAccessibleName("已有编号")
+    code_input.setPlaceholderText("已有编号")
+    find_code = QtWidgets.QPushButton("查找编号")
+    find_code.setAutoDefault(False)
+    code_row.addWidget(code_input, 1)
+    code_row.addWidget(find_code)
+    layout.addWidget(code_search)
     form = QtWidgets.QFormLayout()
     name = QtWidgets.QLineEdit()
     name.setObjectName("registration_name")
@@ -66,7 +90,7 @@ def request_registration(parent, root, mode):
     review_correction = QtWidgets.QPushButton("重新核对原登记")
     return_to_lookup = QtWidgets.QPushButton("返回查找")
     create = QtWidgets.QPushButton("登记并发号")
-    cancel = QtWidgets.QPushButton("取消")
+    cancel = QtWidgets.QPushButton("关闭" if details else "取消")
     for button in (
         lookup,
         use,
@@ -77,22 +101,29 @@ def request_registration(parent, root, mode):
         return_to_lookup,
         cancel,
     ):
+        button.setAutoDefault(False)
         actions.addWidget(button)
     layout.addLayout(actions)
 
     identity = None
     matches = ()
+    code_match = None
     editing = None
     result = None
 
     def entered_identity():
         return Identity(name.text(), sex.currentData(), birthday.text().strip())
 
+    def show_identity(identity):
+        name.setText(identity.name)
+        sex.setCurrentIndex(sex.findData(identity.sex))
+        birthday.setText(identity.birthday)
+
     def clear_lookup(*_):
-        nonlocal identity, matches
-        if editing is not None:
+        nonlocal identity, matches, code_match
+        if editing is not None or details:
             return
-        identity, matches = None, ()
+        identity, matches, code_match = None, (), None
         candidates.clear()
         candidates.hide()
         use.hide()
@@ -102,9 +133,12 @@ def request_registration(parent, root, mode):
         review_correction.hide()
         return_to_lookup.hide()
         lookup.show()
-        status.setText("填写三项后点击「核对登记」。")
+        code_search.show()
+        status.setText("用已有编号查找，或填写三项资料后核对登记。")
 
     def selected_record():
+        if code_match is not None:
+            return code_match
         row = candidates.currentRow()
         return matches[row] if 0 <= row < len(matches) else None
 
@@ -140,6 +174,45 @@ def request_registration(parent, root, mode):
         )
         update_selection()
 
+    def lookup_code():
+        nonlocal code_match
+        clear_lookup()
+        try:
+            code_match = get_registration_by_code(root, mode, code_input.text())
+            if code_match is None:
+                raise RegistrationError("当前采集模式没有这个编号。请核对编号和模式。")
+        except (RegistrationError, ValueError) as exc:
+            status.setText(str(exc))
+            return
+        candidates.addItem(_describe_registration(code_match))
+        candidates.setCurrentRow(0)
+        candidates.show()
+        use.show()
+        correct.show()
+        status.setText("已找到该编号。请核对资料后选用。")
+
+    def show_details(selected):
+        nonlocal code_match
+        code_match = selected
+        code_search.hide()
+        candidates.hide()
+        for button in (
+            lookup,
+            use,
+            create,
+            save_correction,
+            review_correction,
+            return_to_lookup,
+        ):
+            button.hide()
+        show_identity(selected.identity)
+        name.setReadOnly(True)
+        sex.setEnabled(False)
+        birthday.setReadOnly(True)
+        status.setText(f"参与者编号 {selected.code_for(mode)}")
+        correct.setEnabled(True)
+        correct.show()
+
     def confirm_mode(selected):
         if selected.code_for(mode) is not None:
             return True
@@ -159,6 +232,21 @@ def request_registration(parent, root, mode):
 
     def save(*, existing=False):
         selected = selected_record() if existing else None
+        if existing and code_match is not None:
+            try:
+                current = get_registration_by_code(
+                    root, mode, code_match.code_for(mode)
+                )
+            except RegistrationError as exc:
+                status.setText(str(exc))
+                return
+            if current != code_match:
+                lookup_code()
+                status.setText("登记已更新。请重新核对后选择。")
+                return
+            code = code_match.code_for(mode)
+            accept_registration(code, code)
+            return
         if identity is None or (existing and selected is None):
             return
         if selected is None and matches:
@@ -205,14 +293,17 @@ def request_registration(parent, root, mode):
         if editing is None:
             return
         candidates.hide()
+        code_search.hide()
         for button in (lookup, use, correct, create):
             button.hide()
         save_correction.setEnabled(True)
         save_correction.show()
+        return_to_lookup.setText("取消更正" if details else "返回查找")
         return_to_lookup.show()
-        name.setText(editing.identity.name)
-        sex.setCurrentIndex(sex.findData(editing.identity.sex))
-        birthday.setText(editing.identity.birthday)
+        name.setReadOnly(False)
+        sex.setEnabled(True)
+        birthday.setReadOnly(False)
+        show_identity(editing.identity)
         codes = " · ".join(
             code for code in (editing.formal_code, editing.pilot_code) if code
         )
@@ -221,11 +312,16 @@ def request_registration(parent, root, mode):
 
     def cancel_correction():
         nonlocal editing
-        original = editing.identity
+        original_record = editing
         editing = None
-        name.setText(original.name)
-        sex.setCurrentIndex(sex.findData(original.sex))
-        birthday.setText(original.birthday)
+        if details:
+            show_details(original_record)
+            return
+        if code_match is not None:
+            lookup_code()
+            return
+        original = original_record.identity
+        show_identity(original)
         check()
 
     def review_updated_registration():
@@ -279,7 +375,13 @@ def request_registration(parent, root, mode):
             return
         accept_registration(code, editing.code_for(mode))
 
-    clear_lookup()
+    if details:
+        show_details(record)
+    else:
+        clear_lookup()
+    code_input.textChanged.connect(clear_lookup)
+    code_input.returnPressed.connect(lookup_code)
+    find_code.clicked.connect(lookup_code)
     name.textChanged.connect(clear_lookup)
     sex.currentIndexChanged.connect(clear_lookup)
     birthday.textChanged.connect(clear_lookup)
@@ -292,7 +394,9 @@ def request_registration(parent, root, mode):
     return_to_lookup.clicked.connect(cancel_correction)
     create.clicked.connect(lambda: save())
     cancel.clicked.connect(dialog.reject)
-    lookup.setDefault(True)
-    name.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
+    if details:
+        cancel.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
+    else:
+        name.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
     dialog.exec()
     return result

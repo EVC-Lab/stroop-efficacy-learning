@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from .archive import participant_code
+
 REGISTRY_DIRECTORY = ".participant-registry"
 PREFIXES = {"formal": "S", "pilot": "P"}
 SEX_OPTIONS = ("女", "男", "其他")
@@ -211,6 +213,19 @@ def _get_registration(db, person_id):
 def get_registration(root, person_id):
     with _registry(root) as db:
         return _get_registration(db, person_id)
+
+
+def get_registration_by_code(root, mode, value):
+    """Look up a participant by an existing code in the selected mode."""
+    column = _column(mode)
+    code = participant_code(value)
+    with _registry(root) as db:
+        if db is None:
+            return None
+        row = db.execute(
+            SELECT_REGISTRATION + f" WHERE {column} = ?", (code,)
+        ).fetchone()
+    return _registration(row) if row is not None else None
 
 
 def require_registered_code(root, mode, code):

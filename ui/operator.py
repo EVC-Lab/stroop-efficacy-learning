@@ -10,7 +10,6 @@ from stroop_efficacy.archive import (
     STATUS,
     describe_session,
     new_session_id,
-    participant_code,
     performance_first,
 )
 from stroop_efficacy.formal_progress import STAGE_LABELS, participant_progress
@@ -67,11 +66,14 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     form.setColumnStretch(1, 1)
     code_field = QtWidgets.QLineEdit()
     code_field.setObjectName("participant_code")
-    code_field.setPlaceholderText("输入已领取的编号")
+    code_field.setReadOnly(True)
+    code_field.setPlaceholderText("尚未选择参与者")
     new_code = QtWidgets.QPushButton("登记参与者")
+    view_profile = QtWidgets.QPushButton("查看资料")
     code_row = QtWidgets.QHBoxLayout()
     code_row.addWidget(code_field, 1)
     code_row.addWidget(new_code)
+    code_row.addWidget(view_profile)
     direction_field = QtWidgets.QComboBox()
     direction_field.setObjectName("sequence_assignment")
     direction_field.addItem("自动（按编号最后一个数字）", "自动")
@@ -205,21 +207,22 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     latest.hide()
     layout.addStretch()
     last_path = None
-    displayed_code = displayed_plan = next_retest = None
+    selected_code = displayed_code = displayed_plan = next_retest = None
 
     def collection_mode():
         return mode_tabs.tabData(mode_tabs.currentIndex())
 
     def switch_collection():
-        nonlocal last_path
+        nonlocal last_path, selected_code
         start.setText(
             "开始预实验任务" if collection_mode() == "pilot" else "开始正式任务"
         )
         last_path = None
         latest.hide()
         notice.clear()
-        with QtCore.QSignalBlocker(code_field), QtCore.QSignalBlocker(direction_field):
-            code_field.clear()
+        selected_code = None
+        code_field.clear()
+        with QtCore.QSignalBlocker(direction_field):
             direction_field.setCurrentIndex(0)
         update_preview()
 
@@ -268,13 +271,12 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         latest.show()
         update_preview()
         if plan is not None:
-            code_field.setFocus()
-            code_field.selectAll()
+            new_code.setFocus()
 
     def show_history():
         browse_sessions(
             root,
-            code_field.text().strip(),
+            selected_code or "",
             dialog,
             initial_mode="pilot" if collection_mode() == "pilot" else "",
         )
@@ -302,27 +304,33 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             previous_size.height() + height - previous_height,
         )
 
-    def create_registration():
-        nonlocal last_path
-        result = request_registration(dialog, root, collection_mode())
+    def open_registration(*, view_current=False):
+        nonlocal last_path, selected_code
+        if view_current and selected_code is None:
+            return
+        result = request_registration(
+            dialog,
+            root,
+            collection_mode(),
+            current_code=selected_code if view_current else None,
+        )
         if result is None:
             return
         code, newly_issued = result
-        with QtCore.QSignalBlocker(code_field), QtCore.QSignalBlocker(direction_field):
-            code_field.setText(code)
-            if newly_issued or code != displayed_code:
+        if newly_issued or code != selected_code:
+            with QtCore.QSignalBlocker(direction_field):
                 direction_field.setCurrentIndex(0)
-        last_path = None
-        latest.hide()
-        notice.clear()
+            last_path = None
+            latest.hide()
+            notice.clear()
+        selected_code = code
+        code_field.setText(code)
         update_preview()
 
     def update_preview():
         nonlocal displayed_code, displayed_plan, next_retest
-        try:
-            code = participant_code(code_field.text())
-        except ValueError:
-            code = None
+        code = selected_code
+        view_profile.setEnabled(code is not None)
         mode = collection_mode()
         collection_path = root / mode
         path.setText(str(collection_path / code if code else collection_path))
@@ -332,7 +340,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         progress = None
         sequence = None
         if code is None:
-            summary = "输入原编号查看进度，或点击「登记参与者」。"
+            summary = "点击「登记参与者」，选择已有参与者或登记新人。"
         else:
             try:
                 require_registered_code(root, mode, code)
@@ -389,13 +397,9 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         return progress
 
     def selected_info():
-        try:
-            code = participant_code(code_field.text())
-        except ValueError as exc:
-            QtWidgets.QMessageBox.warning(dialog, "请核对参与者编码", str(exc))
-            code_field.setFocus()
+        if selected_code is None:
             return None
-        return {"被试编号": code, "漂移方向": direction_field.currentData()}
+        return {"被试编号": selected_code, "漂移方向": direction_field.currentData()}
 
     def launch_formal(choose_stage=False):
         info = selected_info()
@@ -485,8 +489,8 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             result = run_in_task_window(start_session, info, "quick")
             show_result(result, code, "quick")
 
-    code_field.textChanged.connect(update_preview)
-    new_code.clicked.connect(create_registration)
+    new_code.clicked.connect(lambda: open_registration())
+    view_profile.clicked.connect(lambda: open_registration(view_current=True))
     mode_tabs.currentChanged.connect(switch_collection)
     plan_choice.currentIndexChanged.connect(update_preview)
     direction_field.currentIndexChanged.connect(update_preview)
@@ -498,6 +502,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     practice.clicked.connect(lambda: launch_formal(choose_stage=True))
     retest.clicked.connect(launch_retest)
     dev_start.clicked.connect(launch_quick)
-    code_field.setFocus()
+    new_code.setFocus()
     update_preview()
     dialog.exec()

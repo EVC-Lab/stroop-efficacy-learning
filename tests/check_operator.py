@@ -761,7 +761,7 @@ def verify_studio_dialogs(root):
     entries = archive.list_sessions(root, CODE)
     completed = next(entry for entry in entries if entry.status == "completed")
     cases = iter(("startup_failed", "interrupted", "completed", "completed"))
-    issue_code(root, "formal", "QA-UI-First")
+    first_code = issue_code(root, "formal", "QA-UI-First")
     formal_code = issue_code(root, "formal", "QA-UI-Formal")
     issue_code(root, "pilot", "QA-UI-First")
     pilot_code = issue_code(root, "pilot", "QA-UI-Pilot")
@@ -774,14 +774,16 @@ def verify_studio_dialogs(root):
             ("实验员登记", "new_registration"),
             ("参与者登记", "registration_fill"),
             ("实验员登记", "registration_created"),
-            ("参与者登记", "registration_match"),
-            ("参与者登记", "registration_correct"),
-            ("参与者登记", "registration_stale"),
+            ("参与者资料", "profile_readonly"),
+            ("参与者资料", "registration_correct"),
+            ("参与者资料", "registration_stale"),
             ("核对更新后的原登记", "确认原登记"),
-            ("参与者登记", "registration_retry"),
+            ("参与者资料", "registration_retry"),
             ("核对更正后的匹配记录", "返回更正"),
-            ("参与者登记", "registration_confirm"),
+            ("参与者资料", "registration_confirm"),
             ("核对更正后的匹配记录", "确认是不同参与者"),
+            ("实验员登记", "profile_saved"),
+            ("参与者资料", "profile_updated"),
             ("实验员登记", "formal_initial"),
             ("选择练习", "mapping_only"),
             ("实验员登记", "formal_second"),
@@ -900,6 +902,41 @@ def verify_studio_dialogs(root):
         for dialog in app.topLevelWidgets():
             dialog.close()
 
+    def select_registered_code(panel, code, *, check_unknown=False):
+        selection_errors = []
+
+        def select():
+            dialog = app.activeModalWidget()
+            try:
+                assert dialog.windowTitle() == "参与者登记"
+                search = dialog.findChild(
+                    QtWidgets.QLineEdit, "registration_code_search"
+                )
+                candidates = dialog.findChild(
+                    QtWidgets.QListWidget, "registration_candidates"
+                )
+                if check_unknown:
+                    for unknown in ("S999", pilot_code):
+                        search.setText(unknown)
+                        button(dialog, "查找编号").click()
+                        assert candidates.count() == 0
+                        assert not button(dialog, "使用所选登记").isVisible()
+                search.setText(code.lower())
+                search.setFocus()
+                QtTest.QTest.keyClick(search, QtCore.Qt.Key.Key_Return)
+                assert candidates.count() == 1 and code in candidates.item(0).text()
+                button(dialog, "使用所选登记").click()
+            except Exception as exc:
+                selection_errors.append(exc)
+                if dialog is not None:
+                    dialog.reject()
+
+        QtCore.QTimer.singleShot(0, select)
+        button(panel, "登记参与者").click()
+        if selection_errors:
+            raise selection_errors[0]
+        assert panel.findChild(QtWidgets.QLineEdit, "participant_code").text() == code
+
     def tick():
         nonlocal pending, panel
         title, action = pending
@@ -916,23 +953,37 @@ def verify_studio_dialogs(root):
                 mode_tabs = widget.findChild(QtWidgets.QTabBar, "collection_mode_tabs")
                 quick_start = button(widget, "启动快跑")
                 result = widget.findChild(QtWidgets.QLabel, "session_result")
-                if action in {"new_registration", "registration_created"}:
+                if action in {
+                    "new_registration",
+                    "registration_created",
+                    "profile_saved",
+                }:
                     direction = widget.findChild(
                         QtWidgets.QComboBox, "sequence_assignment"
                     )
+                    profile = button(widget, "查看资料")
                     if action == "new_registration":
-                        field.setText(registered_in_ui.lower())
-                        assert not button(widget, "练习").isEnabled()
-                        direction.setCurrentIndex(direction.findData("反向"))
-                    else:
+                        assert field.isReadOnly() and not profile.isEnabled()
+                        QtTest.QTest.keyClicks(field, registered_in_ui.lower())
                         assert (
-                            field.text() == registered_in_ui
-                            and direction.currentData() == "自动"
+                            not field.text() and not button(widget, "练习").isEnabled()
                         )
-                        assert button(widget, "练习").isEnabled()
-                        field.setText(registered_in_ui.lower())
                         direction.setCurrentIndex(direction.findData("反向"))
-                    action = "登记参与者"
+                        action = "登记参与者"
+                    elif action == "registration_created":
+                        assert field.text() == registered_in_ui
+                        assert direction.currentData() == "自动"
+                        assert (
+                            button(widget, "练习").isEnabled() and profile.isEnabled()
+                        )
+                        QtTest.QTest.keyClicks(field, "S999")
+                        assert field.text() == registered_in_ui
+                        direction.setCurrentIndex(direction.findData("反向"))
+                        action = "查看资料"
+                    else:
+                        assert field.text() == registered_in_ui and profile.isEnabled()
+                        assert direction.currentData() == "反向"
+                        action = "查看资料"
                 elif action.startswith("formal_"):
                     plan_choice = widget.findChild(
                         QtWidgets.QComboBox, "formal_plan_choice"
@@ -949,9 +1000,9 @@ def verify_studio_dialogs(root):
                         )
 
                     def refresh_code():
-                        field.setText("QA-OTHER")
+                        select_registered_code(widget, first_code)
                         assert not formal_start.isEnabled()
-                        field.setText(formal_code)
+                        select_registered_code(widget, formal_code)
 
                     if action == "formal_initial":
                         assert field.text() == registered_in_ui
@@ -983,7 +1034,7 @@ def verify_studio_dialogs(root):
                         assert toggle.isVisible() and not toggle.isChecked()
                         assert toggle.y() > devices.y()
                         assert not quick_start.isVisible()
-                        field.setText(formal_code.lower())
+                        select_registered_code(widget, formal_code, check_unknown=True)
                         app.processEvents()
                         widget.resize(widget.width(), widget.height() + 40)
                         upper_controls = (
@@ -1026,7 +1077,7 @@ def verify_studio_dialogs(root):
                             QtCore.Qt.MouseButton.LeftButton,
                             pos=mode_tabs.tabRect(0).center(),
                         )
-                        assert field.text() == formal_code.lower()
+                        assert field.text() == formal_code
                         assert (
                             "第 1 场" in progress_text() and "练习 1" in progress_text()
                         )
@@ -1097,7 +1148,7 @@ def verify_studio_dialogs(root):
                         )
                         action = None
                     elif action == "formal_damaged":
-                        field.setText(repair_code)
+                        select_registered_code(widget, repair_code)
                         assert "无法校验" in progress_text()
                         assert (
                             not formal_start.isEnabled()
@@ -1131,7 +1182,10 @@ def verify_studio_dialogs(root):
                         )
                     assert not field.text()
                     assert direction.currentData() == "自动"
-                    field.setText(pilot_code if action == "pretest_on" else repair_code)
+                    assert not button(widget, "查看资料").isEnabled()
+                    select_registered_code(
+                        widget, pilot_code if action == "pretest_on" else repair_code
+                    )
                     path = widget.findChild(QtWidgets.QLabel, "archive_path")
                     if action == "pretest_on":
                         assert mode_tabs.currentIndex() == 1
@@ -1166,8 +1220,7 @@ def verify_studio_dialogs(root):
                             mode="pilot",
                             confirmed=confirmed,
                         )
-                        field.clear()
-                        field.setText(pilot_code)
+                        select_registered_code(widget, pilot_code)
                         assert pretest_start.isEnabled()
                         assert (
                             f"下一步：选择「{pretest_start.text()}」，{next_step}。"
@@ -1180,7 +1233,7 @@ def verify_studio_dialogs(root):
                     action = None
                 elif action == "expand_development":
                     assert button(widget, "练习").isVisible()
-                    field.setText("A/B")
+                    select_registered_code(widget, first_code)
                     assert not button(widget, "开始正式任务").isEnabled()
                     toggle = widget.findChild(
                         QtWidgets.QToolButton, "development_toggle"
@@ -1192,14 +1245,15 @@ def verify_studio_dialogs(root):
                 elif action == "device":
                     action = "设备检查"
                 elif action == "history":
-                    field.setText(CODE.lower())
                     path = widget.findChild(
                         QtWidgets.QLabel, "development_archive_path"
                     )
                     assert path.text() == str(root / "quick")
                     action = "查找场次"
                 elif action == "quick_cancel":
-                    field.clear()
+                    mode_tabs.setCurrentIndex(1)
+                    mode_tabs.setCurrentIndex(0)
+                    assert not field.text()
                     action = "启动快跑"
                 elif action == "failed":
                     assert (
@@ -1207,14 +1261,14 @@ def verify_studio_dialogs(root):
                         and "PTB unavailable" in result.text()
                     )
                     assert not field.text()
-                    field.setText(CODE.lower())
+                    select_registered_code(widget, formal_code)
                     direction = widget.findChild(
                         QtWidgets.QComboBox, "sequence_assignment"
                     )
                     direction.setCurrentIndex(direction.findData("正向"))
                     action = "启动快跑"
                 elif action == "interrupted":
-                    assert "已中断" in result.text() and field.text() == CODE.lower()
+                    assert "已中断" in result.text() and field.text() == formal_code
                     assert "当前快照已校验" in result.text()
                     action = "启动快跑"
                 elif action in {"next", "close"}:
@@ -1223,7 +1277,7 @@ def verify_studio_dialogs(root):
                     )
                     assert (
                         "完整区段数  12" in result.text()
-                        and field.text() == CODE.lower()
+                        and field.text() == formal_code
                     )
                     assert str(quick_paths[-1]) in result.text()
                     direction = widget.findChild(
@@ -1236,12 +1290,28 @@ def verify_studio_dialogs(root):
                     else:
                         QtTest.QTest.keyClick(widget, QtCore.Qt.Key.Key_Escape)
                         assert widget.isVisible()
-            if title == "参与者登记":
+            if title in ("参与者登记", "参与者资料"):
                 name = widget.findChild(QtWidgets.QLineEdit, "registration_name")
                 sex = widget.findChild(QtWidgets.QComboBox, "registration_sex")
                 birth = widget.findChild(QtWidgets.QLineEdit, "registration_birthday")
                 status = widget.findChild(QtWidgets.QLabel, "registration_status")
-                if action in {
+                if action in {"profile_readonly", "profile_updated"}:
+                    record = (
+                        identity_before
+                        if action == "profile_readonly"
+                        else identity_after
+                    )
+                    assert (
+                        name.isReadOnly() and birth.isReadOnly() and not sex.isEnabled()
+                    )
+                    assert (name.text(), sex.currentData(), birth.text()) == (
+                        record.name,
+                        record.sex,
+                        record.birthday,
+                    )
+                    assert registered_in_ui in status.text()
+                    action = "更正资料" if action == "profile_readonly" else "关闭"
+                elif action in {
                     "registration_stale",
                     "registration_retry",
                     "registration_confirm",
@@ -1281,24 +1351,13 @@ def verify_studio_dialogs(root):
                     assert "请输入姓名" in status.text()
                     sex.setCurrentIndex(sex.findData(identity_before.sex))
                     birth.setText(identity_before.birthday)
-                    if action == "registration_fill":
-                        name.setText("合" * 65)
-                        button(widget, "核对登记").click()
-                        assert "最多 64 字" in status.text()
-                        name.setText(identity_before.name.replace(" ", " " * 70))
-                    else:
-                        name.setText(identity_before.name)
+                    assert action == "registration_fill"
+                    name.setText("合" * 65)
                     button(widget, "核对登记").click()
-                    if action == "registration_fill":
-                        action = "登记并发号"
-                    else:
-                        candidates = widget.findChild(
-                            QtWidgets.QListWidget, "registration_candidates"
-                        )
-                        assert candidates.count() == 1
-                        assert registered_in_ui in candidates.item(0).text()
-                        candidates.setCurrentRow(0)
-                        action = "更正资料"
+                    assert "最多 64 字" in status.text()
+                    name.setText(identity_before.name.replace(" ", " " * 70))
+                    button(widget, "核对登记").click()
+                    action = "登记并发号"
             if title == "核对更新后的原登记":
                 assert registered_in_ui in widget.text() and "预实验 P" in widget.text()
             if title == "核对更正后的匹配记录":
@@ -1330,6 +1389,9 @@ def verify_studio_dialogs(root):
                 assert table.rowCount() == 0
                 action = "返回登记"
             elif title == "查找场次":
+                search = widget.findChild(QtWidgets.QLineEdit, "archive_code")
+                search.setText(CODE.lower())
+                button(widget, "查找").click()
                 table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
                 assert table.rowCount() == len(entries) == 4
                 mode = widget.findChild(QtWidgets.QComboBox, "archive_mode_filter")
