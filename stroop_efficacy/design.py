@@ -34,7 +34,6 @@ CFG = {
     "BG_COLOR": rgb255(0, 0, 0),  # 纯黑背景
     "FONT": "Microsoft YaHei",  # 中文必须用中文字体（macOS 改 'PingFang SC'）
     "DEBUG_FAST": False,  # True = 缩短时长/区段数，仅用于跑通流程
-    "SKIP_PRACTICE": False,  # 保留旧版运行参数的摘要格式
     # ---------- 刺激材料与按键（沿用研究一的色词与映射）----------
     "KEYS": {"red": "d", "green": "f", "blue": "j", "yellow": "k"},
     "COLOR_RGB": {

@@ -342,9 +342,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             else:
                 candidates = participant.plan_candidates()
                 next_retest = participant.next_retest_plan()
-                if participant.unreadable_unassigned:
-                    summary = participant.for_plan(None).archive_problem()
-                elif len(candidates) == 1:
+                if len(candidates) == 1:
                     displayed_plan = candidates[0]
                 else:
                     choices = candidates

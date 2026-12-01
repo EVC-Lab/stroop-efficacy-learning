@@ -1,13 +1,13 @@
 """Local identity lookup and transactional participant-code assignment."""
 
+import os
 import re
 import sqlite3
+import unicodedata
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-
-from .archive import is_session_directory
 
 REGISTRY_DIRECTORY = ".participant-registry"
 PREFIXES = {"formal": "S", "pilot": "P"}
@@ -16,6 +16,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS participants (
     person_id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
+    name_key TEXT NOT NULL,
     sex TEXT NOT NULL,
     birthday TEXT NOT NULL,
     formal_code TEXT UNIQUE,
@@ -23,6 +24,10 @@ CREATE TABLE IF NOT EXISTS participants (
     CHECK (formal_code IS NOT NULL OR pilot_code IS NOT NULL)
 )
 """
+SELECT_REGISTRATION = (
+    "SELECT person_id, name, sex, birthday, formal_code, pilot_code FROM participants"
+)
+STALE_REGISTRATION = "登记已被其他窗口更新。请重新核对后再提交。"
 
 
 class RegistrationError(OSError):
@@ -36,18 +41,31 @@ class Identity:
     birthday: str
 
     def __post_init__(self):
-        name = " ".join(self.name.split())
+        name = unicodedata.normalize("NFC", " ".join(self.name.split()))
         if not name or len(name) > 64:
             raise ValueError("请输入姓名（最多 64 字）。")
         if self.sex not in SEX_OPTIONS:
             raise ValueError("请选择性别。")
         try:
-            valid_date = re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", self.birthday)
-            if not valid_date or date.fromisoformat(self.birthday) > date.today():
+            if (
+                not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", self.birthday)
+                or date.fromisoformat(self.birthday) > date.today()
+            ):
                 raise ValueError
         except ValueError:
             raise ValueError("请输入有效的出生日期，格式为 YYYY-MM-DD。") from None
         object.__setattr__(self, "name", name)
+
+    @property
+    def name_key(self):
+        return unicodedata.normalize("NFC", self.name.casefold())
+
+    def matches(self, other):
+        return (self.name_key, self.sex, self.birthday) == (
+            other.name_key,
+            other.sex,
+            other.birthday,
+        )
 
 
 @dataclass(frozen=True)
@@ -67,19 +85,52 @@ def _column(mode):
     return f"{mode}_code"
 
 
+def _require_private(path):
+    if path.is_symlink():
+        raise RegistrationError("本地登记表及其目录须使用本地实际路径。")
+    if os.name == "posix":
+        details = path.stat()
+        if details.st_uid != os.getuid() or details.st_mode & 0o077:
+            raise RegistrationError("本地登记表及其目录须仅允许当前采集账户访问。")
+
+
+def _has_staged_data(root):
+    for mode in PREFIXES:
+        try:
+            if next((root / mode).iterdir(), None) is not None:
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 @contextmanager
 def _registry(root, *, write=False):
-    path = Path(root) / REGISTRY_DIRECTORY / "participants.sqlite3"
+    root = Path(root)
+    path = root / REGISTRY_DIRECTORY / "participants.sqlite3"
     try:
-        if write:
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        else:
-            try:
-                path.stat()
-            except FileNotFoundError:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            if _has_staged_data(root):
+                raise RegistrationError(
+                    "采集目录有场次数据，但缺少对应的登记表。请核对保存位置与备份。"
+                )
+            if not write:
                 yield None
                 return
-        access = "rwc" if write else "ro"
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _require_private(path.parent)
+            try:
+                handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                pass  # Another window initialized the file first.
+            else:
+                os.close(handle)
+
+        _require_private(path.parent)
+        _require_private(path)
+        access = "rw" if write else "ro"
         with closing(
             sqlite3.connect(
                 f"{path.resolve().as_uri()}?mode={access}", uri=True, timeout=3
@@ -90,30 +141,32 @@ def _registry(root, *, write=False):
                     db.execute(SCHEMA)
                     db.execute("BEGIN IMMEDIATE")
                 yield db
-    except (OSError, sqlite3.Error) as exc:
-        if isinstance(exc, RegistrationError):
-            raise
+    except RegistrationError:
+        raise
+    except (OSError, sqlite3.Error):
         raise RegistrationError(
             "本地登记表暂不可用。请检查保存位置、权限和其他登记窗口后重试。"
         ) from None
 
 
+def _registration(row):
+    person_id, name, sex, birthday, formal, pilot = row
+    return Registration(person_id, Identity(name, sex, birthday), formal, pilot)
+
+
 def _find(db, identity):
     if db is None:
         return ()
+    identity_key = (identity.name_key, identity.sex, identity.birthday)
     rows = db.execute(
-        """
-        SELECT person_id, name, sex, birthday, formal_code, pilot_code
-        FROM participants
-        WHERE name = ? COLLATE NOCASE OR (sex = ? AND birthday = ?)
-        ORDER BY (name = ? AND sex = ? AND birthday = ?) DESC, person_id
+        SELECT_REGISTRATION
+        + """
+        WHERE name_key = ? OR (sex = ? AND birthday = ?)
+        ORDER BY (name_key = ? AND sex = ? AND birthday = ?) DESC, person_id
         """,
-        (identity.name, identity.sex, identity.birthday) * 2,
+        identity_key * 2,
     )
-    return tuple(
-        Registration(person_id, Identity(name, sex, birthday), formal, pilot)
-        for person_id, name, sex, birthday, formal, pilot in rows
-    )
+    return tuple(map(_registration, rows))
 
 
 def find_registrations(root, identity):
@@ -122,88 +175,82 @@ def find_registrations(root, identity):
         return _find(db, identity)
 
 
-def code_available_for_session(root, mode, code):
-    """Only a local registration or an existing session can be resumed by code."""
+def require_registered_code(root, mode, code):
+    """Use only the code issued by this registry for the selected mode."""
     column = _column(mode)
-    reserved_code = re.fullmatch(r"([SP])[0-9]{3,}", code)
-    if reserved_code and reserved_code[1] != PREFIXES[mode]:
-        return False
-    # Continuing an existing archive needs no identity information.
-    try:
-        if any(
-            is_session_directory(path) for path in (Path(root) / mode / code).iterdir()
-        ):
-            return True
-    except FileNotFoundError:
-        pass
     with _registry(root) as db:
-        return (
+        if (
             db is not None
             and db.execute(
                 f"SELECT 1 FROM participants WHERE {column} = ?", (code,)
             ).fetchone()
-            is not None
-        )
-
-
-def require_registered_code(root, mode, code):
-    if not code_available_for_session(root, mode, code):
-        raise RegistrationError(
-            "此编号在当前模式没有登记或存档。请核对编号，或使用「登记参与者」。"
-        )
+        ):
+            return
+    raise RegistrationError(
+        "此编号在当前模式未登记。请核对编号，或使用「登记参与者」。"
+    )
 
 
 def _next_code(db, root, mode, column):
-    prefix = PREFIXES[mode]
     issued = db.execute(
         f"SELECT {column} FROM participants WHERE {column} IS NOT NULL "
         f"ORDER BY LENGTH({column}) DESC, {column} DESC LIMIT 1"
     ).fetchone()
     highest = int(issued[0][1:]) if issued else 0
-    try:
-        for path in (Path(root) / mode).iterdir():
-            match = re.fullmatch(rf"{prefix}([0-9]{{3,}})", path.name.upper())
-            if match and path.is_dir():
-                highest = max(highest, int(match[1]))
-    except FileNotFoundError:
-        pass
-    return f"{prefix}{highest + 1:03d}"
+    code = f"{PREFIXES[mode]}{highest + 1:03d}"
+    if os.path.lexists(Path(root) / mode / code):
+        raise RegistrationError(
+            "待发编号已有归档目录。请核对登记表与场次数据是否来自同一份备份。"
+        )
+    return code
 
 
-def register_participant(
-    root, mode, identity, *, reviewed, selected=None, correct=False
-):
+def _use_registration(db, root, mode, column, selected):
+    code = selected.code_for(mode)
+    if code is None:
+        code = _next_code(db, root, mode, column)
+        db.execute(
+            f"UPDATE participants SET {column} = ? WHERE person_id = ?",
+            (code, selected.person_id),
+        )
+    return code
+
+
+def register_participant(root, mode, identity, *, reviewed, selected=None):
     """Recheck the reviewed matches and save the chosen registration atomically."""
     column = _column(mode)
     if selected is not None and selected not in reviewed:
         raise ValueError("请先选择并核对已有登记。")
-    if correct and selected is None:
-        raise ValueError("请先选择要更正的登记。")
     with _registry(root, write=True) as db:
         if _find(db, identity) != reviewed:
-            raise RegistrationError("登记已被其他窗口更新。请重新核对后再提交。")
-        if selected is None:
-            code = _next_code(db, root, mode, column)
-            db.execute(
-                f"INSERT INTO participants (name, sex, birthday, {column}) VALUES (?, ?, ?, ?)",
-                (identity.name, identity.sex, identity.birthday, code),
-            )
-        else:
-            code = selected.code_for(mode)
-            if correct:
-                db.execute(
-                    "UPDATE participants SET name = ?, sex = ?, birthday = ? WHERE person_id = ?",
-                    (
-                        identity.name,
-                        identity.sex,
-                        identity.birthday,
-                        selected.person_id,
-                    ),
-                )
-            if code is None:
-                code = _next_code(db, root, mode, column)
-                db.execute(
-                    f"UPDATE participants SET {column} = ? WHERE person_id = ?",
-                    (code, selected.person_id),
-                )
+            raise RegistrationError(STALE_REGISTRATION)
+        if selected is not None:
+            return _use_registration(db, root, mode, column, selected)
+        code = _next_code(db, root, mode, column)
+        db.execute(
+            f"INSERT INTO participants (name, name_key, sex, birthday, {column}) VALUES (?, ?, ?, ?, ?)",
+            (identity.name, identity.name_key, identity.sex, identity.birthday, code),
+        )
     return code
+
+
+def correct_registration(root, mode, original, identity):
+    """Correct the selected person even when all the match fields change."""
+    column = _column(mode)
+    with _registry(root, write=True) as db:
+        row = db.execute(
+            SELECT_REGISTRATION + " WHERE person_id = ?", (original.person_id,)
+        ).fetchone()
+        if row is None or _registration(row) != original:
+            raise RegistrationError(STALE_REGISTRATION)
+        db.execute(
+            "UPDATE participants SET name = ?, name_key = ?, sex = ?, birthday = ? WHERE person_id = ?",
+            (
+                identity.name,
+                identity.name_key,
+                identity.sex,
+                identity.birthday,
+                original.person_id,
+            ),
+        )
+        return _use_registration(db, root, mode, column, original)

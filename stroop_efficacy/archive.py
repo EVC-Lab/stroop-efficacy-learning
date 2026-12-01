@@ -1,6 +1,5 @@
 """实验员登记和采集端场次查询所用的归档规则。"""
 
-import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -19,13 +18,11 @@ STATUS = {
     "error": "异常结束",
     "recovery": "当前文件待恢复",
     "unverified": "未完成，需核对文件",
-    "legacy": "旧版，状态未记录",
 }
 SNAPSHOT_STATUS = {
     "current": "当前快照已校验",
     "previous": "可恢复上一份快照",
     "unreadable": "无可校验快照",
-    "legacy": "旧版未提供校验信息",
 }
 PENDING_FORMAL_PREFIX = ".pending-formal-"
 RESERVED_CODES = {"CON", "PRN", "AUX", "NUL"} | {
@@ -50,8 +47,15 @@ def new_session_id(plan=None):
     return suffix if plan is None else f"p{plan}-{suffix}"
 
 
-def is_session_directory(path):
-    return not path.name.startswith(PENDING_FORMAL_PREFIX) and path.is_dir()
+def _encoded_plan(session_id):
+    match = re.fullmatch(r"p([1-9][0-9]*)-[0-9a-f]{32}", session_id)
+    return int(match[1]) if match else None
+
+
+def is_session_directory(path, mode):
+    if mode in STAGED_MODES:
+        return _encoded_plan(path.name) is not None and path.is_dir()
+    return bool(re.fullmatch(r"[0-9a-f]{32}", path.name)) and path.is_dir()
 
 
 def performance_first(code, direction="自动"):
@@ -114,10 +118,7 @@ def _valid_formal_lifecycle(meta):
 
 
 def describe_session(directory, code, mode):
-    encoded_plan = re.fullmatch(r"p([1-9][0-9]*)-[0-9a-f]{32}", directory.name)
-    directory_plan = (
-        int(encoded_plan[1]) if mode in STAGED_MODES and encoded_plan else None
-    )
+    directory_plan = _encoded_plan(directory.name) if mode in STAGED_MODES else None
 
     def matches_archive(meta):
         if (
@@ -126,23 +127,17 @@ def describe_session(directory, code, mode):
             or meta.get("运行模式") != mode
         ):
             return False
-        if mode not in STAGED_MODES or (
-            directory_plan is None and "计划采集场次" not in meta
-        ):
+        if mode not in STAGED_MODES:
             return True
         plan = meta.get("计划采集场次")
         return (
             type(plan) is int
-            and plan > 0
-            and (directory_plan is None or plan == directory_plan)
+            and plan == directory_plan
             and _valid_formal_lifecycle(meta)
         )
 
     meta, recovered = read_session_snapshot(directory, matches_meta=matches_archive)
     meta = meta or {}
-    meta_plan = meta.get("计划采集场次")
-    if type(meta_plan) is not int or meta_plan < 1:
-        meta_plan = None
     status = meta.get("会话状态", "unverified")
     if not isinstance(status, str) or status not in STATUS:
         status = "unverified"
@@ -157,7 +152,7 @@ def describe_session(directory, code, mode):
         directory,
         "previous" if recovered else ("current" if meta else "unreadable"),
         _version_label(meta),
-        directory_plan if directory_plan is not None else meta_plan,
+        directory_plan,
         str(meta.get("采集阶段") or ""),
         meta.get("第三轮练习完成") is True,
         meta.get("正式任务已确认") is True,
@@ -167,47 +162,21 @@ def describe_session(directory, code, mode):
 
 
 def list_sessions(root, code=""):
-    """按参与者目录缩小范围，旧目录通过旧版元数据识别。"""
+    """只查询正式采集、预实验和快跑目录中的当前会话。"""
     root = Path(root)
-    if not root.is_dir():
-        return []
     entries = []
-    for directory in root.iterdir():
+    for mode in MODES:
+        directory = root / mode
         if not directory.is_dir():
             continue
-        mode = directory.name
-        if mode in MODES:
-            for subject in directory.iterdir():
-                if subject.is_dir() and (
-                    not code or subject.name.casefold() == code.casefold()
-                ):
-                    entries.extend(
-                        describe_session(path, subject.name, mode)
-                        for path in subject.iterdir()
-                        if is_session_directory(path)
-                    )
-        else:
-            try:
-                meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if not isinstance(meta, dict):
-                continue
-            prior_code = str(meta.get("被试编号", ""))
-            if prior_code and (not code or prior_code.casefold() == code.casefold()):
-                entries.append(
-                    ArchiveEntry(
-                        prior_code,
-                        "legacy",
-                        str(meta.get("会话编号", "—")),
-                        "legacy",
-                        meta.get("完整区段数", "—"),
-                        str(meta.get("会话开始时间") or ""),
-                        str(meta.get("会话结束时间") or ""),
-                        directory,
-                        "legacy",
-                        _version_label(meta),
-                    )
+        for subject in directory.iterdir():
+            if subject.is_dir() and (
+                not code or subject.name.casefold() == code.casefold()
+            ):
+                entries.extend(
+                    describe_session(path, subject.name, mode)
+                    for path in subject.iterdir()
+                    if is_session_directory(path, mode)
                 )
 
     def chronological_key(entry):

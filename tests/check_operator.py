@@ -260,22 +260,20 @@ def verify_archive(root):
         ),
     )
 
-    legacy = root / "legacy-local-record"
-    legacy.mkdir()
-    (legacy / "meta.json").write_text(
+    old_layout = root / "legacy-local-record"
+    old_layout.mkdir()
+    (old_layout / "meta.json").write_text(
         json.dumps({"被试编号": CODE, "导出版本": 1, "完整区段数": 2}),
         encoding="utf-8",
     )
-    prior = archive.list_sessions(root, CODE)[-1]
-    assert (prior.mode, prior.status, prior.completed) == ("legacy", "legacy", 2)
-    assert prior.snapshot == "legacy" and not prior.version
+    assert all(entry.path != old_layout for entry in archive.list_sessions(root, CODE))
 
     other = "QA-TIMEZONE"
-    for session_id, start in (
-        ("1", "2026-11-01T01:59:00-04:00"),
-        ("2", "2026-11-01T01:00:00-05:00"),
-    ):
-        entry = root / "pilot" / other / session_id
+    session_ids = []
+    for start in ("2026-11-01T01:59:00-04:00", "2026-11-01T01:00:00-05:00"):
+        session_id = archive.new_session_id()
+        session_ids.append(session_id)
+        entry = root / "quick" / other / session_id
         entry.mkdir(parents=True)
         write_snapshot(
             entry,
@@ -283,14 +281,13 @@ def verify_archive(root):
             dict(
                 会话编号=session_id,
                 被试编号=other,
-                运行模式="pilot",
+                运行模式="quick",
                 会话开始时间=start,
             ),
         )
-    assert [entry.session_id for entry in archive.list_sessions(root, other)] == [
-        "2",
-        "1",
-    ]
+    assert [
+        entry.session_id for entry in archive.list_sessions(root, other)
+    ] == session_ids[::-1]
 
 
 def verify_formal_protocol(root, keyboard):
@@ -372,7 +369,7 @@ def verify_formal_protocol(root, keyboard):
         blocked = launcher.start_session(
             {**INFO, "被试编号": unregistered}, "formal", root, plan=1, stage="prac1"
         )
-        assert blocked.status == "startup_failed" and "没有登记或存档" in blocked.detail
+        assert blocked.status == "startup_failed" and "未登记" in blocked.detail
     with patch.object(
         launcher, "open_timed_keyboard", side_effect=RuntimeError("QA startup failure")
     ):
@@ -529,7 +526,8 @@ def verify_formal_protocol(root, keyboard):
 
         interrupt_at = ""
         assert "请先完成练习 1" in start("main", mode="pilot").detail
-        with lock_formal_run(root, code, 1):
+        # Change only the mode of the lock key to verify isolation.
+        with lock_formal_run(root, pilot_code, 1, mode="formal"):
             pretest_stage = start("prac1", mode="pilot")
         assert pretest_stage.status == "completed"
         assert pretest_stage.path.parent == root / "pilot" / pilot_code
@@ -569,21 +567,6 @@ def verify_formal_protocol(root, keyboard):
     meta, recovered = read_session_snapshot(after_confirm.path)
     assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 0
 
-    legacy_code = "QA-LEGACY-FORMAL"
-    legacy_path = root / "formal" / legacy_code / archive.new_session_id()
-    legacy_path.mkdir(parents=True)
-    write_snapshot(
-        legacy_path,
-        [(name, []) for name in TABLE_FIELDS],
-        {
-            "会话编号": legacy_path.name,
-            "被试编号": legacy_code,
-            "运行模式": "formal",
-            "会话状态": "completed",
-        },
-    )
-    legacy = formal_progress(root, legacy_code, 1)
-    assert not legacy.completed and legacy.unplanned_runs == 1
     print(
         "Formal stage gates, archive reload, retries, and separate 288-interval runs passed."
     )
@@ -591,7 +574,7 @@ def verify_formal_protocol(root, keyboard):
 
 def verify_snapshot_states(root):
     code = "QA-SNAPSHOT-STATES"
-    path = root / "pilot" / code / "qa-snapshot"
+    path = root / "pilot" / code / archive.new_session_id(1)
     path.mkdir(parents=True)
     meta = {
         "会话编号": path.name,
@@ -600,6 +583,10 @@ def verify_snapshot_states(root):
         "会话状态": "running",
         "完整区段数": 0,
         "代码版本": "qa-code-version",
+        "计划采集场次": 1,
+        "采集阶段": "prac1",
+        "第三轮练习完成": False,
+        "正式任务已确认": False,
         "会话开始时间": "2026-11-28T12:00:00+08:00",
     }
     tables = [(name, []) for name in TABLE_FIELDS]
@@ -622,15 +609,14 @@ def verify_snapshot_states(root):
 
 
 def verify_formal_archive_warnings(root):
-    code = "QA-ARCHIVE-02"
+    issue_code(root, "formal", "QA-Archive-First")
+    code = issue_code(root, "formal", "QA-Archive-Second")
     info = {**INFO, "被试编号": code}
     subject = root / "formal" / code
     tables = [(name, []) for name in TABLE_FIELDS]
 
-    def record(
-        plan, stage, *, sequence="B", status="completed", old_id=False, confirmed=True
-    ):
-        path = subject / archive.new_session_id(None if old_id else plan)
+    def record(plan, stage, *, sequence="B", status="completed", confirmed=True):
+        path = subject / archive.new_session_id(plan)
         path.mkdir(parents=True)
         meta = {
             "会话编号": path.name,
@@ -651,7 +637,7 @@ def verify_formal_archive_warnings(root):
 
     for plan in (1, 2, 3, 5):
         for stage in ("prac1", "prac2"):
-            record(plan, stage, old_id=True)
+            record(plan, stage)
 
     record(1, "main")
     assert "正式任务 · 已完成" in progress(1).summary(sequence="A")
@@ -745,8 +731,8 @@ def verify_formal_archive_warnings(root):
     unknown = subject / archive.new_session_id()
     unknown.mkdir()
     (unknown / "meta.json").write_text("{", encoding="utf-8")
-    assert "场次未知" in progress(3).blocked_reason("main")
-    assert not formal_progress(root, "QA-OTHER", 3).blocked_reason("prac1")
+    assert not progress(3).blocked_reason("main")
+    assert all(entry.path != unknown for entry in archive.list_sessions(root, code))
 
 
 def verify_startup_checks(root):
@@ -778,13 +764,15 @@ def verify_studio_dialogs(root):
     formal_code = issue_code(root, "formal", "QA-UI-Formal")
     issue_code(root, "pilot", "QA-UI-First")
     pilot_code = issue_code(root, "pilot", "QA-UI-Pilot")
-    repair_code = "QA-UI-REPAIR-02"
+    repair_code = issue_code(root, "formal", "QA-UI-Repair")
+    registered_in_ui = f"S{int(repair_code[1:]) + 1:03d}"
     actions = iter(
         [
             ("实验员登记", "new_registration"),
             ("参与者登记", "registration_fill"),
             ("实验员登记", "registration_created"),
             ("参与者登记", "registration_match"),
+            ("参与者登记", "registration_correct"),
             ("实验员登记", "formal_initial"),
             ("选择练习", "mapping_only"),
             ("实验员登记", "formal_second"),
@@ -849,7 +837,9 @@ def verify_studio_dialogs(root):
                 "采集阶段": stage,
                 "第三轮练习完成": stage == "main",
                 "正式任务已确认": confirmed,
-                "正式调度": {"来源序列": "B"},
+                "正式调度": {
+                    "来源序列": "B" if archive.performance_first(code) else "A"
+                },
             },
         )
         return path
@@ -927,7 +917,8 @@ def verify_studio_dialogs(root):
                         direction.setCurrentIndex(direction.findData("反向"))
                     else:
                         assert (
-                            field.text() == "S003" and direction.currentData() == "自动"
+                            field.text() == registered_in_ui
+                            and direction.currentData() == "自动"
                         )
                         assert button(widget, "练习").isEnabled()
                     action = "登记参与者"
@@ -952,6 +943,7 @@ def verify_studio_dialogs(root):
                         field.setText(formal_code)
 
                     if action == "formal_initial":
+                        assert field.text() == registered_in_ui
                         assert [
                             mode_tabs.tabText(i) for i in range(mode_tabs.count())
                         ] == ["正式采集", "预实验"]
@@ -1222,22 +1214,29 @@ def verify_studio_dialogs(root):
                 sex = widget.findChild(QtWidgets.QComboBox, "registration_sex")
                 birth = widget.findChild(QtWidgets.QLineEdit, "registration_birthday")
                 status = widget.findChild(QtWidgets.QLabel, "registration_status")
-                button(widget, "核对登记").click()
-                assert "请输入姓名" in status.text()
-                name.setText("合成界面登记")
-                sex.setCurrentIndex(sex.findData("其他"))
-                birth.setText("2000-02-29")
-                button(widget, "核对登记").click()
-                if action == "registration_fill":
-                    action = "登记并发号"
+                if action == "registration_correct":
+                    assert registered_in_ui in status.text()
+                    name.setText("合成更正")
+                    sex.setCurrentIndex(sex.findData("女"))
+                    birth.setText("2000-03-01")
+                    action = "保存更正"
                 else:
-                    candidates = widget.findChild(
-                        QtWidgets.QListWidget, "registration_candidates"
-                    )
-                    assert candidates.count() == 1
-                    assert "S003" in candidates.item(0).text()
-                    candidates.setCurrentRow(0)
-                    action = "使用所选登记"
+                    button(widget, "核对登记").click()
+                    assert "请输入姓名" in status.text()
+                    name.setText("合成界面登记")
+                    sex.setCurrentIndex(sex.findData("其他"))
+                    birth.setText("2000-02-29")
+                    button(widget, "核对登记").click()
+                    if action == "registration_fill":
+                        action = "登记并发号"
+                    else:
+                        candidates = widget.findChild(
+                            QtWidgets.QListWidget, "registration_candidates"
+                        )
+                        assert candidates.count() == 1
+                        assert registered_in_ui in candidates.item(0).text()
+                        candidates.setCurrentRow(0)
+                        action = "更正资料"
             if title == "选择练习":
                 assert button(widget, "颜色与按键").isEnabled()
                 if action == "mapping_only":
@@ -1266,7 +1265,7 @@ def verify_studio_dialogs(root):
                 action = "返回登记"
             elif title == "查找场次":
                 table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
-                assert table.rowCount() == 5
+                assert table.rowCount() == len(entries) == 4
                 mode = widget.findChild(QtWidgets.QComboBox, "archive_mode_filter")
                 mode.setCurrentIndex(mode.findData("pilot"))
                 button(widget, "查找").click()
@@ -1375,9 +1374,10 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="stroop-operator-archive-") as directory:
         root = Path(directory)
         verify_registration(root / "registration-qa")
+        issue_code(root, "pilot", "QA-Archive-Setup")
         verify_archive(root)
         verify_snapshot_states(root)
-        verify_formal_archive_warnings(root)
+        verify_formal_archive_warnings(root / "archive-warnings")
         verify_startup_checks(root)
         if arguments.studio_ui:
             verify_studio_dialogs(root)

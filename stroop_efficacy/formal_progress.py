@@ -4,7 +4,7 @@ import errno
 import os
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .archive import (
@@ -47,15 +47,11 @@ class FormalProgress:
     recovery_needed: bool = False
     main_recovery_pending: bool = False
     unreadable_plan: bool = False
-    unreadable_unassigned: bool = False
-    unplanned_runs: int = 0
     confirmed_sequences: set[str] = field(default_factory=set)
 
     def archive_problem(self):
         if self.unreadable_plan:
             return "该计划场次有无法校验的存档。请先在「查找场次」核对。"
-        if self.unreadable_unassigned:
-            return "有存档无法校验，且场次未知。请先在「查找场次」核对。"
         if self.main_recovery_pending:
             return "任务存档只读到上一份快照，最新进度待核对。请在「查找场次」核对。"
         return ""
@@ -133,25 +129,15 @@ class FormalProgress:
             next_step = archive_problem
         if self.recovery_needed:
             lines.append("有记录使用上一份已校验快照，可在「查找场次」核对。")
-        if self.unplanned_runs:
-            lines.append(
-                f"另有 {self.unplanned_runs} 份旧版存档，可在「查找场次」核对。"
-            )
         return "\n".join([*lines, next_step])
 
 
 @dataclass
 class ParticipantProgress:
     plans: dict[int, FormalProgress] = field(default_factory=dict)
-    unplanned_runs: int = 0
-    unreadable_unassigned: bool = False
 
     def for_plan(self, plan):
-        return replace(
-            self.plans.get(plan, FormalProgress()),
-            unplanned_runs=self.unplanned_runs,
-            unreadable_unassigned=self.unreadable_unassigned,
-        )
+        return self.plans.get(plan, FormalProgress())
 
     def _pending_plans(self):
         return sorted(
@@ -166,7 +152,7 @@ class ParticipantProgress:
         return self._pending_plans() or [max(self.plans, default=1)]
 
     def next_retest_plan(self):
-        if not self.plans or self.unreadable_unassigned or self._pending_plans():
+        if not self.plans or self._pending_plans():
             return None
         return max(self.plans) + 1
 
@@ -179,15 +165,9 @@ def participant_progress(root, code, *, mode="formal"):
     if not directory.exists():
         return participant
     for path in directory.iterdir():
-        if not is_session_directory(path):
+        if not is_session_directory(path, mode):
             continue
         entry = describe_session(path, normalized, mode)
-        if entry.planned_session is None:
-            if entry.snapshot == "unreadable":
-                participant.unreadable_unassigned = True
-            else:
-                participant.unplanned_runs += 1
-            continue
         progress = participant.plans.setdefault(entry.planned_session, FormalProgress())
         if entry.snapshot == "unreadable":
             progress.unreadable_plan = True

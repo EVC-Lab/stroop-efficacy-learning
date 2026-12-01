@@ -28,8 +28,7 @@ def browse_sessions(root, initial_code, parent, *, initial_mode=""):
     mode = QtWidgets.QComboBox()
     mode.setObjectName("archive_mode_filter")
     mode.addItem("全部模式", "")
-    mode_labels = {**MODES, "legacy": "旧版"}
-    for key, name in mode_labels.items():
+    for key, name in MODES.items():
         mode.addItem(name, key)
     mode.setCurrentIndex(mode.findData(initial_mode))
     saved = QtWidgets.QComboBox()
@@ -115,7 +114,7 @@ def browse_sessions(root, initial_code, parent, *, initial_mode=""):
             for row, entry in enumerate(entries):
                 values = (
                     entry.code,
-                    mode_labels.get(entry.mode, "旧版"),
+                    MODES[entry.mode],
                     "待核对" if entry.status == "recovery" else STATUS[entry.status],
                     SNAPSHOT_STATUS[entry.snapshot],
                     str(entry.completed),

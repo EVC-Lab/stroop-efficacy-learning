@@ -1,5 +1,6 @@
 """Synthetic checks for identity matching and concurrent code assignment."""
 
+import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -13,6 +14,15 @@ def issue_code(root, mode, name):
     return registry.register_participant(
         root, mode, identity, reviewed=registry.find_registrations(root, identity)
     )
+
+
+def expect_registration_error(action, message):
+    try:
+        action()
+    except registry.RegistrationError as exc:
+        assert message in str(exc)
+    else:
+        raise AssertionError("Invalid registration operation was accepted.")
 
 
 def verify_registration(root):
@@ -51,23 +61,22 @@ def verify_registration(root):
         == "P002"
     )
 
-    assert registry.code_available_for_session(root, "formal", "S001")
-    assert not registry.code_available_for_session(root, "formal", "P001")
-    assert not registry.code_available_for_session(root, "formal", "QA-UNKNOWN")
-    assert not (root / "formal").exists()
-    corrected = registry.Identity("合成一号", "女", "2000-02-28")
-    matches = registry.find_registrations(root, corrected)
-    assert (
-        registry.register_participant(
-            root,
-            "formal",
-            corrected,
-            reviewed=matches,
-            selected=matches[0],
-            correct=True,
+    registry.require_registered_code(root, "formal", "S001")
+    for code in ("P001", "QA-UNKNOWN"):
+        expect_registration_error(
+            lambda: registry.require_registered_code(root, "formal", code), "未登记"
         )
-        == "S001"
+    assert not (root / "formal").exists()
+    original = registry.find_registrations(root, first)[0]
+    corrected = registry.Identity("Élodie", "其他", "2000-02-28")
+    assert registry.find_registrations(root, corrected) == ()
+    assert registry.correct_registration(root, "formal", original, corrected) == "S001"
+    expect_registration_error(
+        lambda: registry.correct_registration(root, "formal", original, first),
+        "重新核对",
     )
+    same_name = registry.Identity("E\u0301LODIE", "男", "2000-05-02")
+    assert registry.find_registrations(root, same_name)[0].identity == corrected
     matches = registry.find_registrations(root, corrected)
     assert matches[0].identity == corrected and matches[0].pilot_code == "P001"
     assert (
@@ -76,11 +85,36 @@ def verify_registration(root):
     )
     assert len(registry.find_registrations(root, corrected)) == 2
 
-    existing = root / "formal" / "S008" / "p1-test"
+    existing = root / "formal" / "S004"
     existing.mkdir(parents=True)
-    assert registry.code_available_for_session(root, "formal", "S008")
-    assert issue_code(root, "formal", "合成三号") == "S009"
+    expect_registration_error(
+        lambda: registry.require_registered_code(root, "formal", "S004"), "未登记"
+    )
+    expect_registration_error(
+        lambda: issue_code(root, "formal", "合成三号"), "同一份备份"
+    )
+    existing.rmdir()
+    assert issue_code(root, "formal", "合成三号") == "S004"
     assert issue_code(root, "pilot", "合成四号") == "P003"
+
+    orphan_root = root / "orphan"
+    (orphan_root / "pilot" / "P001").mkdir(parents=True)
+    expect_registration_error(
+        lambda: registry.find_registrations(orphan_root, first), "缺少对应的登记表"
+    )
+    expect_registration_error(
+        lambda: registry.register_participant(orphan_root, "pilot", first, reviewed=()),
+        "缺少对应的登记表",
+    )
+
+    if os.name == "posix":
+        db = root / registry.REGISTRY_DIRECTORY / "participants.sqlite3"
+        assert db.stat().st_mode & 0o077 == 0
+        db.chmod(0o644)
+        expect_registration_error(
+            lambda: registry.find_registrations(root, first), "当前采集账户"
+        )
+        db.chmod(0o600)
 
     def register_together(identities):
         ready = Barrier(2)
@@ -100,10 +134,10 @@ def verify_registration(root):
 
     left = registry.Identity("并发甲", "女", "2002-04-01")
     right = registry.Identity("并发乙", "男", "2002-05-01")
-    assert set(register_together((left, right))) == {"S010", "S011"}
+    assert set(register_together((left, right))) == {"S005", "S006"}
     shared = registry.Identity("并发同一人", "男", "2002-06-01")
     result = register_together((shared, shared))
-    assert result.count("S012") == 1 and any("重新核对" in item for item in result)
+    assert result.count("S007") == 1 and any("重新核对" in item for item in result)
 
     retry_identity = registry.Identity("重试", "男", "2002-07-01")
     # Fail after SQL transaction setup. The failed operation must neither
