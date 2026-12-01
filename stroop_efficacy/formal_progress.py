@@ -55,9 +55,9 @@ class FormalProgress:
         if self.unreadable_plan:
             return "该计划场次有无法校验的存档。请先在「查找场次」核对。"
         if self.unreadable_unassigned:
-            return "有正式存档无法校验，且场次未知。请先在「查找场次」核对。"
+            return "有存档无法校验，且场次未知。请先在「查找场次」核对。"
         if self.main_recovery_pending:
-            return "正式存档只读到上一份快照，最新进度待核对。请在「查找场次」核对。"
+            return "任务存档只读到上一份快照，最新进度待核对。请在「查找场次」核对。"
         return ""
 
     def blocked_reason(self, stage, *, sequence=None):
@@ -81,7 +81,7 @@ class FormalProgress:
 
     def sequence_conflict(self, sequence):
         if len(self.confirmed_sequences) > 1:
-            return "该计划场次有不同序列的正式记录。请先在「查找场次」核对。"
+            return "该计划场次有不同序列的任务记录。请先在「查找场次」核对。"
         if (
             sequence
             and self.confirmed_sequences
@@ -96,7 +96,7 @@ class FormalProgress:
             return "retry_main" if "main" in self.attempted else "confirmation"
         return "retry_prac3" if "prac3" in self.attempted else "prac3"
 
-    def summary(self, *, sequence=None):
+    def summary(self, *, sequence=None, start_label="开始正式任务"):
         lines = []
         for stage, label in STAGE_LABELS.items():
             count = self.completed[stage]
@@ -110,18 +110,19 @@ class FormalProgress:
                 elif stage in self.attempted:
                     state = "有未完成记录"
             lines.append(f"{label} · {state}")
+        start_prompt = f"下一步：选择「{start_label}」"
         if self.completed["main"]:
             next_step = self.blocked_reason("main")
         elif "main" in self.attempted:
-            next_step = "下一步：选择「开始正式任务」，核对并确认重跑。"
+            next_step = f"{start_prompt}，核对并确认重跑。"
         elif not self.completed["prac1"]:
             next_step = "下一步：练习 1「颜色与按键」。"
         elif not self.completed["prac2"]:
             next_step = "下一步：练习 2「判断字色」。"
         elif not self.completed["prac3"]:
-            next_step = "下一步：选择「开始正式任务」，进入第三轮练习。"
+            next_step = f"{start_prompt}，进入第三轮练习。"
         else:
-            next_step = "下一步：选择「开始正式任务」，进入正式任务确认页。"
+            next_step = f"{start_prompt}，进入正式任务确认页。"
         conflict = self.sequence_conflict(None if self.completed["main"] else sequence)
         if conflict:
             next_step = conflict
@@ -134,7 +135,7 @@ class FormalProgress:
             lines.append("有记录使用上一份已校验快照，可在「查找场次」核对。")
         if self.unplanned_runs:
             lines.append(
-                f"另有 {self.unplanned_runs} 份旧版正式存档，可在「查找场次」核对。"
+                f"另有 {self.unplanned_runs} 份旧版存档，可在「查找场次」核对。"
             )
         return "\n".join([*lines, next_step])
 

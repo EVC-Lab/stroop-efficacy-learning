@@ -639,7 +639,7 @@ def verify_formal_archive_warnings(root):
     assert "请选择序列" not in progress(1).summary(sequence="A")
     record(1, "main", sequence="A", status="interrupted")
     conflict = progress(1).summary(sequence="B")
-    assert "正式任务 · 已完成" in conflict and "有不同序列的正式记录" in conflict
+    assert "正式任务 · 已完成" in conflict and "有不同序列的任务记录" in conflict
     assert progress(1).blocked_reason("main", sequence="B")
 
     damaged, damaged_meta = record(2, "main")
@@ -778,6 +778,7 @@ def verify_studio_dialogs(root):
             ("选择练习", "mapping_only"),
             ("实验员登记", "pretest_history"),
             ("查找场次", "pretest_records"),
+            ("实验员登记", "pretest_prompts"),
             ("实验员登记", "pretest_off"),
             ("实验员登记", "expand_development"),
             ("实验员登记", "device"),
@@ -1090,6 +1091,34 @@ def verify_studio_dialogs(root):
                 elif action == "pretest_history":
                     assert "预实验 · 已完成" in result.text()
                     action = "查找场次"
+                elif action == "pretest_prompts":
+                    stage_view = widget.findChild(QtWidgets.QWidget, "formal_progress")
+                    pretest_start = button(widget, "开始预实验任务")
+                    for stage, status, confirmed, next_step in (
+                        ("prac2", "completed", False, "进入第三轮练习"),
+                        ("main", "interrupted", False, "进入正式任务确认页"),
+                        ("main", "interrupted", True, "核对并确认重跑"),
+                    ):
+                        record_formal(
+                            1,
+                            stage,
+                            status,
+                            code=repair_code,
+                            mode="pilot",
+                            confirmed=confirmed,
+                        )
+                        field.clear()
+                        field.setText(repair_code)
+                        assert pretest_start.isEnabled()
+                        assert (
+                            f"下一步：选择「{pretest_start.text()}」，{next_step}。"
+                            in [
+                                label.text()
+                                for label in stage_view.findChildren(QtWidgets.QLabel)
+                                if label.isVisible()
+                            ]
+                        )
+                    action = None
                 elif action == "expand_development":
                     assert button(widget, "练习").isVisible()
                     field.setText("A/B")

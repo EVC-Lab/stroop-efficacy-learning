@@ -345,7 +345,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
                     sequence = "B" if performance_first(code, direction) else "A"
                     summary = (
                         f"第 {displayed_plan} 场 · 效能序列 {sequence}\n"
-                        f"{progress.summary(sequence=sequence)}"
+                        f"{progress.summary(sequence=sequence, start_label=start.text())}"
                     )
 
         with QtCore.QSignalBlocker(plan_choice):
@@ -407,8 +407,8 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         if retry in ("retry_main", "retry_prac3"):
             action, next_step = {
                 "retry_main": (
-                    "确认重跑正式任务",
-                    "该场次已确认进入过正式任务。确认重跑后将从首段重新开始。",
+                    "确认重跑任务",
+                    "该场次已确认进入过完整任务。确认重跑后将从首段重新开始。",
                 ),
                 "retry_prac3": (
                     "确认重做第三轮练习",
