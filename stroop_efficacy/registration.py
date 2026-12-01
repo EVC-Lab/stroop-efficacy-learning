@@ -10,10 +10,14 @@ from datetime import date
 from pathlib import Path
 from uuid import NAMESPACE_OID, uuid4, uuid5
 
-from .archive import is_session_directory, participant_code
+from .archive import (
+    ARCHIVE_OWNER_PREFIX,
+    archive_owner,
+    is_session_directory,
+    participant_code,
+)
 
 REGISTRY_DIRECTORY = ".participant-registry"
-ARCHIVE_OWNER_PREFIX = ".registration-owner-"
 PREFIXES = {"formal": "S", "pilot": "P"}
 SEX_OPTIONS = ("女", "男", "其他")
 SCHEMA = """
@@ -116,6 +120,18 @@ def _has_staged_data(root):
     return False
 
 
+def _require_clean_root(root):
+    allowed = {REGISTRY_DIRECTORY, "quick", *PREFIXES}
+    try:
+        for entry in root.iterdir():
+            if entry.name not in allowed or entry.is_symlink() or not entry.is_dir():
+                raise RegistrationError(
+                    "首次登记请选择空数据目录。当前目录含其他文件或归档。"
+                )
+    except FileNotFoundError:
+        pass
+
+
 @contextmanager
 def _registry(root, *, write=False):
     root = Path(root)
@@ -129,6 +145,7 @@ def _registry(root, *, write=False):
             if not write:
                 yield None
                 return
+            _require_clean_root(root)
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             _require_private(path.parent)
             try:
@@ -171,6 +188,7 @@ def _registry(root, *, write=False):
                     if not write:
                         yield None
                         return
+                    _require_clean_root(root)
                     db.execute(SCHEMA)
                 yield db
     except RegistrationError:
@@ -239,11 +257,12 @@ def _check_archive_owner(directory, mode, marker):
         entries = tuple(directory.iterdir())
     except FileNotFoundError:
         return False
-    markers = {
-        entry for entry in entries if entry.name.startswith(ARCHIVE_OWNER_PREFIX)
-    }
-    if markers:
-        if markers == {marker} and marker.is_file() and not marker.is_symlink():
+    try:
+        actual = archive_owner(entries)
+    except ValueError:
+        raise RegistrationError("此编号的归属标记无法校验。请核对配套备份。") from None
+    if actual is not None:
+        if f"{ARCHIVE_OWNER_PREFIX}{actual}" == marker.name:
             return True
         raise RegistrationError("登记表与此编号的场次归属不符。请核对配套备份。")
     if any(is_session_directory(entry, mode) for entry in entries):
@@ -274,6 +293,7 @@ def require_registered_code(root, mode, code, *, prepare_archive=False):
         directory.mkdir(parents=True, exist_ok=True)
         marker.touch(mode=0o600, exist_ok=True)
         _check_archive_owner(directory, mode, marker)
+    return token
 
 
 def _next_code(db, root, mode, column):

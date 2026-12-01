@@ -1,5 +1,6 @@
 """实验员登记和采集端场次查询所用的归档规则。"""
 
+import hashlib
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -25,6 +26,8 @@ SNAPSHOT_STATUS = {
     "unreadable": "无可校验快照",
 }
 PENDING_FORMAL_PREFIX = ".pending-formal-"
+ARCHIVE_OWNER_PREFIX = ".registration-owner-"
+SESSION_OWNER_FIELD = "场次归属校验"
 RESERVED_CODES = {"CON", "PRN", "AUX", "NUL"} | {
     f"{prefix}{i}" for prefix in ("COM", "LPT") for i in range(1, 10)
 }
@@ -56,6 +59,30 @@ def is_session_directory(path, mode):
     if mode in STAGED_MODES:
         return _encoded_plan(path.name) is not None and path.is_dir()
     return bool(re.fullmatch(r"[0-9a-f]{32}", path.name)) and path.is_dir()
+
+
+def archive_owner(entries):
+    """Return the token of the participant directory's unique valid marker."""
+    markers = [
+        entry for entry in entries if entry.name.startswith(ARCHIVE_OWNER_PREFIX)
+    ]
+    if not markers:
+        return None
+    if len(markers) == 1:
+        marker = markers[0]
+        token = marker.name.removeprefix(ARCHIVE_OWNER_PREFIX)
+        if (
+            re.fullmatch(r"[0-9a-f]{32}", token)
+            and marker.is_file()
+            and not marker.is_symlink()
+        ):
+            return token
+    raise ValueError("参与者目录的归属标记无法校验。")
+
+
+def session_owner_tag(owner, session_id):
+    """Bind the snapshot to its own session without exporting the directory token."""
+    return hashlib.sha256(f"{owner}:{session_id}".encode("ascii")).hexdigest()
 
 
 def performance_first(code, direction="自动"):
@@ -119,6 +146,14 @@ def _valid_formal_lifecycle(meta):
 
 def describe_session(directory, code, mode):
     directory_plan = _encoded_plan(directory.name) if mode in STAGED_MODES else None
+    owner_tag = None
+    if directory_plan is not None:
+        try:
+            owner = archive_owner(directory.parent.iterdir())
+        except (FileNotFoundError, ValueError):
+            owner = None
+        if owner is not None:
+            owner_tag = session_owner_tag(owner, directory.name)
 
     def matches_archive(meta):
         if (
@@ -131,7 +166,9 @@ def describe_session(directory, code, mode):
             return True
         plan = meta.get("计划采集场次")
         return (
-            type(plan) is int
+            owner_tag is not None
+            and meta.get(SESSION_OWNER_FIELD) == owner_tag
+            and type(plan) is int
             and plan == directory_plan
             and _valid_formal_lifecycle(meta)
         )

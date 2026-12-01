@@ -8,7 +8,9 @@ from threading import Barrier
 from unittest.mock import patch
 
 from stroop_efficacy import registration as registry
-from stroop_efficacy.archive import new_session_id
+from stroop_efficacy import archive
+from stroop_efficacy.formal_progress import formal_progress
+from stroop_efficacy.session_data import TABLE_FIELDS, write_snapshot
 
 
 def issue_code(root, mode, name):
@@ -35,8 +37,25 @@ def verify_archive_ownership(root):
     subject = source / "formal" / "S001"
     registry.require_registered_code(source, "formal", "S001")
     assert not subject.exists()
-    registry.require_registered_code(source, "formal", "S001", prepare_archive=True)
-    (subject / new_session_id(1)).mkdir()
+    owner = registry.require_registered_code(
+        source, "formal", "S001", prepare_archive=True
+    )
+    run = subject / archive.new_session_id(1)
+    run.mkdir()
+    tables = [(csv_name, []) for csv_name in TABLE_FIELDS]
+    meta = {
+        "会话编号": run.name,
+        "被试编号": "S001",
+        "运行模式": "formal",
+        "会话状态": "completed",
+        "计划采集场次": 1,
+        "采集阶段": "prac1",
+        "第三轮练习完成": False,
+        "正式任务已确认": False,
+        archive.SESSION_OWNER_FIELD: archive.session_owner_tag(owner, run.name),
+    }
+    write_snapshot(run, tables, meta)
+    write_snapshot(run, tables, meta)  # Also exercise the fallback snapshot.
 
     restored = root / "restored"
     copytree(source, restored)
@@ -50,6 +69,25 @@ def verify_archive_ownership(root):
         == "S001"
     )
     registry.require_registered_code(restored, "formal", "S001")
+    assert formal_progress(restored, "S001", 1).completed["prac1"] == 1
+
+    duplicate = root / "copied-session"
+    assert issue_code(duplicate, "formal", "归档丙") == "S001"
+    registry.require_registered_code(duplicate, "formal", "S001", prepare_archive=True)
+    copied = duplicate / "formal" / "S001" / run.name
+    copytree(run, copied)
+    registry.require_registered_code(duplicate, "formal", "S001")
+    progress = formal_progress(duplicate, "S001", 1)
+    assert not progress.completed["prac1"] and progress.unreadable_plan
+    (copied / "trials.csv").write_text("damaged", encoding="utf-8")
+    assert archive.describe_session(copied, "S001", "formal").snapshot == "unreadable"
+
+    unsigned = duplicate / "formal" / "S001" / archive.new_session_id(2)
+    unsigned_meta = {**meta, "会话编号": unsigned.name, "计划采集场次": 2}
+    unsigned_meta.pop(archive.SESSION_OWNER_FIELD)
+    unsigned.mkdir()
+    write_snapshot(unsigned, tables, unsigned_meta)
+    assert formal_progress(duplicate, "S001", 2).unreadable_plan
 
     mixed = foreign / "formal" / "S001"
     copytree(subject, mixed)
@@ -68,7 +106,6 @@ def verify_archive_ownership(root):
 
 
 def verify_registration(root):
-    verify_archive_ownership(root / "ownership")
     first = registry.Identity("  合成一号  ", "女", "2000-02-29")
     second = registry.Identity("合成二号", "男", "2000-03-01")
     assert registry.find_registrations(root, first) == ()
@@ -250,5 +287,22 @@ def verify_registration(root):
     assert registry.find_registrations(retry_root, retry_identity) == ()
     assert (
         registry.register_participant(retry_root, "formal", retry_identity, reviewed=())
+        == "S001"
+    )
+
+    verify_archive_ownership(root / "ownership")
+    occupied = root / "occupied"
+    unrelated = occupied / "existing-record"
+    unrelated.mkdir(parents=True)
+    (unrelated / "meta.json").write_text("{}", encoding="utf-8")
+    expect_registration_error(
+        lambda: registry.register_participant(occupied, "formal", first, reviewed=()),
+        "空数据目录",
+    )
+    assert not (occupied / registry.REGISTRY_DIRECTORY).exists()
+    quick_only = root / "quick-only"
+    (quick_only / "quick" / "QA-EXAMPLE").mkdir(parents=True)
+    assert (
+        registry.register_participant(quick_only, "formal", first, reviewed=())
         == "S001"
     )

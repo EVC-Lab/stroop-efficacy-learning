@@ -125,8 +125,15 @@ def start_session(
                 formal_run = replace(
                     request, third_completed=bool(progress.completed["prac3"])
                 )
-            require_registered_code(archive_root, mode, code, prepare_archive=True)
-            return _start_registered(info, mode, archive_root, formal_run=formal_run)
+            owner = require_registered_code(
+                archive_root, mode, code, prepare_archive=True
+            )
+            return _start_registered(
+                info,
+                mode,
+                archive_root,
+                formal_run=replace(formal_run, archive_owner=owner),
+            )
     except (OSError, ValueError) as exc:
         return SessionResult("startup_failed", detail=f"无法开始该阶段。{exc}")
 

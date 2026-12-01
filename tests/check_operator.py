@@ -11,7 +11,12 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run as launcher  # noqa: E402
 from check_registration import issue_code, verify_registration  # noqa: E402
-from check_timing import ScriptedKeyboard, VirtualClock, VirtualStim  # noqa: E402
+from check_timing import (
+    SYNTHETIC_ARCHIVE_OWNER,
+    ScriptedKeyboard,
+    VirtualClock,
+    VirtualStim,
+)  # noqa: E402
 from stroop_efficacy import archive  # noqa: E402
 from stroop_efficacy import experiment as task  # noqa: E402
 from stroop_efficacy import registration as registry  # noqa: E402
@@ -32,6 +37,12 @@ from ui import operator as operator_ui  # noqa: E402
 
 CODE = "QA-SESSION-02"
 INFO = {"被试编号": CODE, "漂移方向": "自动"}
+
+
+def prepare_synthetic_archive(root, mode, code):
+    subject = root / mode / code
+    subject.mkdir(parents=True, exist_ok=True)
+    (subject / f"{archive.ARCHIVE_OWNER_PREFIX}{SYNTHETIC_ARCHIVE_OWNER}").touch()
 
 
 def verify_archive(root):
@@ -129,6 +140,8 @@ def verify_archive(root):
 
     end_failure_code = "QA-END-FAIL"
     partial_codes = ("QA-PARTIAL-MAIN", "QA-PARTIAL-PRACTICE")
+    for code in (CODE, *partial_codes):
+        prepare_synthetic_archive(root, "formal", code)
     with (
         patch.object(task, "visual", visual),
         patch.object(task.psylog, "defaultClock", clock),
@@ -167,7 +180,11 @@ def verify_archive(root):
             side_effect=RuntimeError("control failure"),
         ):
             result = launcher.run_registered(
-                INFO, "formal", root, keyboard, formal_run=FormalRun(1, "prac1")
+                INFO,
+                "formal",
+                root,
+                keyboard,
+                formal_run=FormalRun(1, "prac1", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
             )
             assert result.status == "error" and "control failure" in result.detail
         with patch.object(task.StroopEfficacyExp, "wait_space", fail_on_end):
@@ -186,7 +203,9 @@ def verify_archive(root):
                     "formal",
                     root,
                     keyboard,
-                    formal_run=FormalRun(1, "main"),
+                    formal_run=FormalRun(
+                        1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER
+                    ),
                 )
                 assert (
                     result.status == "error"
@@ -199,7 +218,11 @@ def verify_archive(root):
             patch.object(keyboard, "stop") as stop_keyboard,
         ):
             result = launcher.run_registered(
-                INFO, "formal", root, keyboard, formal_run=FormalRun(1, "prac1")
+                INFO,
+                "formal",
+                root,
+                keyboard,
+                formal_run=FormalRun(1, "prac1", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
             )
             assert result.status == "startup_failed" and result.path is None
             assert "window setup failed" in result.detail
@@ -242,6 +265,7 @@ def verify_archive(root):
         assert not {"姓名", "性别", "年龄"} & meta.keys()
         assert (entry.path / "error.log").exists() == (entry.mode == "formal")
 
+    prepare_synthetic_archive(root, "pilot", CODE)
     pilot = root / "pilot" / CODE / archive.new_session_id(1)
     pilot.mkdir(parents=True)
     write_snapshot(
@@ -258,6 +282,7 @@ def verify_archive(root):
             采集阶段="prac1",
             第三轮练习完成=False,
             正式任务已确认=False,
+            场次归属校验=archive.session_owner_tag(SYNTHETIC_ARCHIVE_OWNER, pilot.name),
         ),
     )
 
@@ -575,6 +600,7 @@ def verify_formal_protocol(root, keyboard):
 
 def verify_snapshot_states(root):
     code = "QA-SNAPSHOT-STATES"
+    prepare_synthetic_archive(root, "pilot", code)
     path = root / "pilot" / code / archive.new_session_id(1)
     path.mkdir(parents=True)
     meta = {
@@ -584,6 +610,9 @@ def verify_snapshot_states(root):
         "会话状态": "running",
         "完整区段数": 0,
         "代码版本": "qa-code-version",
+        archive.SESSION_OWNER_FIELD: archive.session_owner_tag(
+            SYNTHETIC_ARCHIVE_OWNER, path.name
+        ),
         "计划采集场次": 1,
         "采集阶段": "prac1",
         "第三轮练习完成": False,
@@ -614,7 +643,7 @@ def verify_formal_archive_warnings(root):
     code = issue_code(root, "formal", "QA-Archive-Second")
     info = {**INFO, "被试编号": code}
     subject = root / "formal" / code
-    registry.require_registered_code(root, "formal", code, prepare_archive=True)
+    owner = registry.require_registered_code(root, "formal", code, prepare_archive=True)
     tables = [(name, []) for name in TABLE_FIELDS]
 
     def record(plan, stage, *, sequence="B", status="completed", confirmed=True):
@@ -630,6 +659,7 @@ def verify_formal_archive_warnings(root):
             "第三轮练习完成": stage == "main",
             "正式任务已确认": stage == "main" and confirmed,
             "正式调度": {"来源序列": sequence},
+            archive.SESSION_OWNER_FIELD: archive.session_owner_tag(owner, path.name),
         }
         write_snapshot(path, tables, meta)
         return path, meta
@@ -777,6 +807,7 @@ def verify_studio_dialogs(root):
             ("实验员登记", "registration_created"),
             ("参与者资料", "profile_readonly"),
             ("参与者资料", "registration_correct"),
+            ("核对全部资料更正", "确认更正"),
             ("参与者资料", "registration_stale"),
             ("核对更新后的原登记", "确认原登记"),
             ("参与者资料", "registration_retry"),
@@ -835,7 +866,7 @@ def verify_studio_dialogs(root):
     def record_formal(
         plan, stage, status, *, confirmed=False, code=formal_code, mode="formal"
     ):
-        registry.require_registered_code(root, mode, code, prepare_archive=True)
+        owner = registry.require_registered_code(root, mode, code, prepare_archive=True)
         path = root / mode / code / archive.new_session_id(plan)
         path.mkdir(parents=True)
         write_snapshot(
@@ -848,6 +879,9 @@ def verify_studio_dialogs(root):
                 "会话状态": status,
                 "计划采集场次": plan,
                 "采集阶段": stage,
+                archive.SESSION_OWNER_FIELD: archive.session_owner_tag(
+                    owner, path.name
+                ),
                 "第三轮练习完成": stage == "main",
                 "正式任务已确认": confirmed,
                 "正式调度": {
@@ -1365,8 +1399,10 @@ def verify_studio_dialogs(root):
                     action = "登记并发号"
             if title == "核对更新后的原登记":
                 assert registered_in_ui in widget.text() and "预实验 P" in widget.text()
-            if title == "核对更正后的匹配记录":
+            if title in ("核对更正后的匹配记录", "核对全部资料更正"):
+                assert identity_before.name in widget.informativeText()
                 assert identity_after.name in widget.informativeText()
+                assert registered_in_ui in widget.informativeText()
             if title == "选择练习":
                 assert button(widget, "颜色与按键").isEnabled()
                 if action == "mapping_only":
@@ -1507,6 +1543,7 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="stroop-operator-archive-") as directory:
         root = Path(directory)
         verify_registration(root / "registration-qa")
+        root = root / "operator-data"
         issue_code(root, "pilot", "QA-Archive-Setup")
         verify_archive(root)
         verify_snapshot_states(root)

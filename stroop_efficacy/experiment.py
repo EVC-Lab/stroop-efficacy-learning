@@ -14,9 +14,11 @@ from psychopy import logging as psylog
 from .archive import (
     MODES,
     PENDING_FORMAL_PREFIX,
+    SESSION_OWNER_FIELD,
     STAGED_MODES,
     describe_session,
     new_session_id,
+    session_owner_tag,
     participant_code,
     performance_first,
 )
@@ -139,6 +141,8 @@ class StroopEfficacyExp:
             raise ValueError("无法识别运行模式。")
         if (mode in STAGED_MODES) != (formal_run is not None):
             raise ValueError("正式采集和预实验须指定场次和阶段。")
+        if formal_run is not None and formal_run.archive_owner is None:
+            raise ValueError("正式采集和预实验须先核对归档归属。")
         self.outdir = None
         self.formal_run = formal_run
         self.main_confirmed = False
@@ -392,6 +396,9 @@ class StroopEfficacyExp:
             出题估计帧长s=self.frame_period,
         )
         if self.formal_run is not None:
+            meta[SESSION_OWNER_FIELD] = session_owner_tag(
+                self.formal_run.archive_owner, self.session_id
+            )
             completed_practice = sum(
                 row["阶段"] == "prac3" and row["区段状态"] == "completed"
                 for row in self.rows_intervals

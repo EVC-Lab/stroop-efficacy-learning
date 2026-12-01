@@ -19,14 +19,17 @@ from stroop_efficacy.registration import (
 from .common import confirm_action, plain_label
 
 
+def _describe_identity(identity):
+    return f"{identity.name} · {identity.sex} · {identity.birthday}"
+
+
 def _describe_registration(record):
-    identity = record.identity
     codes = " · ".join(
         f"{MODES[mode]} {code}"
         for mode in ("formal", "pilot")
         if (code := record.code_for(mode))
     )
-    return f"{identity.name} · {identity.sex} · {identity.birthday} · {codes}"
+    return f"{_describe_identity(record.identity)} · {codes}"
 
 
 def request_registration(parent, root, mode, *, current_code=None):
@@ -353,12 +356,39 @@ def request_registration(parent, root, mode, *, current_code=None):
         try:
             corrected = entered_identity()
             reviewed = find_correction_matches(root, editing, corrected)
-            if reviewed and not confirm_action(
+            original = editing.identity
+            replaces_all = (
+                original.name_key != corrected.name_key
+                and original.sex != corrected.sex
+                and original.birthday != corrected.birthday
+            )
+            comparison = (
+                (
+                    f"原登记  {_describe_registration(editing)}\n"
+                    f"更正后  {_describe_identity(corrected)}"
+                )
+                if replaces_all
+                else ""
+            )
+            if reviewed:
+                matches_text = "\n".join(
+                    _describe_registration(record) for record in reviewed
+                )
+                if not confirm_action(
+                    dialog,
+                    "核对更正后的匹配记录",
+                    "更正后的资料与其他登记一致或相近",
+                    f"{comparison}\n\n{matches_text}" if comparison else matches_text,
+                    "确认是不同参与者",
+                    back_label="返回更正",
+                ):
+                    return
+            elif replaces_all and not confirm_action(
                 dialog,
-                "核对更正后的匹配记录",
-                "更正后的资料与其他登记一致或相近",
-                "\n".join(_describe_registration(record) for record in reviewed),
-                "确认是不同参与者",
+                "核对全部资料更正",
+                "请核对这是同一位参与者。已有编号和场次会保留。",
+                comparison,
+                "确认更正",
                 back_label="返回更正",
             ):
                 return
