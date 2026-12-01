@@ -377,8 +377,11 @@ def verify_formal_protocol(root, keyboard):
         )
         assert start("prac1", plan=2, new_plan=True).status == "startup_failed"
         assert start("prac2").status == start("main").status == "startup_failed"
-        with lock_formal_run(root, code, 1):
-            assert "另一个窗口" in start("prac1").detail
+        for mode in ("formal", "pilot"):
+            with lock_formal_run(root, code, 1, mode=mode):
+                blocked = start("prac1", mode=mode)
+                assert blocked.status == "startup_failed"
+                assert "另一个窗口" in blocked.detail
         opened.assert_not_called()
 
         interrupt_at = "first_save"
@@ -1167,6 +1170,14 @@ def verify_studio_dialogs(root):
                 assert mode.currentData() == "pilot"
                 table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
                 assert table.rowCount() == 1 and table.item(0, 1).text() == "预实验"
+                mode.setCurrentIndex(mode.findData("formal"))
+                button(widget, "查找").click()
+                assert [
+                    table.item(row, 1).text() for row in range(table.rowCount())
+                ] == [
+                    "正式采集",
+                    "正式采集",
+                ]
                 action = "返回登记"
             elif title == "查找场次":
                 table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
