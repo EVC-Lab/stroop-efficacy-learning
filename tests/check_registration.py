@@ -300,9 +300,31 @@ def verify_registration(root):
         "空数据目录",
     )
     assert not (occupied / registry.REGISTRY_DIRECTORY).exists()
-    quick_only = root / "quick-only"
-    (quick_only / "quick" / "QA-EXAMPLE").mkdir(parents=True)
+
+    loose_archive = root / "loose-archive"
+    loose_archive.mkdir()
+    (loose_archive / "META.JSON").write_text("{}", encoding="utf-8")
+    expect_registration_error(
+        lambda: registry.register_participant(
+            loose_archive, "formal", first, reviewed=()
+        ),
+        "已有归档",
+    )
+    assert not (loose_archive / registry.REGISTRY_DIRECTORY).exists()
+
+    clean_for_registration = root / "files-and-quick"
+    (clean_for_registration / "quick" / "QA-EXAMPLE").mkdir(parents=True)
+    note = clean_for_registration / "desktop.ini"
+    note.write_text("OS folder metadata", encoding="utf-8")
+    (clean_for_registration / "notes.txt").write_text("QA notes", encoding="utf-8")
+    (clean_for_registration / "formal").mkdir()
+    (clean_for_registration / "formal" / "desktop.ini").write_text(
+        "OS folder metadata", encoding="utf-8"
+    )
     assert (
-        registry.register_participant(quick_only, "formal", first, reviewed=())
+        registry.register_participant(
+            clean_for_registration, "formal", first, reviewed=()
+        )
         == "S001"
     )
+    assert note.read_text(encoding="utf-8") == "OS folder metadata"

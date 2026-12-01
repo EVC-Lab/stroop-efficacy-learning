@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,6 +28,7 @@ from stroop_efficacy.formal_progress import (  # noqa: E402
     lock_formal_run,
     participant_progress,
 )
+from stroop_efficacy.runtime import DATA_DIR_ENV  # noqa: E402
 from stroop_efficacy.session_data import (  # noqa: E402
     TABLE_FIELDS,
     read_session_snapshot,
@@ -150,7 +152,10 @@ def verify_archive(root):
         patch.object(task, "MouseClass", return_value=mouse),
     ):
         custom_entrypoint = root / "external" / "run.py"
-        with patch.object(task, "code_version", return_value=("unknown", "", {})):
+        with (
+            patch.dict(os.environ, {DATA_DIR_ENV: ""}),
+            patch.object(task, "code_version", return_value=("unknown", "", {})),
+        ):
             quick_session = task.StroopEfficacyExp(
                 INFO,
                 keyboard=keyboard,
@@ -768,6 +773,18 @@ def verify_formal_archive_warnings(root):
 
 
 def verify_startup_checks(root):
+    alternate = root / "explicit data"
+    with (
+        patch.dict(os.environ, {DATA_DIR_ENV: str(alternate)}),
+        patch.object(launcher, "run_operator_panel") as panel,
+    ):
+        launcher.launch_experiment()
+    bound_root = panel.call_args.args[0]
+    assert bound_root == alternate.resolve()
+    assert (
+        panel.call_args.kwargs["start_session"].keywords["archive_root"] == bound_root
+    )
+
     blocked = root / "blocked"
     blocked.write_text("This is a file.", encoding="utf-8")
     with patch.object(launcher, "open_timed_keyboard") as open_keyboard:

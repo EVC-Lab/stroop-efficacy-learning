@@ -16,8 +16,12 @@ from .archive import (
     is_session_directory,
     participant_code,
 )
+from .runtime import DATA_DIR_ENV
+from .session_data import RECOVERY_FILE, TABLE_FIELDS
 
 REGISTRY_DIRECTORY = ".participant-registry"
+REGISTRY_FILENAME = "participants.sqlite3"
+_ARCHIVE_FILES = {REGISTRY_FILENAME, "meta.json", RECOVERY_FILE, *TABLE_FIELDS}
 PREFIXES = {"formal": "S", "pilot": "P"}
 SEX_OPTIONS = ("女", "男", "其他")
 SCHEMA = """
@@ -110,32 +114,47 @@ def _require_private(path):
             raise RegistrationError("本地登记表及其目录须仅允许当前采集账户访问。")
 
 
+def _is_auxiliary_file(entry):
+    return (
+        not entry.is_symlink()
+        and entry.is_file()
+        and entry.name.casefold() not in _ARCHIVE_FILES
+    )
+
+
 def _has_staged_data(root):
     for mode in PREFIXES:
         try:
-            if next((root / mode).iterdir(), None) is not None:
+            if any(not _is_auxiliary_file(entry) for entry in (root / mode).iterdir()):
                 return True
         except FileNotFoundError:
             continue
     return False
 
 
-def _require_clean_root(root):
-    allowed = {REGISTRY_DIRECTORY, "quick", *PREFIXES}
+def _check_registration_root(root):
+    managed = {REGISTRY_DIRECTORY, "quick", *PREFIXES}
     try:
-        for entry in root.iterdir():
-            if entry.name not in allowed or entry.is_symlink() or not entry.is_dir():
-                raise RegistrationError(
-                    "首次登记请选择空数据目录。当前目录含其他文件或归档。"
-                )
+        entries = tuple(root.iterdir())
     except FileNotFoundError:
-        pass
+        return
+    for entry in entries:
+        if not entry.is_symlink():
+            name = entry.name.casefold()
+            if entry.name in managed and entry.is_dir():
+                continue
+            if name not in managed and _is_auxiliary_file(entry):
+                continue
+        raise RegistrationError(
+            f"首次登记发现已有归档或非预期目录。请核对 {root}，"
+            f"或在启动前用 {DATA_DIR_ENV} 指定空数据目录。"
+        )
 
 
 @contextmanager
 def _registry(root, *, write=False):
     root = Path(root)
-    path = root / REGISTRY_DIRECTORY / "participants.sqlite3"
+    path = root / REGISTRY_DIRECTORY / REGISTRY_FILENAME
     try:
         try:
             path.lstat()
@@ -145,7 +164,7 @@ def _registry(root, *, write=False):
             if not write:
                 yield None
                 return
-            _require_clean_root(root)
+            _check_registration_root(root)
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             _require_private(path.parent)
             try:
@@ -188,7 +207,7 @@ def _registry(root, *, write=False):
                     if not write:
                         yield None
                         return
-                    _require_clean_root(root)
+                    _check_registration_root(root)
                     db.execute(SCHEMA)
                 yield db
     except RegistrationError:
