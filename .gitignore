@@ -1,5 +1,6 @@
 # ---- 被试数据：绝不入库（含个人信息、且每次运行都会新增） ----
 data/
+.participant-registry/
 
 # ---- Python 运行产物 ----
 __pycache__/

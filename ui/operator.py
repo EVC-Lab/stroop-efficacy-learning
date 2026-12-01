@@ -14,8 +14,10 @@ from stroop_efficacy.archive import (
     performance_first,
 )
 from stroop_efficacy.formal_progress import STAGE_LABELS, participant_progress
+from stroop_efficacy.registration import RegistrationError, require_registered_code
 
-from .common import open_folder, plain_label
+from .common import confirm_action, open_folder, plain_label
+from .registration import request_registration
 from .session_browser import browse_sessions
 
 
@@ -25,19 +27,6 @@ class OperatorDialog(QtWidgets.QDialog):
             event.accept()
             return
         super().keyPressEvent(event)
-
-
-def confirm_launch(parent, title, heading, summary, action):
-    message = QtWidgets.QMessageBox(parent)
-    message.setWindowTitle(title)
-    message.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-    message.setText(heading)
-    message.setInformativeText(summary)
-    back = message.addButton("返回修改", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-    begin = message.addButton(action, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-    message.setDefaultButton(back)
-    message.exec()
-    return message.clickedButton() == begin
 
 
 def choose_practice(parent, progress):
@@ -78,7 +67,11 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     form.setColumnStretch(1, 1)
     code_field = QtWidgets.QLineEdit()
     code_field.setObjectName("participant_code")
-    code_field.setPlaceholderText("例如 S012，使用编号")
+    code_field.setPlaceholderText("输入已领取的编号")
+    new_code = QtWidgets.QPushButton("登记参与者")
+    code_row = QtWidgets.QHBoxLayout()
+    code_row.addWidget(code_field, 1)
+    code_row.addWidget(new_code)
     direction_field = QtWidgets.QComboBox()
     direction_field.setObjectName("sequence_assignment")
     direction_field.addItem("自动（按编号最后一个数字）", "自动")
@@ -97,7 +90,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         label = QtWidgets.QLabel(caption)
         label.setBuddy(field)
         form.addWidget(label, row, 0)
-        form.addWidget(field, row, 1)
+        if field is code_field:
+            form.addLayout(code_row, row, 1)
+        else:
+            form.addWidget(field, row, 1)
     layout.addLayout(form)
 
     formal_layout = QtWidgets.QVBoxLayout()
@@ -306,6 +302,19 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             previous_size.height() + height - previous_height,
         )
 
+    def create_registration():
+        nonlocal last_path
+        code = request_registration(dialog, root, collection_mode())
+        if code is None:
+            return
+        with QtCore.QSignalBlocker(code_field), QtCore.QSignalBlocker(direction_field):
+            code_field.setText(code)
+            direction_field.setCurrentIndex(0)
+        last_path = None
+        latest.hide()
+        notice.clear()
+        update_preview()
+
     def update_preview():
         nonlocal displayed_code, displayed_plan, next_retest
         try:
@@ -321,10 +330,13 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         progress = None
         sequence = None
         if code is None:
-            summary = "输入参与者编码后查看练习进度。"
+            summary = "输入原编号查看进度，或点击「登记参与者」。"
         else:
             try:
+                require_registered_code(root, mode, code)
                 participant = participant_progress(root, code, mode=mode)
+            except RegistrationError as exc:
+                summary = str(exc)
             except OSError:
                 summary = f"无法读取{MODES[mode]}进度。请检查保存位置。"
             else:
@@ -415,7 +427,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
                     "第三轮有未完成的记录。确认后将从第三轮首段重新开始。",
                 ),
             }[retry]
-            if not confirm_launch(
+            if not confirm_action(
                 dialog,
                 "确认重跑",
                 f"{code} · 第 {plan} 场 · 效能序列 {sequence}",
@@ -435,7 +447,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             notice.setText("场次进度已更新。请先核对登记页，再安排复测。")
             return
         code = info["被试编号"]
-        if confirm_launch(
+        if confirm_action(
             dialog,
             "确认安排复测",
             f"{code} · 新建第 {plan} 场",
@@ -463,7 +475,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         direction = direction_field.currentData()
         info = {"被试编号": code, "漂移方向": direction}
         sequence = "B" if performance_first(code, direction) else "A"
-        if confirm_launch(
+        if confirm_action(
             dialog,
             "确认启动",
             f"{code} · {MODES['quick']} · 效能序列 {sequence}",
@@ -474,6 +486,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             show_result(result, code, "quick")
 
     code_field.textChanged.connect(update_preview)
+    new_code.clicked.connect(create_registration)
     mode_tabs.currentChanged.connect(switch_collection)
     plan_choice.currentIndexChanged.connect(update_preview)
     direction_field.currentIndexChanged.connect(update_preview)

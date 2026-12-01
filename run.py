@@ -15,6 +15,7 @@ from stroop_efficacy.formal_progress import (
     lock_formal_run,
     participant_progress,
 )
+from stroop_efficacy.registration import require_registered_code
 from stroop_efficacy.timing import open_timed_keyboard
 from ui.operator import run_operator_panel
 
@@ -97,6 +98,7 @@ def start_session(
         if mode == "quick":
             return _start_registered(info, mode, archive_root)
         request = FormalRun(plan, stage)
+        require_registered_code(archive_root, mode, code)
         with lock_formal_run(archive_root, code, request.plan, mode=mode):
             participant = participant_progress(archive_root, code, mode=mode)
             if new_plan and (
