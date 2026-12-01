@@ -399,17 +399,20 @@ class StroopEfficacyExp:
             meta[SESSION_OWNER_FIELD] = session_owner_tag(
                 self.formal_run.archive_owner, self.session_id
             )
+            stage = self.formal_run.stage
+            third_completed = stage == "main" or (
+                stage == "prac3"
+                and sum(
+                    row["阶段"] == "prac3" and row["区段状态"] == "completed"
+                    for row in self.rows_intervals
+                )
+                == self.settings["N_PRAC3"]
+            )
             meta.update(
                 预实验=self.mode == "pilot",
                 计划采集场次=self.formal_run.plan,
-                采集阶段=self.formal_run.stage,
-                第三轮练习完成=(
-                    self.formal_run.stage == "main"
-                    or (
-                        self.formal_run.stage == "prac3"
-                        and self.session_status == "completed"
-                    )
-                ),
+                采集阶段=stage,
+                第三轮练习完成=third_completed,
                 正式任务已确认=self.main_confirmed,
             )
         if package_kind == "studio":
@@ -925,7 +928,8 @@ class StroopEfficacyExp:
             draw_extra=lambda: self._draw_feedback_legend("按空格开始。"),
         )
         history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])
-        for i in range(self.settings["N_PRAC3"]):
+        intervals = self.settings["N_PRAC3"]
+        for i in range(intervals):
             eff_type = "performance" if i % 2 == 0 else "random"
             self.run_interval(
                 i,
@@ -934,7 +938,8 @@ class StroopEfficacyExp:
                 phase="prac3",
                 practice_yoke=history,
             )
-            if self.formal_run is not None:
+            # 最后一个区段由调用方随完成状态一起保存。
+            if self.formal_run is not None and i + 1 < intervals:
                 self.save()
 
     # ------------------------------------------------------------------ 休息

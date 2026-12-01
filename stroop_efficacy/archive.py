@@ -141,7 +141,7 @@ def _valid_formal_lifecycle(meta):
     ):
         return False
     if stage == "prac3":
-        return not confirmed and third_completed == (status == "completed")
+        return not confirmed and (third_completed or status != "completed")
     if stage != "main":
         return not (third_completed or confirmed)
     if confirmed:

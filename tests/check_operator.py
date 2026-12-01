@@ -366,6 +366,15 @@ def verify_formal_protocol(root, keyboard):
         return interval_runner(exp, idx, window, eff_type, phase, practice_yoke)
 
     def snapshot(outdir, tables, meta):
+        if meta["采集阶段"] == "prac3":
+            intervals = dict(tables)["intervals.csv"]
+            if meta["会话状态"] == "running":
+                assert len(intervals) < CFG["N_PRAC3"]
+            if (
+                interrupt_at == "third_completion_save"
+                and meta["会话状态"] == "completed"
+            ):
+                raise OSError("QA third-practice completion save failure")
         if interrupt_at == "first_save":
             raise OSError("QA first save failure")
         if interrupt_at == "save" and meta["会话状态"] == "completed":
@@ -607,7 +616,16 @@ def verify_formal_protocol(root, keyboard):
         )
         assert start("prac2", plan=2).status == "completed"
         assert "请先完成「连续作答」。" in start("main", plan=2).detail
-        assert start("prac3", plan=2).status == "completed"
+        interrupt_at = "third_completion_save"
+        recovered_third = start("prac3", plan=2)
+        assert recovered_third.status == "error"
+        assert "third-practice completion save failure" in recovered_third.detail
+        meta, recovered = read_session_snapshot(recovered_third.path)
+        assert not recovered and meta["会话状态"] == "error"
+        assert meta["数据表"]["intervals.csv"]["行数"] == CFG["N_PRAC3"]
+        assert meta["第三轮练习完成"]
+        assert progress(2).completed["prac3"] == 1
+        assert not progress(2).blocked_reason("main")
         interrupt_at = "bad_final_snapshot"
         damaged_completion = start("main", plan=2)
         assert damaged_completion.status == "error" and damaged_completion.save_failed

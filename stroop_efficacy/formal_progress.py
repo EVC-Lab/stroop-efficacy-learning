@@ -200,11 +200,11 @@ def participant_progress(root, code, *, mode="formal"):
                 progress.third_recovery_pending = True
         if entry.stage in PRACTICE_STAGES:
             progress.attempted.add(entry.stage)
-            if entry.verified_status == "completed":
-                if entry.stage == "prac3":
-                    progress.completed["prac3"] = 1
-                else:
-                    progress.completed[entry.stage] += 1
+            if entry.stage == "prac3":
+                if entry.third_completed:
+                    progress.completed[entry.stage] = 1
+            elif entry.verified_status == "completed":
+                progress.completed[entry.stage] += 1
         elif entry.stage == "main":
             if entry.third_completed:
                 progress.completed["prac3"] = 1
