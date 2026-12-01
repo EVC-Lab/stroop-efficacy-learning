@@ -94,14 +94,8 @@ class FormalProgress:
             return f"该计划场次已用序列 {assigned} 启动。请选择序列 {assigned} 后重跑。"
         return ""
 
-    def retry_action(self, stage):
-        if (
-            stage in ("prac3", "main")
-            and stage in self.attempted
-            and not self.completed[stage]
-        ):
-            return f"retry_{stage}"
-        return None
+    def has_unfinished_attempt(self, stage):
+        return stage in self.attempted and not self.completed[stage]
 
     def summary(self, *, sequence=None, start_label="开始正式任务"):
         lines = []

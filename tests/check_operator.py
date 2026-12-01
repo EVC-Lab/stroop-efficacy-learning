@@ -446,6 +446,7 @@ def verify_formal_protocol(root, keyboard):
 
         interrupt_at = "mapping"
         assert start("prac1").status == "interrupted"
+        assert progress().has_unfinished_attempt("prac1")
         assert start("prac2").status == "startup_failed"
         interrupt_at = "published_completion"
         saved_practice = start("prac1")
@@ -466,7 +467,7 @@ def verify_formal_protocol(root, keyboard):
         assert (
             failed.status == "error" and "QA completion save failure" in failed.detail
         )
-        assert progress().completed["prac2"] == 0
+        assert progress().has_unfinished_attempt("prac2")
         assert "请先完成「字色」。" in start("prac3").detail
         assert start("main").status == "startup_failed"
         interrupt_at = ""
@@ -495,18 +496,17 @@ def verify_formal_protocol(root, keyboard):
         assert no_practice_responses in performance_lines(
             entry, "prac3", completed=False
         )
-        assert progress().retry_action("prac3") == "retry_prac3"
-        assert "请核对进度并确认重做" in start("prac3").detail
+        assert progress().has_unfinished_attempt("prac3")
         assert "请先完成「连续作答」。" in start("main").detail
 
         interrupt_at = "third"
-        partial = start("prac3", retry="retry_prac3")
+        partial = start("prac3")
         assert partial.status == "interrupted"
         meta, recovered = read_session_snapshot(partial.path)
         assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 1
         assert not meta["第三轮练习完成"] and not meta["正式任务已确认"]
         assert archive.describe_session(partial.path, code, "formal").completed == 1
-        assert progress().retry_action("prac3") == "retry_prac3"
+        assert progress().has_unfinished_attempt("prac3")
         assert "请先完成「连续作答」。" in start("main").detail
 
         partial_meta = partial.path / "meta.json"
@@ -539,7 +539,7 @@ def verify_formal_protocol(root, keyboard):
             partial_meta.write_bytes(saved_partial_meta)
 
         interrupt_at = ""
-        third = start("prac3", retry="retry_prac3")
+        third = start("prac3")
         assert third.status == "completed"
         meta, recovered = read_session_snapshot(third.path)
         assert not recovered and meta["采集阶段"] == "prac3"
@@ -551,7 +551,7 @@ def verify_formal_protocol(root, keyboard):
             if entry.path == third.path
         )
         assert listed_third.completed == CFG["N_PRAC3"]
-        assert progress().retry_action("prac3") is None
+        assert not progress().has_unfinished_attempt("prac3")
 
         third_meta = third.path / "meta.json"
         saved_third_meta = third_meta.read_bytes()
@@ -562,8 +562,8 @@ def verify_formal_protocol(root, keyboard):
             assert recovered_third.verified_status == "running"
             assert "连续作答与来源反馈 · 完成状态待核对" in progress().summary()
             with patch.object(launcher, "open_timed_keyboard") as keyboard:
-                for stage, retry in (("prac3", "retry_prac3"), ("main", None)):
-                    result = start(stage, retry=retry)
+                for stage in ("prac3", "main"):
+                    result = start(stage)
                     assert result.status == "startup_failed"
                     assert "第三轮练习存档" in result.detail
                     assert "最新进度待核对" in result.detail
@@ -586,7 +586,7 @@ def verify_formal_protocol(root, keyboard):
         assert meta["数据表"]["intervals.csv"]["行数"] == 0
         assert meta["数据表"]["trials.csv"]["行数"] == 0
         assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
-        assert progress().retry_action("main") is None and formal_starts == 0
+        assert not progress().has_unfinished_attempt("main") and formal_starts == 0
         assert practice_three_screens == 4
 
         interrupt_at = "published_confirmation"
@@ -595,7 +595,7 @@ def verify_formal_protocol(root, keyboard):
         assert "after publishing confirmation" in failed_confirmation.detail
         meta, recovered = read_session_snapshot(failed_confirmation.path)
         assert not recovered and meta["正式任务已确认"] and formal_starts == 0
-        assert progress().retry_action("main") == "retry_main"
+        assert progress().has_unfinished_attempt("main")
         assert progress().confirmed_sequences == {"B"}
 
         interrupt_at = "confirmed"
@@ -609,7 +609,7 @@ def verify_formal_protocol(root, keyboard):
         assert no_practice_responses not in performance_lines(
             entry, "main", completed=False
         )
-        assert progress().retry_action("main") == "retry_main" and formal_starts == 1
+        assert progress().has_unfinished_attempt("main") and formal_starts == 1
         assert progress().confirmed_sequences == {"B"}
         practice_meta.write_text("{", encoding="utf-8")
         damaged_practice = progress()
@@ -621,7 +621,7 @@ def verify_formal_protocol(root, keyboard):
         assert "确认重跑" in damaged_practice.summary(sequence="B")
         assert "练习阶段已结束" in start("prac2").detail
         assert "练习阶段已结束" in start("prac3").detail
-        assert "请核对进度并确认重做" in start("main").detail
+        assert "请核对进度并确认重跑" in start("main").detail
         wrong_sequence = start("main", retry="retry_main", direction="正向")
         assert wrong_sequence.status == "startup_failed"
         assert "请选择序列 B" in wrong_sequence.detail and formal_starts == 1
@@ -891,7 +891,7 @@ def verify_formal_archive_warnings(root):
 
     stale, pre_confirmation = record(5, "main", status="running", confirmed=False)
     write_snapshot(stale, tables, {**pre_confirmation, "正式任务已确认": True})
-    assert progress(5).retry_action("main") == "retry_main"
+    assert progress(5).has_unfinished_attempt("main")
     current = stale / "meta.json"
     confirmed = current.read_bytes()
     current.write_text("{", encoding="utf-8")
@@ -1020,7 +1020,7 @@ def verify_studio_dialogs(root):
             ("实验员登记", "profile_saved"),
             ("参与者资料", "profile_updated"),
             ("实验员登记", "formal_initial"),
-            ("选择练习", "mapping_only"),
+            ("选择练习", "mapping_retry"),
             ("实验员登记", "formal_second"),
             ("选择练习", "字色"),
             ("实验员登记", "formal_before_third"),
@@ -1071,6 +1071,7 @@ def verify_studio_dialogs(root):
     panel = None
 
     formal_launches = []
+    third_attempts = iter(("interrupted", "completed", "interrupted"))
 
     def record_formal(
         plan,
@@ -1144,10 +1145,10 @@ def verify_studio_dialogs(root):
             return launcher.SessionResult(status, path)
         formal_launches.append((info, mode, kwargs))
         stage = kwargs["stage"]
-        early_practice_exit = stage == "prac3" and kwargs["retry"] is None
-        status = (
-            "interrupted" if stage == "main" or early_practice_exit else "completed"
-        )
+        status = "interrupted" if stage == "main" else "completed"
+        if stage == "prac3":
+            status = next(third_attempts)
+        early_practice_exit = stage == "prac3" and status == "interrupted"
         path = record_formal(
             kwargs["plan"],
             stage,
@@ -1311,6 +1312,7 @@ def verify_studio_dialogs(root):
                         assert toggle.isVisible() and not toggle.isChecked()
                         assert toggle.y() > devices.y()
                         assert not quick_start.isVisible()
+                        record_formal(1, "prac1", "interrupted")
                         select_registered_code(widget, formal_code, check_unknown=True)
                         app.processEvents()
                         widget.resize(widget.width(), widget.height() + 40)
@@ -1671,7 +1673,8 @@ def verify_studio_dialogs(root):
             if title == "选择练习":
                 assert button(widget, "返回").isEnabled()
                 assert button(widget, "按键").isEnabled()
-                assert button(widget, "字色").isEnabled() == (action != "mapping_only")
+                mapping_only = action in ("mapping_only", "mapping_retry")
+                assert button(widget, "字色").isEnabled() == (not mapping_only)
                 retrying = action == "third_retry"
                 assert button(widget, "连续作答").isEnabled() == (
                     action in ("连续作答", "third_retry")
@@ -1681,12 +1684,13 @@ def verify_studio_dialogs(root):
                 ]
                 expected_hints = {
                     "mapping_only": ["请先完成「按键」。"],
+                    "mapping_retry": ["「按键」上次未完成，本次从头开始。"],
                     "字色": ["请先完成「字色」。"],
                     "连续作答": [],
-                    "third_retry": ["上次未完成，本次从首段开始。"],
+                    "third_retry": ["「连续作答」上次未完成，本次从头开始。"],
                 }
                 assert hints == expected_hints[action]
-                if action == "mapping_only":
+                if mapping_only:
                     action = "按键"
                 elif retrying:
                     action = "连续作答"
@@ -1801,7 +1805,7 @@ def verify_studio_dialogs(root):
                 (1, "prac1", None, False),
                 (1, "prac2", None, False),
                 (1, "prac3", None, False),
-                (1, "prac3", "retry_prac3", False),
+                (1, "prac3", None, False),
                 (1, "prac3", None, False),
                 (1, "main", None, False),
                 (1, "main", None, False),

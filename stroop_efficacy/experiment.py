@@ -14,6 +14,7 @@ from psychopy import logging as psylog
 from .archive import (
     MODES,
     PENDING_FORMAL_PREFIX,
+    PRACTICE_STAGES,
     SESSION_OWNER_FIELD,
     STAGED_MODES,
     describe_session,
@@ -866,13 +867,22 @@ class StroopEfficacyExp:
 
         return ok
 
+    def _show_practice_instructions(self, stage, title, body, *, show_legend=False):
+        number = PRACTICE_STAGES.index(stage) + 1
+        text = f"练习 {number} / {len(PRACTICE_STAGES)}：{title}\n\n{body}"
+        if show_legend:
+            self.wait_space(
+                text, height=0.036, pos=(0, 0.18), draw_extra=self._draw_feedback_legend
+            )
+        else:
+            self.wait_space(f"{text}\n\n按空格开始。", height=0.038)
+
     def practice_mapping(self):
-        self.wait_space(
-            "练习 1 / 3：颜色与按键\n\n"
+        self._show_practice_instructions(
+            "prac1",
+            "颜色与按键",
             "屏幕中央会出现一个色块，请判断它的颜色并按下对应按键。\n\n"
-            "红色 → D    绿色 → F    蓝色 → J    黄色 → K\n\n"
-            "按空格开始。",
-            height=0.038,
+            "红色 → D    绿色 → F    蓝色 → J    黄色 → K",
         )
         seq = []
         while len(seq) < self.settings["N_PRAC1"]:
@@ -883,18 +893,17 @@ class StroopEfficacyExp:
             self._practice_trial(ink, "", phase="prac1")
 
     def practice_color_word(self):
-        self.wait_space(
-            "练习 2 / 3：判断字色\n\n"
+        self._show_practice_instructions(
+            "prac2",
+            "判断字色",
             "屏幕中央会出现一个表示颜色的字。请按字的颜色选键，忽略字义。\n\n"
-            "例如，用绿色写的“红”应该按 F。\n\n"
-            "按空格开始。",
-            height=0.038,
+            "例如，用绿色写的“红”应该按 F。",
         )
         for _ in range(self.settings["N_PRAC2"]):
             ink, word, _ = self.make_trial_content()
             self._practice_trial(ink, word, phase="prac2")
 
-    def _draw_feedback_legend(self, caption):
+    def _draw_feedback_legend(self):
         for source, label, x in (
             ("performance", "按表现计分", -0.24),
             ("random", "随机计分", 0.24),
@@ -909,23 +918,22 @@ class StroopEfficacyExp:
             ).draw()
         visual.TextStim(
             self.win,
-            caption,
+            "按空格开始。",
             font=self.settings["FONT"],
             height=0.036,
             pos=(0, -0.33),
         ).draw()
 
     def practice_free_window(self):
-        self.wait_space(
-            "练习 3 / 3：在一个区段内连续作答\n\n"
+        self._show_practice_instructions(
+            "prac3",
+            "在一个区段内连续作答",
             "在每段规定的时间内，每答完一题就可以继续做下一题。\n"
             "每段结束时会显示本段得分，图标告诉你分数是怎么来的。\n\n"
             "按表现计分时，每答对一题得 %d 分。\n"
             "随机计分时，这一段答对多少题不会改变它的得分。"
             % self.settings["POINT_PER_CORRECT"],
-            height=0.036,
-            pos=(0, 0.18),
-            draw_extra=lambda: self._draw_feedback_legend("按空格开始。"),
+            show_legend=True,
         )
         history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])
         intervals = self.settings["N_PRAC3"]
@@ -987,20 +995,18 @@ class StroopEfficacyExp:
     # ------------------------------------------------------------------ 主流程
     def run(self):
         self.save()
-        if self.formal_run is not None:
-            practice = {
-                "prac1": self.practice_mapping,
-                "prac2": self.practice_color_word,
-                "prac3": self.practice_free_window,
-            }.get(self.formal_run.stage)
-            if practice is not None:
-                practice()
-                self.finish("completed")
-                return
-        else:
-            self.practice_mapping()
-            self.practice_color_word()
-            self.practice_free_window()
+        practices = {
+            "prac1": self.practice_mapping,
+            "prac2": self.practice_color_word,
+            "prac3": self.practice_free_window,
+        }
+        if self.formal_run is None:
+            for stage in PRACTICE_STAGES:
+                practices[stage]()
+        elif self.formal_run.stage in practices:
+            practices[self.formal_run.stage]()
+            self.finish("completed")
+            return
         self.run_main()
         self.finish("completed")
         self.wait_space(

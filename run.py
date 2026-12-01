@@ -114,11 +114,14 @@ def start_session(
             reason = progress.blocked_reason(request.stage, sequence=sequence)
             if reason:
                 return SessionResult("startup_failed", detail=reason)
-            expected_retry = progress.retry_action(stage)
-            if expected_retry and retry != expected_retry:
+            if (
+                stage == "main"
+                and progress.has_unfinished_attempt(stage)
+                and retry != "retry_main"
+            ):
                 return SessionResult(
                     "startup_failed",
-                    detail="该阶段已有中断记录，请核对进度并确认重做后再启动。",
+                    detail="该任务已有中断记录，请核对进度并确认重跑后再启动。",
                 )
             owner = require_registered_code(
                 archive_root, mode, code, prepare_archive=True

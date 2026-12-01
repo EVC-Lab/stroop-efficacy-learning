@@ -45,7 +45,7 @@ def choose_practice(parent, progress):
         selection = stage
         choices.accept()
 
-    hints = []
+    hint = ""
     for stage in PRACTICE_STAGES:
         label = PRACTICE_BUTTON_LABELS[stage]
         button = QtWidgets.QPushButton(label)
@@ -55,10 +55,10 @@ def choose_practice(parent, progress):
         button.clicked.connect(lambda checked=False, step=stage: select(step))
         layout.addWidget(button)
         if reason:
-            hints.append(reason)
-        elif progress.retry_action(stage) == "retry_prac3":
-            hints.append("上次未完成，本次从首段开始。")
-    for hint in dict.fromkeys(hints):
+            hint = hint or reason
+        elif progress.has_unfinished_attempt(stage):
+            hint = f"「{label}」上次未完成，本次从头开始。"
+    if hint:
         layout.addWidget(plain_label(hint))
     back = QtWidgets.QPushButton("返回")
     back.clicked.connect(choices.reject)
@@ -439,8 +439,8 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         if reason:
             QtWidgets.QMessageBox.warning(dialog, "请核对练习进度", reason)
             return
-        retry = progress.retry_action(stage)
-        if retry == "retry_main":
+        retry = None
+        if stage == "main" and progress.has_unfinished_attempt(stage):
             if not confirm_action(
                 dialog,
                 "确认重跑",
@@ -449,6 +449,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
                 "确认重跑任务",
             ):
                 return
+            retry = "retry_main"
         run_formal_stage(info, plan, stage, retry=retry)
 
     def launch_retest():
