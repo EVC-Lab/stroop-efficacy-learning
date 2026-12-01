@@ -18,6 +18,8 @@ from zipfile import ZipFile
 from check_timing import ScriptedKeyboard, VirtualClock, VirtualStim, task
 from run import ENTRYPOINT
 from stroop_efficacy import session_data
+from stroop_efficacy.design import CFG
+from stroop_efficacy.formal_progress import FormalRun
 
 
 def read_snapshot(directory):
@@ -98,7 +100,7 @@ def verify_export(tmpdir):
         mocks.enter_context(patch.object(task.core, "wait", clock.wait))
         mocks.enter_context(
             patch.dict(
-                task.CFG,
+                CFG,
                 {
                     "DEBUG_FAST": False,
                     "N_INTERVALS": 288,
@@ -117,15 +119,17 @@ def verify_export(tmpdir):
             info,
             keyboard=keyboard,
             entrypoint=ENTRYPOINT,
-            mode="pilot",
+            mode="formal",
             archive_root=root,
+            formal_run=FormalRun(1, "main"),
         )
         rerun = task.StroopEfficacyExp(
             info,
             keyboard=ScriptedKeyboard(clock.getTime),
             entrypoint=ENTRYPOINT,
-            mode="pilot",
+            mode="formal",
             archive_root=root,
+            formal_run=FormalRun(1, "main"),
         )
         exp.save()
         rerun.save()
@@ -140,7 +144,7 @@ def verify_export(tmpdir):
         assert first_meta["会话开始时间"] == rerun_meta["会话开始时间"]
         assert "姓名" not in first_meta and "合成" not in str(exp.outdir)
         assert (
-            exp.outdir.parent == rerun.outdir.parent == root / "pilot" / "QA-EXPORT-01"
+            exp.outdir.parent == rerun.outdir.parent == root / "formal" / "QA-EXPORT-01"
         )
         assert (
             first_meta["脚本SHA256"]

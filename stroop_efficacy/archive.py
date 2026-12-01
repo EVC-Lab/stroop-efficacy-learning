@@ -9,7 +9,8 @@ from uuid import uuid4
 
 from .session_data import read_session_snapshot
 
-MODES = {"formal": "正式采集", "pilot": "预测试", "quick": "快跑"}
+MODES = {"formal": "正式采集", "pilot": "预实验", "quick": "快跑"}
+STAGED_MODES = ("formal", "pilot")
 FORMAL_RUN_STAGES = ("prac1", "prac2", "main")
 STATUS = {
     "running": "未完成",
@@ -114,7 +115,9 @@ def _valid_formal_lifecycle(meta):
 
 def describe_session(directory, code, mode):
     encoded_plan = re.fullmatch(r"p([1-9][0-9]*)-[0-9a-f]{32}", directory.name)
-    directory_plan = int(encoded_plan[1]) if mode == "formal" and encoded_plan else None
+    directory_plan = (
+        int(encoded_plan[1]) if mode in STAGED_MODES and encoded_plan else None
+    )
 
     def matches_archive(meta):
         if (
@@ -123,7 +126,9 @@ def describe_session(directory, code, mode):
             or meta.get("运行模式") != mode
         ):
             return False
-        if mode != "formal" or (directory_plan is None and "计划采集场次" not in meta):
+        if mode not in STAGED_MODES or (
+            directory_plan is None and "计划采集场次" not in meta
+        ):
             return True
         plan = meta.get("计划采集场次")
         return (

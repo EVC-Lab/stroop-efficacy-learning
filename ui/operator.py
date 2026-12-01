@@ -6,9 +6,10 @@ from psychopy.gui.qtgui import ensureQtApp
 from stroop_efficacy.archive import (
     MODES,
     SNAPSHOT_STATUS,
+    STAGED_MODES,
     STATUS,
     describe_session,
-    list_sessions,
+    new_session_id,
     participant_code,
     performance_first,
 )
@@ -73,14 +74,8 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     dialog.setMinimumWidth(520)
     layout = QtWidgets.QVBoxLayout(dialog)
 
-    menu_bar = QtWidgets.QMenuBar(dialog)
-    menu_bar.setNativeMenuBar(False)
-    layout.setMenuBar(menu_bar)
-    development_toggle = menu_bar.addMenu("显示").addAction("开发与验证")
-    development_toggle.setObjectName("development_toggle")
-    development_toggle.setCheckable(True)
-
-    form = QtWidgets.QFormLayout()
+    form = QtWidgets.QGridLayout()
+    form.setColumnStretch(1, 1)
     code_field = QtWidgets.QLineEdit()
     code_field.setObjectName("participant_code")
     code_field.setPlaceholderText("例如 S012，使用编号")
@@ -91,17 +86,58 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     direction_field.addItem("手动指定 B", "反向")
     path = plain_label(str(root))
     path.setObjectName("archive_path")
-    form.addRow("参与者编码", code_field)
-    form.addRow("序列分配", direction_field)
-    form.addRow("正式采集保存位置", path)
-    form.addRow("任务版本", plain_label(version))
+    for row, (caption, field) in enumerate(
+        (
+            ("参与者编码", code_field),
+            ("序列分配", direction_field),
+            ("场次保存位置", path),
+            ("任务版本", plain_label(version)),
+        )
+    ):
+        label = QtWidgets.QLabel(caption)
+        label.setBuddy(field)
+        form.addWidget(label, row, 0)
+        form.addWidget(field, row, 1)
     layout.addLayout(form)
 
-    formal = QtWidgets.QGroupBox("正式采集")
-    formal_layout = QtWidgets.QVBoxLayout(formal)
+    formal_layout = QtWidgets.QVBoxLayout()
+    mode_tabs = QtWidgets.QTabBar()
+    mode_tabs.setObjectName("collection_mode_tabs")
+    mode_tabs.setAccessibleName("采集模式")
+    mode_tabs.setDrawBase(False)
+    mode_tabs.setExpanding(False)
+    mode_tabs.setStyleSheet("""
+        QTabBar::tab {
+            background: palette(button);
+            color: palette(button-text);
+            border: 1px solid palette(mid);
+            padding: 4px 14px;
+        }
+        QTabBar::tab:first {
+            border-top-left-radius: 5px;
+            border-bottom-left-radius: 5px;
+        }
+        QTabBar::tab:last {
+            border-left: 0;
+            border-top-right-radius: 5px;
+            border-bottom-right-radius: 5px;
+        }
+        QTabBar::tab:selected {
+            background: palette(highlight);
+            color: palette(highlighted-text);
+            font-weight: bold;
+        }
+        QTabBar::tab:selected:focus {
+            border-color: palette(highlighted-text);
+        }
+    """)
+    for mode in STAGED_MODES:
+        mode_tabs.setTabData(mode_tabs.addTab(MODES[mode]), mode)
+    formal_layout.addWidget(mode_tabs, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
+
     plan_choice = QtWidgets.QComboBox()
     plan_choice.setObjectName("formal_plan_choice")
-    plan_choice.setAccessibleName("要继续的正式采集场次")
+    plan_choice.setAccessibleName("要继续的采集场次")
     formal_layout.addWidget(plan_choice)
     progress_widget = QtWidgets.QWidget()
     progress_widget.setObjectName("formal_progress")
@@ -122,24 +158,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     retest.setAutoDefault(False)
     formal_buttons.addWidget(retest)
     formal_layout.addLayout(formal_buttons)
-    layout.addWidget(formal)
-
-    development = QtWidgets.QGroupBox("开发与验证")
-    development.setObjectName("development_controls")
-    dev_layout = QtWidgets.QFormLayout(development)
-    mode_field = QtWidgets.QComboBox()
-    mode_field.setObjectName("run_mode")
-    mode_field.addItem("请选择运行模式", "")
-    for mode in ("quick", "pilot"):
-        mode_field.addItem(MODES[mode], mode)
-    dev_path = plain_label("")
-    dev_path.setObjectName("development_archive_path")
-    dev_start = QtWidgets.QPushButton("核对并启动")
-    dev_layout.addRow("运行模式", mode_field)
-    dev_layout.addRow("保存位置", dev_path)
-    dev_layout.addRow(dev_start)
-    layout.addWidget(development)
-    development.hide()
+    layout.addLayout(formal_layout)
 
     buttons = QtWidgets.QHBoxLayout()
     history = QtWidgets.QPushButton("查找场次")
@@ -148,6 +167,32 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     buttons.addWidget(devices)
     buttons.addStretch()
     layout.addLayout(buttons)
+
+    development_toggle = QtWidgets.QToolButton()
+    development_toggle.setObjectName("development_toggle")
+    development_toggle.setText("开发与验证")
+    development_toggle.setToolButtonStyle(
+        QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+    )
+    development_toggle.setArrowType(QtCore.Qt.ArrowType.RightArrow)
+    development_toggle.setCheckable(True)
+    layout.addWidget(development_toggle, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
+
+    development = QtWidgets.QWidget()
+    development.setObjectName("development_controls")
+    dev_layout = QtWidgets.QFormLayout(development)
+    dev_layout.setContentsMargins(16, 0, 0, 0)
+    quick_root = root / "quick"
+    dev_path = plain_label(str(quick_root))
+    dev_path.setObjectName("development_archive_path")
+    dev_start = QtWidgets.QPushButton("启动快跑")
+    dev_start.setAutoDefault(False)
+    dev_layout.addRow("测试编号", plain_label("自动生成"))
+    dev_layout.addRow("保存位置", dev_path)
+    dev_layout.addRow(dev_start)
+    layout.addWidget(development)
+    development.hide()
+
     notice = plain_label("")
     layout.addWidget(notice)
     latest = QtWidgets.QGroupBox("最近一场")
@@ -162,8 +207,25 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     latest_layout.addWidget(folder, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
     layout.addWidget(latest)
     latest.hide()
+    layout.addStretch()
     last_path = None
     displayed_code = displayed_plan = next_retest = None
+
+    def collection_mode():
+        return mode_tabs.tabData(mode_tabs.currentIndex())
+
+    def switch_collection():
+        nonlocal last_path
+        start.setText(
+            "开始预实验任务" if collection_mode() == "pilot" else "开始正式任务"
+        )
+        last_path = None
+        latest.hide()
+        notice.clear()
+        with QtCore.QSignalBlocker(code_field), QtCore.QSignalBlocker(direction_field):
+            code_field.clear()
+            direction_field.setCurrentIndex(0)
+        update_preview()
 
     def run_in_task_window(action, *args, **kwargs):
         dialog.setEnabled(False)
@@ -203,45 +265,56 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             ]
             if result.save_failed:
                 lines.append("结束时的保存失败。上方状态仅反映当前可读取的记录。")
-            if (
-                plan is None
-                and result.status == "completed"
-                and entry.snapshot == "current"
-            ):
-                code_field.clear()
-                direction_field.setCurrentIndex(0)
         if result.detail:
             lines.append(result.detail)
         result_label.setText("\n".join(lines))
         folder.setVisible(last_path is not None)
         latest.show()
         update_preview()
-        code_field.setFocus()
-        code_field.selectAll()
+        if plan is not None:
+            code_field.setFocus()
+            code_field.selectAll()
 
     def show_history():
-        browse_sessions(root, code_field.text().strip(), dialog)
+        browse_sessions(
+            root,
+            code_field.text().strip(),
+            dialog,
+            initial_mode="pilot" if collection_mode() == "pilot" else "",
+        )
         update_preview()
 
     def fit_content():
         # The default Qt minimum can clip labels after the dialog grows.
-        dialog.setMinimumHeight(dialog.sizeHint().height())
+        layout.activate()
+        height = layout.totalHeightForWidth(dialog.width())
+        if height < 0:
+            height = layout.sizeHint().height()
+        dialog.setMinimumHeight(height)
+        return height
 
     def set_development_visible(visible):
+        previous_height = fit_content()
+        previous_size = dialog.size()
+        development_toggle.setArrowType(
+            QtCore.Qt.ArrowType.DownArrow if visible else QtCore.Qt.ArrowType.RightArrow
+        )
         development.setVisible(visible)
-        QtCore.QTimer.singleShot(0, fit_content)
+        height = fit_content()
+        dialog.resize(
+            previous_size.width(),
+            previous_size.height() + height - previous_height,
+        )
 
     def update_preview():
         nonlocal displayed_code, displayed_plan, next_retest
-        mode = mode_field.currentData()
         try:
             code = participant_code(code_field.text())
         except ValueError:
             code = None
-        formal_path = root / "formal"
-        path.setText(str(formal_path / code if code else formal_path))
-        destination = root / mode if mode else root
-        dev_path.setText(str(destination / code if code and mode else destination))
+        mode = collection_mode()
+        collection_path = root / mode
+        path.setText(str(collection_path / code if code else collection_path))
         selected = plan_choice.currentData() if code == displayed_code else None
         displayed_code, displayed_plan, next_retest = code, None, None
         choices = []
@@ -251,9 +324,9 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             summary = "输入参与者编码后查看练习进度。"
         else:
             try:
-                participant = participant_progress(root, code)
+                participant = participant_progress(root, code, mode=mode)
             except OSError:
-                summary = "无法读取正式采集进度。请检查保存位置。"
+                summary = f"无法读取{MODES[mode]}进度。请检查保存位置。"
             else:
                 candidates = participant.plan_candidates()
                 next_retest = participant.next_retest_plan()
@@ -272,7 +345,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
                     sequence = "B" if performance_first(code, direction) else "A"
                     summary = (
                         f"第 {displayed_plan} 场 · 效能序列 {sequence}\n"
-                        f"{progress.summary(sequence=sequence)}"
+                        f"{progress.summary(sequence=sequence, start_label=start.text())}"
                     )
 
         with QtCore.QSignalBlocker(plan_choice):
@@ -297,7 +370,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             progress is not None
             and not progress.blocked_reason("main", sequence=sequence)
         )
-        QtCore.QTimer.singleShot(0, fit_content)
+        # Apply row visibility before the disclosure uses the dialog's size hint.
+        progress_layout.activate()
+        progress_widget.updateGeometry()
+        fit_content()
         return progress
 
     def selected_info():
@@ -331,8 +407,8 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         if retry in ("retry_main", "retry_prac3"):
             action, next_step = {
                 "retry_main": (
-                    "确认重跑正式任务",
-                    "该场次已确认进入过正式任务。确认重跑后将从首段重新开始。",
+                    "确认重跑任务",
+                    "该场次已确认进入过完整任务。确认重跑后将从首段重新开始。",
                 ),
                 "retry_prac3": (
                     "确认重做第三轮练习",
@@ -370,65 +446,36 @@ def run_operator_panel(root, *, start_session, check_devices, version):
 
     def run_formal_stage(info, plan, stage, *, retry=None, new_plan=False):
         notice.clear()
+        mode = collection_mode()
         result = run_in_task_window(
             start_session,
             info,
-            "formal",
+            mode,
             plan=plan,
             stage=stage,
             retry=retry,
             new_plan=new_plan,
         )
-        show_result(result, info["被试编号"], "formal", plan=plan, stage=stage)
+        show_result(result, info["被试编号"], mode, plan=plan, stage=stage)
 
-    def launch_development():
-        info = selected_info()
-        if info is None:
-            return
-        code = info["被试编号"]
-        mode = mode_field.currentData()
-        if not mode:
-            QtWidgets.QMessageBox.warning(
-                dialog, "请选择运行模式", "请选择预测试或快跑。"
-            )
-            mode_field.setFocus()
-            return
-        try:
-            previous = list_sessions(root, code)
-        except OSError as exc:
-            QtWidgets.QMessageBox.warning(dialog, "无法读取场次目录", str(exc))
-            return
-        direction = info["漂移方向"]
+    def launch_quick():
+        code = f"QA-{new_session_id()[:16].upper()}"
+        direction = direction_field.currentData()
+        info = {"被试编号": code, "漂移方向": direction}
         sequence = "B" if performance_first(code, direction) else "A"
-        summary = [
-            "窗口模式，12 个区段，仅供检查流程。"
-            if mode == "quick"
-            else "全屏模式，288 个正式区段。",
-            f"保存位置  {root / mode / code}",
-        ]
-        if previous:
-            summary.append(f"该编码已有 {len(previous)} 场。本次将创建新会话。")
-            for entry in previous[:4]:
-                label = MODES.get(entry.mode, "旧版")
-                status = STATUS.get(entry.status, "需核对")
-                summary.append(
-                    f"{entry.started_at or '时间未记录'}  {label}  {status}  {entry.completed} 段"
-                )
-            if len(previous) > 4:
-                summary.append("可在「查找场次」查看其余记录。")
         if confirm_launch(
             dialog,
             "确认启动",
-            f"{code} · {MODES[mode]} · 效能序列 {sequence}",
-            "\n".join(summary),
-            "确认重跑" if previous else "确认启动",
+            f"{code} · {MODES['quick']} · 效能序列 {sequence}",
+            f"窗口模式，12 个区段，仅供检查流程。\n保存位置  {quick_root / code}",
+            "确认启动",
         ):
-            result = run_in_task_window(start_session, info, mode)
-            show_result(result, code, mode)
+            result = run_in_task_window(start_session, info, "quick")
+            show_result(result, code, "quick")
 
     code_field.textChanged.connect(update_preview)
+    mode_tabs.currentChanged.connect(switch_collection)
     plan_choice.currentIndexChanged.connect(update_preview)
-    mode_field.currentIndexChanged.connect(update_preview)
     direction_field.currentIndexChanged.connect(update_preview)
     development_toggle.toggled.connect(set_development_visible)
     history.clicked.connect(show_history)
@@ -437,7 +484,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     start.clicked.connect(lambda: launch_formal())
     practice.clicked.connect(lambda: launch_formal(choose_stage=True))
     retest.clicked.connect(launch_retest)
-    dev_start.clicked.connect(launch_development)
+    dev_start.clicked.connect(launch_quick)
     code_field.setFocus()
     update_preview()
     dialog.exec()

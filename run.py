@@ -79,7 +79,14 @@ def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
 
 
 def start_session(
-    info, mode, archive_root, *, plan=None, stage=None, retry=None, new_plan=False
+    info,
+    mode,
+    archive_root,
+    *,
+    plan=None,
+    stage=None,
+    retry=None,
+    new_plan=False,
 ):
     """登记页的启动入口。在打开实验窗前重新检查存档与前置条件。"""
     if mode not in MODES:
@@ -87,11 +94,11 @@ def start_session(
     try:
         code = participant_code(info.get("被试编号", ""))
         info = {**info, "被试编号": code}
-        if mode != "formal":
+        if mode == "quick":
             return _start_registered(info, mode, archive_root)
         request = FormalRun(plan, stage)
-        with lock_formal_run(archive_root, code, request.plan):
-            participant = participant_progress(archive_root, code)
+        with lock_formal_run(archive_root, code, request.plan, mode=mode):
+            participant = participant_progress(archive_root, code, mode=mode)
             if new_plan and (
                 stage != "prac1" or participant.next_retest_plan() != plan
             ):
