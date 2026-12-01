@@ -35,6 +35,7 @@ from stroop_efficacy.session_data import (  # noqa: E402
     write_snapshot,
 )
 from ui import operator as operator_ui  # noqa: E402
+from ui.session_result import performance_lines  # noqa: E402
 
 
 CODE = "QA-SESSION-02"
@@ -619,28 +620,60 @@ def verify_snapshot_states(root):
             SYNTHETIC_ARCHIVE_OWNER, path.name
         ),
         "计划采集场次": 1,
-        "采集阶段": "prac1",
-        "第三轮练习完成": False,
-        "正式任务已确认": False,
+        "采集阶段": "main",
+        "第三轮练习完成": True,
+        "正式任务已确认": True,
+        "正式调度": {"来源序列": "A"},
         "会话开始时间": "2026-11-28T12:00:00+08:00",
     }
-    tables = [(name, []) for name in TABLE_FIELDS]
-    write_snapshot(path, tables, meta)
+
+    def tables(points):
+        return {
+            "trials.csv": [
+                dict(阶段="prac3", 作答状态="responded", 正确=1, 反应时=0.36),
+                dict(阶段="main", 作答状态="responded", 正确=1, 反应时=0.42),
+            ],
+            "intervals.csv": [
+                dict(阶段="prac3", 区段得分=90),
+                dict(阶段="main", 区段得分=points),
+                dict(阶段="main", 区段得分=0),
+                dict(阶段="main", 区段得分=""),
+            ],
+            "probes.csv": [],
+        }.items()
+
+    write_snapshot(path, tables(20), meta)
     write_snapshot(
         path,
-        tables,
+        tables(40),
         {**meta, "会话状态": "completed", "会话结束时间": "2026-11-28T12:30:00+08:00"},
     )
     current = archive.describe_session(path, code, "pilot")
     assert current.snapshot == "current" and current.status == "completed"
     assert current.version == "qa-code-version" and current.finished_at
+    assert current.summary is None  # History does not compute display metrics.
+    current = archive.describe_session(path, code, "pilot", include_summary=True)
+    lines = performance_lines(current, "main", completed=True)
+    assert any(
+        line.startswith("连续作答与来源反馈  正确率 100.0%（1/1）") for line in lines
+    )
+    assert any(line.startswith("任务作答  正确率 100.0%（1/1）") for line in lines)
+    assert "总积分  40 分 · 已结算区段 2" in lines
+    assert "已保存积分  40 分 · 已结算区段 2" in performance_lines(
+        current, "main", completed=False
+    )
     (path / "trials.csv").write_text("damaged", encoding="utf-8")
-    previous = archive.describe_session(path, code, "pilot")
+    previous = archive.describe_session(path, code, "pilot", include_summary=True)
     assert previous.snapshot == "previous" and previous.status == "recovery"
     assert not previous.finished_at and previous.version == current.version
+    lines = performance_lines(previous, "main", completed=True)
+    assert "下方指标来自上一份可恢复快照。" in lines
+    assert "已保存积分  20 分 · 已结算区段 2" in lines
+    assert not any(line.startswith("总积分") for line in lines)
     (path / ".previous.zip").unlink()
-    unreadable = archive.describe_session(path, code, "pilot")
+    unreadable = archive.describe_session(path, code, "pilot", include_summary=True)
     assert unreadable.snapshot == "unreadable" and not unreadable.version
+    assert not performance_lines(unreadable, "main", completed=True)
 
 
 def verify_formal_archive_warnings(root):
@@ -881,14 +914,21 @@ def verify_studio_dialogs(root):
     formal_launches = []
 
     def record_formal(
-        plan, stage, status, *, confirmed=False, code=formal_code, mode="formal"
+        plan,
+        stage,
+        status,
+        *,
+        confirmed=False,
+        code=formal_code,
+        mode="formal",
+        trials=(),
     ):
         owner = registry.require_registered_code(root, mode, code, prepare_archive=True)
         path = root / mode / code / archive.new_session_id(plan)
         path.mkdir(parents=True)
         write_snapshot(
             path,
-            [(name, []) for name in TABLE_FIELDS],
+            [(name, trials if name == "trials.csv" else []) for name in TABLE_FIELDS],
             {
                 "会话编号": path.name,
                 "被试编号": code,
@@ -940,7 +980,21 @@ def verify_studio_dialogs(root):
         stage = kwargs["stage"]
         status = "interrupted" if stage == "main" else "completed"
         path = record_formal(
-            kwargs["plan"], stage, status, code=info["被试编号"], mode=mode
+            kwargs["plan"],
+            stage,
+            status,
+            code=info["被试编号"],
+            mode=mode,
+            trials=[
+                dict(阶段=stage, 作答状态=response, 正确=correct, 反应时=rt)
+                for response, correct, rt in (
+                    ("responded", 1, 0.3),
+                    ("responded", 1, 0.5),
+                    ("responded", 0, 0.6),
+                    ("timeout", 0, ""),
+                    ("interrupted", "", ""),
+                )
+            ],
         )
         return launcher.SessionResult(status, path)
 
@@ -1139,6 +1193,11 @@ def verify_studio_dialogs(root):
                         action = "练习"
                     elif action == "formal_second":
                         assert "颜色与按键 · 已完成 1 次" in progress_text()
+                        assert (
+                            "颜色与按键  正确率 50.0%（2/4） · 错答 1 · 超时未答 1"
+                            " · 正确反应时中位数 400 ms" in result.text()
+                        )
+                        assert "完整区段数" not in result.text()
                         assert (
                             not formal_start.isEnabled() and not plan_choice.isVisible()
                         )

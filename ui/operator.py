@@ -18,6 +18,7 @@ from stroop_efficacy.registration import RegistrationError, require_registered_c
 from .common import confirm_action, open_folder, plain_label
 from .registration import request_registration
 from .session_browser import browse_sessions
+from .session_result import performance_lines
 
 
 class OperatorDialog(QtWidgets.QDialog):
@@ -255,13 +256,21 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         if last_path is None:
             lines.append("本场没有可校验的存档。")
         else:
-            entry = describe_session(last_path, code, mode)
+            entry = describe_session(
+                last_path, code, mode, include_summary=mode in STAGED_MODES
+            )
             lines += [
                 f"会话编号  {entry.session_id}",
-                f"完整区段数  {entry.completed}",
                 f"保存状态  {SNAPSHOT_STATUS[entry.snapshot]}",
-                f"保存位置  {last_path}",
             ]
+            if stage not in ("prac1", "prac2"):
+                lines.append(f"完整区段数  {entry.completed}")
+            lines += performance_lines(
+                entry,
+                stage,
+                completed=result.status == "completed" and not result.save_failed,
+            )
+            lines.append(f"保存位置  {last_path}")
             if result.save_failed:
                 lines.append("结束时的保存失败。上方状态仅反映当前可读取的记录。")
         if result.detail:

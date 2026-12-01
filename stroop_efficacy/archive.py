@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .session_data import read_session_snapshot
+from .session_data import read_verified_snapshot
+from .session_summary import SessionSummary, summarize_session
 
 MODES = {"formal": "正式采集", "pilot": "预实验", "quick": "快跑"}
 STAGED_MODES = ("formal", "pilot")
@@ -110,6 +111,7 @@ class ArchiveEntry:
     main_confirmed: bool = False
     verified_status: str = ""
     sequence: str = ""
+    summary: SessionSummary | None = None
 
 
 def _version_label(meta):
@@ -144,7 +146,7 @@ def _valid_formal_lifecycle(meta):
     return status != "completed"
 
 
-def describe_session(directory, code, mode):
+def describe_session(directory, code, mode, *, include_summary=False):
     directory_plan = _encoded_plan(directory.name) if mode in STAGED_MODES else None
     owner_tag = None
     if directory_plan is not None:
@@ -173,8 +175,10 @@ def describe_session(directory, code, mode):
             and _valid_formal_lifecycle(meta)
         )
 
-    meta, recovered = read_session_snapshot(directory, matches_meta=matches_archive)
-    meta = meta or {}
+    snapshot, recovered = read_verified_snapshot(
+        directory, matches_meta=matches_archive
+    )
+    meta, files = snapshot if snapshot is not None else ({}, {})
     status = meta.get("会话状态", "unverified")
     if not isinstance(status, str) or status not in STATUS:
         status = "unverified"
@@ -195,6 +199,7 @@ def describe_session(directory, code, mode):
         meta.get("正式任务已确认") is True,
         status,
         _sequence_label(meta),
+        summarize_session(files) if include_summary and snapshot is not None else None,
     )
 
 
