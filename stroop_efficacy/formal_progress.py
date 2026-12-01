@@ -46,6 +46,7 @@ class FormalProgress:
     completed: Counter = field(default_factory=Counter)
     attempted: set = field(default_factory=set)
     recovery_needed: bool = False
+    third_recovery_pending: bool = False
     main_recovery_pending: bool = False
     unreadable_plan: bool = False
     confirmed_sequences: set[str] = field(default_factory=set)
@@ -55,6 +56,10 @@ class FormalProgress:
             return "该计划场次有无法校验的存档。请先在「查找场次」核对。"
         if self.main_recovery_pending:
             return "任务存档只读到上一份快照，最新进度待核对。请在「查找场次」核对。"
+        if self.third_recovery_pending and not self.completed["prac3"]:
+            return (
+                "第三轮练习存档只读到上一份快照，最新进度待核对。请在「查找场次」核对。"
+            )
         return ""
 
     def blocked_reason(self, stage, *, sequence=None):
@@ -110,6 +115,8 @@ class FormalProgress:
             if not count:
                 if stage in ("prac1", "prac2") and "main" in self.attempted:
                     state = "完成次数待核对"
+                elif stage == "prac3" and self.third_recovery_pending:
+                    state = "完成状态待核对"
                 elif stage in self.attempted:
                     state = "有未完成记录"
             lines.append(f"{label} · {state}")
@@ -189,6 +196,8 @@ def participant_progress(root, code, *, mode="formal"):
             progress.recovery_needed = True
             if entry.stage == "main" and not main_completed:
                 progress.main_recovery_pending = True
+            elif entry.stage == "prac3" and not entry.third_completed:
+                progress.third_recovery_pending = True
         if entry.stage in PRACTICE_STAGES:
             progress.attempted.add(entry.stage)
             if entry.verified_status == "completed":

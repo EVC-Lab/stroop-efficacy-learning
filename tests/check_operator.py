@@ -509,6 +509,24 @@ def verify_formal_protocol(root, keyboard):
         assert progress().retry_action("prac3") is None
         assert "练习 3 已完成" in start("prac3").detail
 
+        third_meta = third.path / "meta.json"
+        saved_third_meta = third_meta.read_bytes()
+        third_meta.write_text("{", encoding="utf-8")
+        try:
+            recovered_third = archive.describe_session(third.path, code, "formal")
+            assert recovered_third.snapshot == "previous"
+            assert recovered_third.verified_status == "running"
+            assert "连续作答与来源反馈 · 完成状态待核对" in progress().summary()
+            with patch.object(launcher, "open_timed_keyboard") as keyboard:
+                for stage, retry in (("prac3", "retry_prac3"), ("main", None)):
+                    result = start(stage, retry=retry)
+                    assert result.status == "startup_failed"
+                    assert "第三轮练习存档" in result.detail
+                    assert "最新进度待核对" in result.detail
+                keyboard.assert_not_called()
+        finally:
+            third_meta.write_bytes(saved_third_meta)
+
         interrupt_at = "confirmation"
         before_main = start("main", direction="正向")
         assert before_main.status == "interrupted" and before_main.path != third.path
@@ -840,6 +858,21 @@ def verify_formal_archive_warnings(root):
             )
             assert result.status == "startup_failed" and "无法校验" in result.detail
             keyboard.assert_not_called()
+
+    for stage in ("prac1", "prac2"):
+        record(11, stage)
+    # An earlier ambiguous attempt cannot erase independently verified completion.
+    incomplete, incomplete_meta = record(11, "prac3", status="running")
+    write_snapshot(incomplete, tables, incomplete_meta)
+    (incomplete / "meta.json").write_text("{", encoding="utf-8")
+    complete, complete_meta = record(11, "prac3")
+    write_snapshot(complete, tables, complete_meta)
+    (complete / "meta.json").write_text("{", encoding="utf-8")
+    assert archive.describe_session(complete, code, "formal").snapshot == "previous"
+    recovered = progress(11)
+    assert recovered.recovery_needed and recovered.completed["prac3"] == 1
+    assert "练习 3 已完成" in recovered.blocked_reason("prac3")
+    assert not recovered.blocked_reason("main") and not recovered.archive_problem()
 
     unknown = subject / archive.new_session_id()
     unknown.mkdir()
