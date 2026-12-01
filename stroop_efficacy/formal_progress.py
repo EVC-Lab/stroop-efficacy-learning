@@ -78,8 +78,6 @@ class FormalProgress:
                 break
             if not self.completed[previous]:
                 return f"请先完成「{PRACTICE_BUTTON_LABELS[previous]}」。"
-        if stage == "prac3" and self.completed[stage]:
-            return f"本场次已完成「{PRACTICE_BUTTON_LABELS[stage]}」。"
         if stage == "main":
             return self.sequence_conflict(sequence)
         return ""
