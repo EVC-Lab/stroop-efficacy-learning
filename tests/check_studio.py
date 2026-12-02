@@ -435,6 +435,42 @@ class StudioBuildTests(unittest.TestCase):
                 studio.build("standalone-v1.2.3", "windows-x64", self.root / "output")
         self.assertFalse((self.root / "output").exists())
 
+    def test_build_rejects_package_directory_link_outside_output(self):
+        target = next(
+            (
+                tag
+                for tag, (system, arch) in studio.PLATFORM_TAGS.items()
+                if system == sys.platform and arch == "x64"
+            ),
+            None,
+        )
+        if target is None:
+            self.skipTest("No x64 build target for this platform")
+        output = self.root / "output"
+        outside = self.root / "outside"
+        output.mkdir()
+        outside.mkdir()
+        try:
+            (output / "package").symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest(f"Directory symlink privilege unavailable: {exc}")
+            raise
+        with (
+            patch.object(studio.platform, "machine", return_value="x86_64"),
+            patch.object(
+                studio, "build_info", return_value={"pyinstaller_version": "fixture"}
+            ),
+            patch.object(studio, "build_windows") as windows,
+            patch.object(studio, "build_macos") as macos,
+            patch.object(studio, "build_linux") as linux,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "发布文件目录超出"):
+                studio.build("standalone-v1.2.3", target, output)
+        for build in (windows, macos, linux):
+            build.assert_not_called()
+        self.assertEqual(list(outside.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

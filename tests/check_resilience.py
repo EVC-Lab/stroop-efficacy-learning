@@ -5,6 +5,7 @@ import json
 import os
 import random
 import sqlite3
+import subprocess
 import sys
 import unittest
 from contextlib import closing
@@ -75,6 +76,7 @@ class ResilienceTests(unittest.TestCase):
             database.execute(
                 "CREATE TABLE participants (person_id INTEGER PRIMARY KEY)"
             )
+        (directory / registration.REGISTRY_FILENAME).chmod(0o600)
         with self.assertRaisesRegex(registration.RegistrationError, "格式与本版不一致"):
             registration.get_registration(self.root, 1)
 
@@ -267,6 +269,22 @@ class ResilienceTests(unittest.TestCase):
                 with formal_progress.lock_formal_run(self.root, "S001", 1):
                     self.fail("Lock unexpectedly acquired")
         self.assertEqual(error.exception.errno, errno.EIO)
+
+    def test_formal_lock_blocks_other_process_until_released(self):
+        script = (
+            "import sys\n"
+            "from stroop_efficacy.formal_progress import lock_formal_run, StageUnavailable\n"
+            "try:\n"
+            "    with lock_formal_run(sys.argv[1], 'S001', 1):\n"
+            "        blocked = False\n"
+            "except StageUnavailable:\n"
+            "    blocked = True\n"
+            "assert blocked == (sys.argv[2] == 'blocked')\n"
+        )
+        command = [sys.executable, "-c", script, str(self.root)]
+        with formal_progress.lock_formal_run(self.root, "S001", 1):
+            subprocess.run([*command, "blocked"], check=True, timeout=30)
+        subprocess.run([*command, "available"], check=True, timeout=30)
 
 
 if __name__ == "__main__":

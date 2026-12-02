@@ -191,6 +191,36 @@ class PackageBuildTests(unittest.TestCase):
                     builder.build("1.2.3", "windows-x64", root=self.root)
                 self.assertFalse((self.root / "dist" / "package").exists())
 
+    def test_build_rejects_package_directory_link_outside_output(self):
+        target = next(
+            (
+                tag
+                for tag, (system, arch) in builder.PLATFORM_TAGS.items()
+                if system == sys.platform and arch == "x64"
+            ),
+            None,
+        )
+        if target is None:
+            self.skipTest("No x64 build target for this platform")
+        output = self.root / "output"
+        outside = self.root / "outside"
+        output.mkdir()
+        outside.mkdir()
+        try:
+            (output / "package").symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest(f"Directory symlink privilege unavailable: {exc}")
+            raise
+        with (
+            patch.object(builder.platform, "machine", return_value="x86_64"),
+            patch.object(builder, "build_info") as info,
+        ):
+            with self.assertRaisesRegex(ValueError, "发布文件目录超出"):
+                builder.build("1.2.3", target, root=self.root, output_root=output)
+        info.assert_not_called()
+        self.assertEqual(list(outside.iterdir()), [])
+
     def test_build_rejects_changed_symlink_targets_before_publishing(self):
         if sys.platform != "win32":
             self.skipTest("The CI coverage job exercises the Windows package format")
