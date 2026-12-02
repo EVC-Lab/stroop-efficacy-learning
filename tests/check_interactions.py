@@ -85,6 +85,38 @@ class ExperimentInteractionTests(unittest.TestCase):
         with patch.object(timed, "poll_keys", return_value=presses):
             self.assertEqual(timed.wait_for_ui_key(1.0, ["space"]), "escape")
 
+    def test_ui_ignores_press_before_screen_onset(self):
+        timed = timing.TimedInput(Mock())
+        early = SimpleNamespace(name="space", tDown=0.999)
+        on_time = SimpleNamespace(name="space", tDown=1.1)
+        with (
+            patch.object(timed, "poll_keys", side_effect=[[early], [on_time]]) as poll,
+            patch.object(timing.core, "wait") as wait,
+        ):
+            self.assertEqual(timed.wait_for_ui_key(1.0, ["space"]), "space")
+        self.assertEqual(poll.call_count, 2)
+        wait.assert_called_once()
+
+    def test_response_poll_overruns_cutoff_but_preserves_on_time_press(self):
+        for timestamp, expected in (
+            (1.999, ("d", 1.999, None)),
+            (2.0, ("", None, None)),
+        ):
+            with self.subTest(timestamp=timestamp):
+                timed = timing.TimedInput(Mock())
+                press = SimpleNamespace(name="d", tDown=timestamp)
+                clock = SimpleNamespace(getTime=Mock(side_effect=[1.997, 2.001, 2.001]))
+                with (
+                    patch.object(timing.psylog, "defaultClock", clock),
+                    patch.object(timed, "poll_keys", side_effect=[[], [press]]) as poll,
+                    patch.object(timing.core, "wait") as wait,
+                ):
+                    self.assertEqual(
+                        timed.wait_for_response(["d", "escape"], 1.0, 2.0), expected
+                    )
+                self.assertEqual(poll.call_count, 2)
+                wait.assert_not_called()
+
     def test_escape_poll_aborts_task(self):
         trial = SimpleNamespace(
             timed_input=SimpleNamespace(

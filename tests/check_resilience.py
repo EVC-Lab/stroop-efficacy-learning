@@ -22,6 +22,7 @@ from stroop_efficacy import (  # noqa: E402
     registration,
     runtime,
     session_data,
+    session_summary,
 )
 
 
@@ -206,6 +207,71 @@ class ResilienceTests(unittest.TestCase):
                 "formal",
                 directory / (archive.ARCHIVE_OWNER_PREFIX + "a" * 32),
             )
+
+    def test_registered_archive_rejects_malformed_owner_marker(self):
+        identity = registration.Identity("Synthetic", "其他", "2000-01-01")
+        code = registration.register_participant(
+            self.root, "formal", identity, reviewed=()
+        )
+        registration.require_registered_code(
+            self.root, "formal", code, prepare_archive=True
+        )
+        directory = self.root / "formal" / code
+        marker = next(directory.glob(f"{archive.ARCHIVE_OWNER_PREFIX}*"))
+        marker.rename(directory / f"{archive.ARCHIVE_OWNER_PREFIX}not-a-token")
+        with self.assertRaisesRegex(registration.RegistrationError, "归属标记无法校验"):
+            registration.require_registered_code(self.root, "formal", code)
+
+    def test_registered_archive_rejects_symlink_owner_marker(self):
+        identity = registration.Identity("Synthetic", "其他", "2000-01-01")
+        code = registration.register_participant(
+            self.root, "formal", identity, reviewed=()
+        )
+        registration.require_registered_code(
+            self.root, "formal", code, prepare_archive=True
+        )
+        directory = self.root / "formal" / code
+        marker = next(directory.glob(f"{archive.ARCHIVE_OWNER_PREFIX}*"))
+        target = self.root / "synthetic-marker-target"
+        target.touch()
+        marker.unlink()
+        try:
+            marker.symlink_to(target)
+        except OSError as exc:
+            if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest(f"Symlink privilege unavailable: {exc}")
+            raise
+        with self.assertRaisesRegex(registration.RegistrationError, "归属标记无法校验"):
+            registration.require_registered_code(self.root, "formal", code)
+        self.assertTrue(target.is_file())
+
+    def test_summary_excludes_invalid_rts_without_changing_accuracy(self):
+        trials = (
+            "阶段,作答状态,正确,反应时\n"
+            "main,responded,1,0.2\n"
+            "main,responded,1,0.4\n"
+            "main,responded,1,-0.5\n"
+            "main,responded,1,nan\n"
+            "main,responded,1,inf\n"
+            "main,responded,1,invalid\n"
+            "main,responded,0,0.3\n"
+            "main,timeout,0,\n"
+            "main,interrupted,,\n"
+        )
+        intervals = "阶段,区段得分\nmain,10\nmain,20\nmain,\nprac3,10\n"
+        result = session_summary.summarize_session(
+            {
+                "trials.csv": trials.encode("utf-8"),
+                "intervals.csv": intervals.encode("utf-8"),
+            }
+        )
+        stats = result.trials["main"]
+        self.assertEqual(
+            (stats.assessed, stats.correct, stats.incorrect, stats.unanswered),
+            (8, 6, 1, 1),
+        )
+        self.assertAlmostEqual(stats.median_correct_rt_ms, 300.0)
+        self.assertEqual((result.points, result.settled_intervals), (30.0, 2))
 
     def test_third_practice_rejects_invalid_interval_records(self):
         meta = {"运行参数": {"N_PRAC3": 2}, "第三轮练习完成": False}
