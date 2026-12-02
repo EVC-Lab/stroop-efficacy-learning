@@ -1,0 +1,287 @@
+"""Exercise Studio launcher validation and lightweight package construction."""
+
+import hashlib
+import json
+import os
+import plistlib
+import sys
+import tarfile
+import unittest
+import zipfile
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "packaging"))
+
+import build_studio as studio  # noqa: E402
+import launch_studio as launcher  # noqa: E402
+from stroop_efficacy import runtime, session_data  # noqa: E402
+
+
+class LauncherTests(unittest.TestCase):
+    def test_environment_validation_and_launch(self):
+        info = {
+            "package_kind": "studio",
+            "psychopy_version": "2026.2.5",
+            "target_platform": sys.platform,
+            "target_machine": "amd64",
+            "source_commit": "expected",
+        }
+        keyboard = SimpleNamespace(stop=unittest.mock.Mock())
+        run = SimpleNamespace(
+            open_timed_keyboard=unittest.mock.Mock(return_value=keyboard),
+            launch_experiment=unittest.mock.Mock(),
+        )
+        psychopy = SimpleNamespace(__version__="2026.2.5")
+        with (
+            patch.object(runtime, "bundled_build_info", return_value=info),
+            patch.object(
+                session_data, "code_version", return_value=("expected", "", {})
+            ),
+            patch.object(launcher.platform, "machine", return_value="x86_64"),
+            patch.object(sys, "version_info", (3, 11, 0)),
+            patch.dict(sys.modules, {"psychopy": psychopy, "run": run}),
+        ):
+            with patch.object(sys, "argv", ["launch_studio.py", "--check-environment"]):
+                launcher.launch()
+            keyboard.stop.assert_called_once()
+            run.launch_experiment.assert_not_called()
+            with patch.object(sys, "argv", ["launch_studio.py"]):
+                launcher.launch()
+            run.launch_experiment.assert_called_once()
+
+            psychopy.__version__ = "wrong"
+            with self.assertRaisesRegex(RuntimeError, "PsychoPy"):
+                launcher.launch()
+            psychopy.__version__ = info["psychopy_version"]
+            with patch.object(
+                session_data, "code_version", return_value=("modified", "", {})
+            ):
+                with self.assertRaisesRegex(RuntimeError, "实验代码"):
+                    launcher.launch()
+            with patch.object(launcher.platform, "machine", return_value="arm64"):
+                with self.assertRaisesRegex(RuntimeError, "Python 3.11"):
+                    launcher.launch()
+            with patch.object(sys, "version_info", (3, 12, 0)):
+                with self.assertRaisesRegex(RuntimeError, "Python 3.11"):
+                    launcher.launch()
+            with patch.object(runtime, "bundled_build_info", return_value=None):
+                with self.assertRaisesRegex(RuntimeError, "构建信息"):
+                    launcher.launch()
+
+
+class StudioBuildTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+
+    def test_download_digest_and_libfuse_notices(self):
+        data = b"fixture"
+        destination = self.root / "download"
+        digest = hashlib.sha256(data).hexdigest()
+        with patch.object(studio, "urlopen", return_value=BytesIO(data)):
+            studio.download_verified(destination, "https://example.invalid", digest)
+        self.assertEqual(destination.read_bytes(), data)
+        with patch.object(studio, "urlopen", return_value=BytesIO(data)):
+            with self.assertRaisesRegex(RuntimeError, "摘要"):
+                studio.download_verified(
+                    destination, "https://example.invalid", "0" * 64
+                )
+
+        with tarfile.open(self.root / "fuse-3.15.0.tar.xz", "w:xz") as archive:
+            for name in ("LGPL2.txt", "LICENSE", "AUTHORS"):
+                content = name.encode()
+                entry = tarfile.TarInfo(f"fuse-3.15.0/{name}")
+                entry.size = len(content)
+                archive.addfile(entry, BytesIO(content))
+        self.assertEqual(
+            dict(studio.libfuse_notices(self.root)),
+            {
+                f"libfuse-{name}": name.encode()
+                for name in ("LGPL2.txt", "LICENSE", "AUTHORS")
+            },
+        )
+
+    def test_platform_builders_prepare_payload(self):
+        payload = self.root / "payload"
+        payload.mkdir()
+        (payload / "run.py").write_text("fixture", encoding="utf-8")
+        work = self.root / "work"
+        work.mkdir()
+        artifact = self.root / "artifact"
+        with (
+            patch.object(studio.subprocess, "run") as command,
+            patch.dict(os.environ, {"WINDIR": str(self.root)}),
+        ):
+            studio.build_windows(payload, artifact, work)
+            with zipfile.ZipFile(work / "payload.zip") as archive:
+                self.assertEqual(archive.read("run.py"), b"fixture")
+            self.assertIn(f"/out:{artifact}", command.call_args.args[0])
+
+            studio.build_macos(payload, artifact, work, "1.2.3-rc.1")
+            contents = work / "disk-image" / f"{studio.APP_NAME}.app" / "Contents"
+            self.assertEqual((contents / "Resources" / "run.py").read_text(), "fixture")
+            self.assertEqual(
+                plistlib.loads((contents / "Info.plist").read_bytes())[
+                    "CFBundleVersion"
+                ],
+                "1.2.3",
+            )
+            self.assertNotIn(
+                b"\r\n", (contents / "MacOS" / studio.LAUNCHER_NAME).read_bytes()
+            )
+
+            def download(destination, _url, _digest):
+                destination.write_bytes(b"fixture")
+
+            with (
+                patch.object(studio, "download_verified", side_effect=download),
+                patch.object(
+                    studio,
+                    "libfuse_notices",
+                    return_value=[("libfuse-LICENSE", b"license")],
+                ),
+            ):
+                studio.build_linux(payload, artifact, work)
+            app = work / f"{studio.APP_NAME}.AppDir"
+            self.assertEqual((app / "payload" / "run.py").read_text(), "fixture")
+            self.assertEqual(
+                (app / studio.APPIMAGE_NOTICES / "libfuse-LICENSE").read_bytes(),
+                b"license",
+            )
+            self.assertEqual(command.call_args.kwargs["env"]["ARCH"], "x86_64")
+
+    def test_build_writes_checked_artifacts(self):
+        source = self.root / "source"
+        (source / "packaging").mkdir(parents=True)
+        (source / "stroop_efficacy").mkdir()
+        (source / "run.py").write_text("entry", encoding="utf-8")
+        (source / "stroop_efficacy" / "sample.py").write_text(
+            "module", encoding="utf-8"
+        )
+        (source / "packaging" / "launch_studio.py").write_text(
+            "launcher", encoding="utf-8"
+        )
+        (source / "LICENSE").write_text("license", encoding="utf-8")
+        info = {
+            "pyinstaller_version": "fixture",
+            "psychopy_version": "2026.2.5",
+            "module_sha256": {"stroop_efficacy/sample.py": "fixture"},
+        }
+        target = next(
+            tag
+            for tag, (system, arch) in studio.PLATFORM_TAGS.items()
+            if system == sys.platform and arch == "x64"
+        )
+
+        def fake_build(payload, artifact, _work, *args):
+            self.assertEqual((payload / "run.py").read_text(), "entry")
+            self.assertEqual((payload / "studio-version.txt").read_text(), "2026.2.5\n")
+            self.assertEqual(
+                json.loads((payload / "build-info.json").read_text(encoding="utf-8"))[
+                    "package_kind"
+                ],
+                "studio",
+            )
+            artifact.write_bytes(b"checked artifact")
+
+        with (
+            patch.object(studio, "ROOT", source),
+            patch.object(studio, "build_info", return_value=info),
+            patch.object(studio.platform, "machine", return_value="AMD64"),
+            patch.object(studio, "build_windows", side_effect=fake_build),
+            patch.object(studio, "build_macos", side_effect=fake_build),
+            patch.object(studio, "build_linux", side_effect=fake_build),
+            patch.object(
+                studio,
+                "check_artifact",
+                side_effect=lambda _artifact, metadata, _work: metadata,
+            ),
+        ):
+            artifact = studio.build("standalone-v1.2.3", target, self.root / "output")
+        digest = hashlib.sha256(b"checked artifact").hexdigest()
+        self.assertEqual(artifact.read_bytes(), b"checked artifact")
+        self.assertEqual(
+            artifact.with_name(artifact.name + ".sha256").read_text(),
+            f"{digest}  {artifact.name}\n",
+        )
+        proof = json.loads(
+            artifact.with_name(artifact.name + ".build.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(proof["sha256"], digest)
+        self.assertEqual(proof["build_info"]["package_kind"], "studio")
+        self.assertNotIn("pyinstaller_version", proof["build_info"])
+
+    def test_application_checks_missing_and_valid_environments(self):
+        info = {"psychopy_version": "2026.2.5"}
+        launcher_path = self.root / "launcher"
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            if command[1:3] == ["-m", "venv"]:
+                (Path(command[-1]) / "site-packages").mkdir(parents=True)
+                return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=1 if len(calls) == 1 else 0, stderr=b"")
+
+        with (
+            patch.object(
+                studio.subprocess,
+                "check_output",
+                return_value=json.dumps(info).encode(),
+            ),
+            patch.object(studio.subprocess, "run", side_effect=run),
+            patch.object(studio.sysconfig, "get_path", return_value="ci-site-packages"),
+        ):
+            self.assertEqual(
+                studio.check_application(launcher_path, info, self.root), info
+            )
+        pth = (
+            self.root
+            / "CI Studio 环境"
+            / "psychopy4"
+            / ".python"
+            / "2026.2.5"
+            / "site-packages"
+            / "ci-dependencies.pth"
+        )
+        self.assertEqual(pth.read_text(), "ci-site-packages\n")
+        self.assertEqual(
+            calls[-1], [str(launcher_path), "--check-environment", sys.executable]
+        )
+
+        with patch.object(studio.subprocess, "check_output", return_value=b"{}"):
+            with self.assertRaisesRegex(RuntimeError, "构建信息"):
+                studio.check_application(launcher_path, info, self.root)
+        with (
+            patch.object(
+                studio.subprocess,
+                "check_output",
+                return_value=json.dumps(info).encode(),
+            ),
+            patch.object(
+                studio.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "缺少默认环境"):
+                studio.check_application(launcher_path, info, self.root)
+
+    def test_rejects_wrong_build_platform(self):
+        with patch.object(
+            studio.platform, "machine", return_value="not-a-supported-arch"
+        ):
+            with self.assertRaisesRegex(RuntimeError, "构建环境"):
+                studio.build("standalone-v1.2.3", "windows-x64", self.root / "output")
+        self.assertFalse((self.root / "output").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
