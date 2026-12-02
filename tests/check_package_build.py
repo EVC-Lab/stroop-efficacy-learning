@@ -33,7 +33,7 @@ class PackageBuildTests(unittest.TestCase):
             patch.object(sys, "path", list(sys.path)),
             patch.object(session_data, "code_version", return_value=version) as code,
             patch.object(
-                builder.subprocess, "check_output", return_value=b""
+                builder.subprocess, "check_output", return_value=""
             ) as status,
             patch.object(builder.platform, "machine", return_value="AMD64"),
             patch.object(
@@ -43,18 +43,25 @@ class PackageBuildTests(unittest.TestCase):
             ),
         ):
             info = builder.build_info(self.root, "1.2.3")
-            code.assert_called_with(self.root / "run.py")
+            code.assert_called_with(self.root / "run.py", git_timeout=10)
             self.assertEqual(status.call_args.kwargs["cwd"], self.root)
             self.assertEqual(info["source_commit"], "abc123")
             self.assertEqual(info["module_sha256"], version[2])
             self.assertEqual(info["psychopy_version"], "psychopy-version")
-            status.return_value = b"?? untracked.py"
-            with self.assertRaisesRegex(RuntimeError, "干净"):
+            status.return_value = "?? untracked.py"
+            with self.assertRaisesRegex(
+                RuntimeError, r"工作区状态：\n\?\? untracked\.py"
+            ):
                 builder.build_info(self.root, "1.2.3")
-            status.return_value = b""
+            status.return_value = ""
             for commit in ("unknown", "abc123-dirty"):
                 code.return_value = (commit, *version[1:])
-                with self.assertRaisesRegex(RuntimeError, "干净"):
+                expected_error = (
+                    "无法读取 Git 提交"
+                    if commit == "unknown"
+                    else "源码文件已修改"
+                )
+                with self.assertRaisesRegex(RuntimeError, expected_error):
                     builder.build_info(self.root, "1.2.3")
 
     def test_smoke_test_validates_report_and_process_failure(self):

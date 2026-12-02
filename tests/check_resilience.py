@@ -189,10 +189,13 @@ class ResilienceTests(unittest.TestCase):
                 session_data.subprocess,
                 "check_output",
                 side_effect=["", "commit", " M run.py"],
-            ),
+            ) as git,
         ):
-            commit, _, _ = session_data.code_version(entrypoint)
+            commit, _, _ = session_data.code_version(entrypoint, git_timeout=10)
         self.assertEqual(commit, "commit-dirty")
+        self.assertEqual(
+            [call.kwargs["timeout"] for call in git.call_args_list], [10, 10, 10]
+        )
 
     def test_ambiguous_owner_marker_rejects_archive(self):
         directory = self.root / "formal" / "S001"

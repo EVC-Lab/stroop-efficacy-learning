@@ -68,12 +68,27 @@ def build_info(root, version):
     sys.path.insert(0, str(root))
     from stroop_efficacy.session_data import code_version
 
-    commit, entry_hash, module_hashes = code_version(root / "run.py")
+    commit, entry_hash, module_hashes = code_version(root / "run.py", git_timeout=10)
     dirty = subprocess.check_output(
-        ["git", "status", "--porcelain", "--untracked-files=normal"], cwd=root
+        ["git", "status", "--porcelain", "--untracked-files=normal"],
+        cwd=root,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if dirty or commit == "unknown" or commit.endswith("-dirty"):
-        raise RuntimeError("发布构建必须来自干净且可识别的 Git 提交。")
+        details = []
+        if commit == "unknown":
+            details.append("无法读取 Git 提交")
+        elif commit.endswith("-dirty"):
+            details.append(f"源码文件已修改：{commit}")
+        if dirty:
+            details.append(f"工作区状态：\n{dirty.rstrip()}")
+        detail_text = "\n".join(details)
+        raise RuntimeError(
+            "发布构建必须来自干净且可识别的 Git 提交。"
+            + (f"\n{detail_text}" if detail_text else "")
+        )
     return {
         "schema_version": 1,
         "bundle_version": version,
