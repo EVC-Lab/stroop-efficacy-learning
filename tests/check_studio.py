@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import plistlib
+import runpy
 import sys
 import tarfile
 import unittest
@@ -24,6 +25,15 @@ from stroop_efficacy import runtime, session_data  # noqa: E402
 
 
 class LauncherTests(unittest.TestCase):
+    def test_launcher_entrypoint_reports_environment_errors(self):
+        with patch.object(runtime, "bundled_build_info", return_value=None):
+            with self.assertRaises(SystemExit) as error:
+                runpy.run_path(
+                    str(ROOT / "packaging" / "launch_studio.py"), run_name="__main__"
+                )
+        self.assertIn("RuntimeError", str(error.exception))
+        self.assertIn("构建信息", str(error.exception))
+
     def test_environment_validation_and_launch(self):
         info = {
             "package_kind": "studio",
@@ -107,6 +117,57 @@ class StudioBuildTests(unittest.TestCase):
                 for name in ("LGPL2.txt", "LICENSE", "AUTHORS")
             },
         )
+
+    def test_build_cli_rejects_invalid_release_tag(self):
+        output = self.root / "output"
+        with patch.object(
+            sys,
+            "argv",
+            [
+                "build_studio.py",
+                "--tag",
+                "invalid",
+                "--platform-tag",
+                "windows-x64",
+                "--output-root",
+                str(output),
+            ],
+        ):
+            with self.assertRaisesRegex(ValueError, "发布标签"):
+                runpy.run_path(
+                    str(ROOT / "packaging" / "build_studio.py"), run_name="__main__"
+                )
+        self.assertFalse(output.exists())
+
+    def test_build_dispatches_supported_macos_and_linux_targets(self):
+        for system, tag in (("darwin", "macos-x64"), ("linux", "linux-x64")):
+            with self.subTest(system=system):
+                info = {
+                    "pyinstaller_version": "fixture",
+                    "psychopy_version": "2026.2.5",
+                    "module_sha256": {},
+                }
+
+                def build(_payload, artifact, _work, *_args):
+                    artifact.write_bytes(b"synthetic launcher")
+
+                with (
+                    patch.object(sys, "platform", system),
+                    patch.object(studio.platform, "machine", return_value="x86_64"),
+                    patch.object(studio, "build_info", return_value=info),
+                    patch.object(studio, "build_macos", side_effect=build) as mac,
+                    patch.object(studio, "build_linux", side_effect=build) as linux,
+                    patch.object(
+                        studio,
+                        "check_artifact",
+                        side_effect=lambda _artifact, metadata, _work: metadata,
+                    ),
+                ):
+                    artifact = studio.build(
+                        "standalone-v1.2.3", tag, self.root / system
+                    )
+                self.assertEqual(artifact.read_bytes(), b"synthetic launcher")
+                (mac if system == "darwin" else linux).assert_called_once()
 
     def test_platform_builders_prepare_payload(self):
         payload = self.root / "payload"
@@ -351,6 +412,20 @@ class StudioBuildTests(unittest.TestCase):
                 studio.check_artifact(artifact, {}, self.root)
         self.assertEqual(command.call_count, 2)
         self.assertEqual(command.call_args.args[0][:2], ["hdiutil", "detach"])
+
+    def test_linux_artifact_checks_notices_before_launcher(self):
+        artifact = self.root / "package.AppImage"
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.object(studio, "check_appimage_notices") as notices,
+            patch.object(
+                studio, "check_application", return_value={"verified": True}
+            ) as application,
+        ):
+            result = studio.check_artifact(artifact, {"verified": True}, self.root)
+        notices.assert_called_once_with(artifact, self.root)
+        application.assert_called_once_with(artifact, {"verified": True}, self.root)
+        self.assertEqual(result, {"verified": True})
 
     def test_rejects_wrong_build_platform(self):
         with patch.object(

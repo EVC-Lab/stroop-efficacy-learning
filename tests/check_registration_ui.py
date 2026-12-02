@@ -125,6 +125,66 @@ class RegistrationDialogTests(unittest.TestCase):
             self.root, "pilot", entered, reviewed=(existing,), selected=existing
         )
 
+    def test_declining_cross_mode_registration_does_not_issue_number(self):
+        identity = Identity("Synthetic", "其他", "2000-01-01")
+        existing = Registration(1, identity, "S001", None)
+
+        def interact(dialog):
+            self.fill_identity(dialog, identity)
+            self.button(dialog, "核对登记").click()
+            dialog.findChild(
+                QtWidgets.QListWidget, "registration_candidates"
+            ).setCurrentRow(0)
+            self.button(dialog, "使用所选登记").click()
+            register.assert_not_called()
+            self.assertTrue(dialog.isVisible())
+            self.button(dialog, "使用所选登记").click()
+
+        with (
+            patch.object(
+                registration_ui, "find_registrations", return_value=(existing,)
+            ),
+            patch.object(registration_ui, "confirm_action", side_effect=[False, True]),
+            patch.object(
+                registration_ui, "register_participant", return_value="P001"
+            ) as register,
+        ):
+            self.assertEqual(self.run_dialog(interact, mode="pilot"), ("P001", True))
+        register.assert_called_once()
+
+    def test_declining_cross_mode_correction_does_not_save(self):
+        identity = Identity("Synthetic", "其他", "2000-01-01")
+        existing = Registration(1, identity, "S001", None)
+        corrected = Identity("Synthetic corrected", "其他", "2000-01-01")
+
+        def interact(dialog):
+            self.fill_identity(dialog, identity)
+            self.button(dialog, "核对登记").click()
+            dialog.findChild(
+                QtWidgets.QListWidget, "registration_candidates"
+            ).setCurrentRow(0)
+            self.button(dialog, "更正资料").click()
+            self.fill_identity(dialog, corrected)
+            self.button(dialog, "保存更正").click()
+            correct.assert_not_called()
+            self.assertTrue(dialog.isVisible())
+            self.button(dialog, "保存更正").click()
+
+        with (
+            patch.object(
+                registration_ui, "find_registrations", return_value=(existing,)
+            ),
+            patch.object(registration_ui, "find_correction_matches", return_value=()),
+            patch.object(registration_ui, "confirm_action", side_effect=[False, True]),
+            patch.object(
+                registration_ui, "correct_registration", return_value="P001"
+            ) as correct,
+        ):
+            self.assertEqual(self.run_dialog(interact, mode="pilot"), ("P001", True))
+        correct.assert_called_once_with(
+            self.root, "pilot", existing, corrected, reviewed=()
+        )
+
     def test_registration_error_keeps_dialog_open(self):
         identity = Identity("Synthetic", "其他", "2000-01-01")
 
@@ -147,6 +207,70 @@ class RegistrationDialogTests(unittest.TestCase):
             ),
         ):
             self.assertIsNone(self.run_dialog(interact))
+
+    def test_existing_code_recheck_failure_is_shown(self):
+        record = Registration(
+            1, Identity("Synthetic", "其他", "2000-01-01"), "S001", None
+        )
+
+        def interact(dialog):
+            dialog.findChild(QtWidgets.QLineEdit, "registration_code_search").setText(
+                "S001"
+            )
+            self.button(dialog, "查找编号").click()
+            self.button(dialog, "使用所选登记").click()
+            self.assertTrue(dialog.isVisible())
+            self.assertIn(
+                "读取失败",
+                dialog.findChild(QtWidgets.QLabel, "registration_status").text(),
+            )
+
+        with patch.object(
+            registration_ui,
+            "get_registration_by_code",
+            side_effect=[record, RegistrationError("读取失败")],
+        ):
+            self.assertIsNone(self.run_dialog(interact))
+
+    def test_replacing_all_identity_fields_requires_confirmation(self):
+        original = Registration(
+            1, Identity("Synthetic", "其他", "2000-01-01"), "S001", None
+        )
+        corrected = Identity("Different synthetic", "男", "2001-02-02")
+
+        def interact(dialog):
+            dialog.findChild(QtWidgets.QLineEdit, "registration_code_search").setText(
+                "S001"
+            )
+            self.button(dialog, "查找编号").click()
+            self.button(dialog, "更正资料").click()
+            dialog.findChild(QtWidgets.QLineEdit, "registration_birthday").setText(
+                "invalid"
+            )
+            self.button(dialog, "保存更正").click()
+            self.assertIn(
+                "出生日期",
+                dialog.findChild(QtWidgets.QLabel, "registration_status").text(),
+            )
+            self.fill_identity(dialog, corrected)
+            self.button(dialog, "保存更正").click()
+            self.assertTrue(dialog.isVisible())
+            self.button(dialog, "保存更正").click()
+
+        with (
+            patch.object(
+                registration_ui, "get_registration_by_code", return_value=original
+            ),
+            patch.object(registration_ui, "find_correction_matches", return_value=()),
+            patch.object(registration_ui, "confirm_action", side_effect=[False, True]),
+            patch.object(
+                registration_ui, "correct_registration", return_value="S001"
+            ) as correct,
+        ):
+            self.assertEqual(self.run_dialog(interact), ("S001", False))
+        correct.assert_called_once_with(
+            self.root, "formal", original, corrected, reviewed=()
+        )
 
     def test_new_participant_with_possible_match_requires_confirmation(self):
         identity = Identity("Synthetic", "其他", "2000-01-01")

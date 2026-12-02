@@ -3,14 +3,15 @@
 import contextlib
 import hashlib
 import json
+import runpy
 import sys
 import unittest
 import zipfile
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
-from unittest.mock import patch
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -190,6 +191,38 @@ class PackageBuildTests(unittest.TestCase):
                     builder.build("1.2.3", "windows-x64", root=self.root)
                 self.assertFalse((self.root / "dist" / "package").exists())
 
+    def test_build_rejects_changed_symlink_targets_before_publishing(self):
+        if sys.platform != "win32":
+            self.skipTest("The CI coverage job exercises the Windows package format")
+        source = self.root / "source"
+        (source / "packaging").mkdir(parents=True)
+        (source / "packaging" / "standalone-README.txt").write_text(
+            "version {{VERSION}}", encoding="utf-8"
+        )
+        (source / "LICENSE").write_text("license", encoding="utf-8")
+        output = self.root / "output"
+
+        def pyinstaller(_root, _work, dist, _info_path):
+            executable = builder.executable_path(dist)
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b"synthetic executable")
+
+        with (
+            patch.object(builder.platform, "machine", return_value="AMD64"),
+            patch.object(builder, "build_info", return_value={}),
+            patch.object(builder, "run_pyinstaller", side_effect=pyinstaller),
+            patch.object(builder, "smoke_test", return_value={"status": "ok"}) as smoke,
+            patch.object(
+                builder,
+                "symlink_targets",
+                side_effect=[{Path("link"): Path("original")}, {}],
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "符号链接不一致"):
+                builder.build("1.2.3", "windows-x64", root=source, output_root=output)
+        smoke.assert_called_once()
+        self.assertFalse((output / "package").exists())
+
     def test_cli_validates_version_and_platform(self):
         for arguments in (
             ["--tag", "standalone-v1.2.3", "--validate-tag"],
@@ -229,6 +262,42 @@ class PackageBuildTests(unittest.TestCase):
         ):
             builder.main()
         build.assert_called_once_with("1.2.3", "windows-x64", output_root=None)
+
+    def test_pyinstaller_receives_required_runtime_dependencies(self):
+        pyinstaller = ModuleType("PyInstaller")
+        pyinstaller.__path__ = []
+        main = ModuleType("PyInstaller.__main__")
+        main.run = Mock()
+        pyinstaller.__main__ = main
+        with patch.dict(
+            sys.modules, {"PyInstaller": pyinstaller, "PyInstaller.__main__": main}
+        ):
+            builder.run_pyinstaller(
+                self.root,
+                self.root / "work",
+                self.root / "dist",
+                self.root / "build-info.json",
+            )
+        arguments = main.run.call_args.args[0]
+        self.assertIn(str(self.root / "run.py"), arguments)
+        self.assertIn("psychopy", arguments)
+        self.assertIn("psychtoolbox", arguments)
+        self.assertEqual(arguments.count("--collect-all"), 2)
+        self.assertIn("--windowed", arguments)
+
+    def test_cli_entrypoint_validates_tag_without_building(self):
+        with (
+            patch.object(
+                sys,
+                "argv",
+                ["build_standalone.py", "--tag", "standalone-v1.2.3", "--validate-tag"],
+            ),
+            contextlib.redirect_stdout(StringIO()) as output,
+        ):
+            runpy.run_path(
+                str(ROOT / "packaging" / "build_standalone.py"), run_name="__main__"
+            )
+        self.assertEqual(output.getvalue().strip(), "1.2.3")
 
 
 if __name__ == "__main__":

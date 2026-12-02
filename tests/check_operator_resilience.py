@@ -1,0 +1,326 @@
+"""Verify operator-facing failure handling and restart decisions."""
+
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from PyQt6 import QtCore, QtWidgets
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from stroop_efficacy.registration import RegistrationError  # noqa: E402
+from ui import common, operator, session_browser, session_result  # noqa: E402
+
+
+class OperatorResilienceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    @staticmethod
+    def button(dialog, text):
+        return next(
+            button
+            for button in dialog.findChildren(QtWidgets.QPushButton)
+            if button.text() == text
+        )
+
+    def run_panel(self, action, *, start_session=None, check_devices=None):
+        errors = []
+
+        def drive():
+            dialog = self.app.activeModalWidget()
+            try:
+                action(dialog)
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                dialog.accept()
+
+        QtCore.QTimer.singleShot(0, drive)
+        operator.run_operator_panel(
+            self.root,
+            start_session=start_session or Mock(),
+            check_devices=check_devices or Mock(),
+            version="synthetic",
+        )
+        if errors:
+            raise errors[0]
+
+    def test_device_failure_is_visible_after_window_restoration(self):
+        def interact(dialog):
+            self.button(dialog, "设备检查").click()
+            self.assertTrue(dialog.isEnabled())
+            self.assertTrue(
+                any(
+                    "设备检查未能完成" in label.text()
+                    for label in dialog.findChildren(QtWidgets.QLabel)
+                )
+            )
+
+        self.run_panel(
+            interact, check_devices=Mock(side_effect=RuntimeError("test device error"))
+        )
+
+    def test_registry_read_failure_blocks_launch(self):
+        start = Mock()
+
+        def interact(dialog):
+            self.button(dialog, "登记参与者").click()
+            self.assertTrue(
+                any(
+                    "登记不可用" in label.text()
+                    for label in dialog.findChildren(QtWidgets.QLabel)
+                )
+            )
+            self.assertFalse(self.button(dialog, "开始正式任务").isEnabled())
+
+        with (
+            patch.object(
+                operator, "request_registration", return_value=("S001", False)
+            ),
+            patch.object(
+                operator,
+                "require_registered_code",
+                side_effect=RegistrationError("登记不可用"),
+            ),
+        ):
+            self.run_panel(interact, start_session=start)
+        start.assert_not_called()
+
+    def test_progress_read_failure_blocks_launch(self):
+        def interact(dialog):
+            self.button(dialog, "登记参与者").click()
+            self.assertTrue(
+                any(
+                    "无法读取正式采集进度" in label.text()
+                    for label in dialog.findChildren(QtWidgets.QLabel)
+                )
+            )
+            self.assertFalse(self.button(dialog, "开始正式任务").isEnabled())
+
+        with (
+            patch.object(
+                operator, "request_registration", return_value=("S001", False)
+            ),
+            patch.object(operator, "require_registered_code"),
+            patch.object(
+                operator, "participant_progress", side_effect=OSError("cannot read")
+            ),
+        ):
+            self.run_panel(interact)
+
+    def test_stale_retest_plan_is_not_started(self):
+        progress = SimpleNamespace(
+            blocked_reason=lambda *_args, **_kwargs: "",
+            summary=lambda **_kwargs: "已完成",
+        )
+        participant = SimpleNamespace(
+            plan_candidates=lambda: [1],
+            next_retest_plan=Mock(side_effect=[2, None]),
+            for_plan=lambda _plan: progress,
+        )
+        start = Mock()
+
+        def interact(dialog):
+            self.button(dialog, "登记参与者").click()
+            self.button(dialog, "安排复测").click()
+            self.assertTrue(
+                any(
+                    "场次进度已更新" in label.text()
+                    for label in dialog.findChildren(QtWidgets.QLabel)
+                )
+            )
+
+        with (
+            patch.object(
+                operator, "request_registration", return_value=("S001", False)
+            ),
+            patch.object(operator, "require_registered_code"),
+            patch.object(operator, "participant_progress", return_value=participant),
+        ):
+            self.run_panel(interact, start_session=start)
+        start.assert_not_called()
+
+    def test_changed_plan_between_preview_and_launch_is_rejected(self):
+        progress = SimpleNamespace(
+            blocked_reason=lambda *_args, **_kwargs: "",
+            summary=lambda **_kwargs: "可开始",
+        )
+
+        def participant(plan):
+            return SimpleNamespace(
+                plan_candidates=lambda: [plan],
+                next_retest_plan=lambda: None,
+                for_plan=lambda _plan: progress,
+            )
+
+        start = Mock()
+
+        def interact(dialog):
+            self.button(dialog, "登记参与者").click()
+            self.button(dialog, "开始正式任务").click()
+            self.assertTrue(
+                any(
+                    "场次进度已更新" in label.text()
+                    for label in dialog.findChildren(QtWidgets.QLabel)
+                )
+            )
+
+        with (
+            patch.object(
+                operator, "request_registration", return_value=("S001", False)
+            ),
+            patch.object(operator, "require_registered_code"),
+            patch.object(
+                operator,
+                "participant_progress",
+                side_effect=[participant(1), participant(2)],
+            ),
+        ):
+            self.run_panel(interact, start_session=start)
+        start.assert_not_called()
+
+    def test_blocked_stage_and_cancelled_practice_are_not_started(self):
+        main_checks = []
+
+        def blocked(stage, **_kwargs):
+            if stage == "main":
+                main_checks.append(stage)
+                return "先核对进度" if len(main_checks) >= 3 else ""
+            return ""
+
+        progress = SimpleNamespace(
+            blocked_reason=blocked, summary=lambda **_kwargs: "可开始"
+        )
+        participant = SimpleNamespace(
+            plan_candidates=lambda: [1],
+            next_retest_plan=lambda: None,
+            for_plan=lambda _plan: progress,
+        )
+        start = Mock()
+
+        def interact(dialog):
+            self.button(dialog, "登记参与者").click()
+            self.button(dialog, "练习").click()
+            self.button(dialog, "开始正式任务").click()
+
+        with (
+            patch.object(
+                operator, "request_registration", return_value=("S001", False)
+            ),
+            patch.object(operator, "require_registered_code"),
+            patch.object(operator, "participant_progress", return_value=participant),
+            patch.object(operator, "choose_practice", return_value=None),
+            patch.object(operator.QtWidgets.QMessageBox, "warning") as warning,
+        ):
+            self.run_panel(interact, start_session=start)
+        start.assert_not_called()
+        warning.assert_called_once()
+
+    def test_retry_requires_explicit_confirmation(self):
+        progress = SimpleNamespace(
+            blocked_reason=lambda *_args, **_kwargs: "",
+            has_unfinished_attempt=lambda stage: stage == "main",
+            summary=lambda **_kwargs: "可重跑",
+        )
+        participant = SimpleNamespace(
+            plan_candidates=lambda: [1],
+            next_retest_plan=lambda: None,
+            for_plan=lambda _plan: progress,
+        )
+        result = SimpleNamespace(
+            status="interrupted", path=None, detail="", save_failed=False
+        )
+        start = Mock(return_value=result)
+
+        def interact(dialog):
+            self.button(dialog, "登记参与者").click()
+            self.button(dialog, "开始正式任务").click()
+            start.assert_not_called()
+            self.button(dialog, "开始正式任务").click()
+
+        with (
+            patch.object(
+                operator, "request_registration", return_value=("S001", False)
+            ),
+            patch.object(operator, "require_registered_code"),
+            patch.object(operator, "participant_progress", return_value=participant),
+            patch.object(operator, "confirm_action", side_effect=[False, True]),
+        ):
+            self.run_panel(interact, start_session=start)
+        self.assertEqual(start.call_args.kwargs["retry"], "retry_main")
+        self.assertEqual(start.call_args.kwargs["stage"], "main")
+
+    def test_save_failure_warning_is_shown_for_quick_run(self):
+        result = SimpleNamespace(
+            status="error", path=self.root / "archive", detail="", save_failed=True
+        )
+        entry = SimpleNamespace(
+            session_id="synthetic", snapshot="current", completed=0, summary=None
+        )
+
+        def interact(dialog):
+            dialog.findChild(QtWidgets.QToolButton, "development_toggle").click()
+            self.button(dialog, "启动快跑").click()
+            label = dialog.findChild(QtWidgets.QLabel, "session_result")
+            self.assertIn("结束时的保存失败", label.text())
+
+        with (
+            patch.object(operator, "confirm_action", return_value=True),
+            patch.object(operator, "describe_session", return_value=entry),
+        ):
+            self.run_panel(interact, start_session=Mock(return_value=result))
+
+    def test_open_folder_failure_warns_operator(self):
+        with (
+            patch.object(common.QtGui.QDesktopServices, "openUrl", return_value=False),
+            patch.object(common.QtWidgets.QMessageBox, "warning") as warning,
+        ):
+            common.open_folder(self.root, None)
+        warning.assert_called_once()
+        self.assertEqual(warning.call_args.args[1], "无法打开目录")
+
+    def test_browser_reports_directory_read_failure(self):
+        errors = []
+
+        def dismiss():
+            dialog = self.app.activeModalWidget()
+            try:
+                self.assertEqual(dialog.windowTitle(), "查找场次")
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                dialog.accept()
+
+        QtCore.QTimer.singleShot(0, dismiss)
+        with (
+            patch.object(
+                session_browser, "list_sessions", side_effect=OSError("cannot read")
+            ),
+            patch.object(session_browser.QtWidgets.QMessageBox, "warning") as warning,
+        ):
+            session_browser.browse_sessions(self.root, "", None)
+        if errors:
+            raise errors[0]
+        self.assertIn("cannot read", warning.call_args.args[2])
+
+    def test_summary_reports_no_assessable_responses(self):
+        stats = SimpleNamespace(assessed=0)
+        summary = SimpleNamespace(trials={"main": stats}, points=None)
+        entry = SimpleNamespace(summary=summary, snapshot="current")
+        self.assertEqual(
+            session_result.performance_lines(entry, "main", completed=False),
+            ["任务作答  暂无可评估作答"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -60,6 +60,9 @@ jobs:
       - name: Verify standalone build and smoke checks
         run: python -m coverage run --append tests/check_package_build.py
 
+      - name: Verify release publisher safeguards
+        run: python -m coverage run --append tests/check_publisher.py
+
       - name: Verify Studio launcher and package construction
         run: python -m coverage run --append tests/check_studio.py
 
@@ -69,10 +72,18 @@ jobs:
       - name: Verify practice and probe interactions
         run: python -m coverage run --append tests/check_interactions.py
 
+      - name: Verify archive and runtime failure handling
+        run: python -m coverage run --append tests/check_resilience.py
+
       - name: Verify registration decisions
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m coverage run --append tests/check_registration_ui.py
+
+      - name: Verify operator failure handling
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m coverage run --append tests/check_operator_resilience.py
 
       - name: Verify operator window and session archive
         env:

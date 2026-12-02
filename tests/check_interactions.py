@@ -1,16 +1,181 @@
 """Verify practice feedback and subjective probe input with virtual devices."""
 
+import runpy
 import sys
+import random
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from stroop_efficacy import experiment  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from stroop_efficacy import design, experiment, timing  # noqa: E402
+from stroop_efficacy.formal_progress import FormalRun  # noqa: E402
 
 
 class ExperimentInteractionTests(unittest.TestCase):
+    def test_invalid_experiment_setup_is_rejected_before_window_creation(self):
+        cases = (
+            ("invalid", None, "运行模式"),
+            ("formal", None, "场次和阶段"),
+            ("formal", FormalRun(1, "main"), "归档归属"),
+        )
+        for mode, formal_run, message in cases:
+            with self.subTest(mode=mode, formal_run=formal_run):
+                with self.assertRaisesRegex(ValueError, message):
+                    experiment.StroopEfficacyExp(
+                        {}, entrypoint=ROOT / "run.py", mode=mode, formal_run=formal_run
+                    )
+
+    def test_initialization_failure_releases_owned_keyboard_and_window(self):
+        from stroop_efficacy import runtime
+
+        keyboard, window = Mock(), Mock()
+        with (
+            patch.object(runtime, "bundled_build_info", return_value=None),
+            patch.object(
+                experiment, "code_version", return_value=("commit", "hash", {})
+            ),
+            patch.object(experiment, "open_timed_keyboard", return_value=keyboard),
+            patch.object(experiment, "open_task_window", return_value=window),
+            patch.object(
+                experiment.StroopEfficacyExp,
+                "_initialize_window",
+                side_effect=RuntimeError("display failed"),
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "display failed"):
+                experiment.StroopEfficacyExp(
+                    {"被试编号": "QA-01"}, entrypoint=ROOT / "run.py", mode="quick"
+                )
+        keyboard.stop.assert_called_once()
+        window.close.assert_called_once()
+
+    def test_experiment_import_uses_hardware_mouse_if_old_api_is_missing(self):
+        import psychopy
+        import psychopy.hardware
+
+        mouse = SimpleNamespace(Mouse=Mock())
+        with (
+            patch.object(psychopy, "event", SimpleNamespace()),
+            patch.object(psychopy.hardware, "mouse", mouse, create=True),
+        ):
+            module = runpy.run_module(
+                "stroop_efficacy.experiment",
+                run_name="stroop_efficacy._mouse_fallback_test",
+            )
+        self.assertIs(module["MouseClass"], mouse.Mouse)
+
+    def test_mouse_api_fallback_when_old_interface_fails(self):
+        mouse = SimpleNamespace(
+            getPressed=Mock(side_effect=RuntimeError("unavailable")),
+            getLeftButtonPressed=Mock(return_value=True),
+        )
+        self.assertTrue(experiment.mouse_left_pressed(mouse))
+        mouse.getLeftButtonPressed.assert_called_once()
+        self.assertFalse(experiment.mouse_left_pressed(SimpleNamespace()))
+
+    def test_ui_escape_has_priority_over_other_keys(self):
+        timed = timing.TimedInput(Mock())
+        presses = [
+            SimpleNamespace(name="space", tDown=1.1),
+            SimpleNamespace(name="escape", tDown=1.2),
+        ]
+        with patch.object(timed, "poll_keys", return_value=presses):
+            self.assertEqual(timed.wait_for_ui_key(1.0, ["space"]), "escape")
+
+    def test_escape_poll_aborts_task(self):
+        trial = SimpleNamespace(
+            timed_input=SimpleNamespace(
+                poll_keys=Mock(return_value=[SimpleNamespace(name="escape")])
+            ),
+            abort=Mock(),
+        )
+        experiment.StroopEfficacyExp.check_escape(trial)
+        trial.abort.assert_called_once()
+
+    def test_practice_legend_draws_both_scoring_sources(self):
+        icons = Mock()
+        trial = SimpleNamespace(
+            win=Mock(), settings={"FONT": "synthetic"}, feedback_icons=icons
+        )
+        with patch.object(experiment.visual, "TextStim") as text:
+            experiment.StroopEfficacyExp._draw_feedback_legend(trial)
+        self.assertEqual(
+            icons.draw.call_args_list,
+            [
+                unittest.mock.call("performance", center=(-0.24, -0.12)),
+                unittest.mock.call("random", center=(0.24, -0.12)),
+            ],
+        )
+        self.assertEqual(
+            [call.args[1] for call in text.call_args_list],
+            ["按表现计分", "随机计分", "按空格开始。"],
+        )
+
+    def test_instruction_screen_draws_extra_and_escape_interrupts(self):
+        trial = SimpleNamespace(
+            win=SimpleNamespace(flip=Mock(return_value=10.0)),
+            settings={"FONT": "synthetic"},
+            _clear_response_buffer=Mock(),
+            timed_input=SimpleNamespace(wait_for_ui_key=Mock(return_value="escape")),
+            abort=Mock(side_effect=experiment.SessionInterrupted),
+        )
+        draw_extra = Mock()
+        with (
+            patch.object(experiment.visual, "TextStim"),
+            self.assertRaises(experiment.SessionInterrupted),
+        ):
+            experiment.StroopEfficacyExp.wait_space(
+                trial, "instructions", draw_extra=draw_extra
+            )
+        draw_extra.assert_called_once()
+        trial.timed_input.wait_for_ui_key.assert_called_once_with(10.0, ("space",))
+
+    def test_studio_session_metadata_records_actual_environment(self):
+        import psychopy
+        import psychtoolbox
+
+        settings = design.run_settings("quick")
+        trial = SimpleNamespace(
+            outdir=ROOT / "synthetic-output",
+            formal_run=None,
+            rows_trials=[],
+            rows_intervals=[],
+            rows_probes=[],
+            session_status="running",
+            settings=settings,
+            build_info={"package_kind": "studio", "bundle_version": "1.2.3"},
+            session_id="session",
+            subj="QA-01",
+            mode="quick",
+            started_at="start",
+            finished_at="",
+            assignment="auto",
+            group="A",
+            total_score=0,
+            yoke=SimpleNamespace(mean=lambda: 0),
+            main_schedule=design.make_main_schedule(False, random.Random(1), settings),
+            code_commit="commit",
+            script_hash="hash",
+            module_hashes={},
+            timed_input=SimpleNamespace(
+                keyboard=SimpleNamespace(getBackend=lambda: "ptb")
+            ),
+            refresh_hz=60.0,
+            frame_period=1 / 60,
+        )
+        with patch.object(experiment, "write_snapshot") as write:
+            experiment.StroopEfficacyExp.save(trial)
+        metadata = write.call_args.args[2]
+        self.assertEqual(metadata["运行形态"], "studio")
+        self.assertEqual(metadata["运行环境"]["psychopy"], psychopy.__version__)
+        self.assertEqual(
+            metadata["运行环境"]["psychtoolbox"],
+            getattr(psychtoolbox, "__version__", "unknown"),
+        )
+
     def practice(self, response, word="红"):
         trial = SimpleNamespace(
             settings={"PRAC_TIMEOUT": 2.0, "KEYS": {"red": "d"}, "WORD": {"red": "红"}},
