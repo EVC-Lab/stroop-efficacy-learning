@@ -274,6 +274,84 @@ class StudioBuildTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "缺少默认环境"):
                 studio.check_application(launcher_path, info, self.root)
 
+    def test_application_rejects_failed_configured_environment(self):
+        info = {"psychopy_version": "2026.2.5"}
+
+        def run(command, **_kwargs):
+            if command[1:3] == ["-m", "venv"]:
+                (Path(command[-1]) / "site-packages").mkdir(parents=True)
+                return SimpleNamespace(returncode=0)
+            if len(command) == 2:
+                return SimpleNamespace(returncode=1, stderr=b"")
+            return SimpleNamespace(returncode=1, stderr=b"invalid interpreter")
+
+        # Fail only the explicitly selected interpreter, after the default succeeds.
+        def run_with_failure(command, **kwargs):
+            if command[1:] == ["--check-environment"]:
+                run_with_failure.calls += 1
+                return SimpleNamespace(
+                    returncode=1 if run_with_failure.calls == 1 else 0, stderr=b""
+                )
+            return run(command, **kwargs)
+
+        run_with_failure.calls = 0
+        with (
+            patch.object(
+                studio.subprocess,
+                "check_output",
+                return_value=json.dumps(info).encode(),
+            ),
+            patch.object(studio.subprocess, "run", side_effect=run_with_failure),
+            patch.object(studio.sysconfig, "get_path", return_value="ci-site-packages"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "invalid interpreter"):
+                studio.check_application(self.root / "launcher", info, self.root)
+
+    def test_appimage_notice_integrity(self):
+        notices = self.root / "squashfs-root" / studio.APPIMAGE_NOTICES
+        notices.mkdir(parents=True)
+        source = notices / "source.tar"
+        source.write_bytes(b"source")
+        notice = notices / "libfuse-LICENSE"
+        notice.write_bytes(b"license")
+        sources = {
+            "source.tar": (
+                "https://example.invalid",
+                hashlib.sha256(b"source").hexdigest(),
+            )
+        }
+        with (
+            patch.object(studio, "APPIMAGE_SOURCES", sources),
+            patch.object(
+                studio,
+                "libfuse_notices",
+                return_value=[("libfuse-LICENSE", b"license")],
+            ),
+            patch.object(studio.subprocess, "run"),
+        ):
+            studio.check_appimage_notices(self.root / "package.AppImage", self.root)
+            source.write_bytes(b"modified")
+            with self.assertRaisesRegex(RuntimeError, "源码摘要"):
+                studio.check_appimage_notices(self.root / "package.AppImage", self.root)
+            source.write_bytes(b"source")
+            notice.write_bytes(b"modified")
+            with self.assertRaisesRegex(RuntimeError, "许可文件"):
+                studio.check_appimage_notices(self.root / "package.AppImage", self.root)
+
+    def test_macos_disk_image_is_detached_after_failure(self):
+        artifact = self.root / "package.dmg"
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch.object(studio.subprocess, "run") as command,
+            patch.object(
+                studio, "check_application", side_effect=RuntimeError("invalid package")
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "invalid package"):
+                studio.check_artifact(artifact, {}, self.root)
+        self.assertEqual(command.call_count, 2)
+        self.assertEqual(command.call_args.args[0][:2], ["hdiutil", "detach"])
+
     def test_rejects_wrong_build_platform(self):
         with patch.object(
             studio.platform, "machine", return_value="not-a-supported-arch"

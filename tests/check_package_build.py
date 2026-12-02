@@ -1,0 +1,235 @@
+"""Verify standalone build metadata, smoke checks, and package assembly."""
+
+import contextlib
+import hashlib
+import json
+import sys
+import unittest
+import zipfile
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "packaging"))
+
+import build_standalone as builder  # noqa: E402
+from stroop_efficacy import session_data  # noqa: E402
+
+
+class PackageBuildTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+
+    def test_build_info_rejects_dirty_or_unknown_source(self):
+        version = ("abc123", "entry-hash", {"module.py": "module-hash"})
+        with (
+            patch.object(sys, "path", list(sys.path)),
+            patch.object(session_data, "code_version", return_value=version) as code,
+            patch.object(
+                builder.subprocess, "check_output", return_value=b""
+            ) as status,
+            patch.object(builder.platform, "machine", return_value="AMD64"),
+            patch.object(
+                builder.importlib.metadata,
+                "version",
+                side_effect=lambda name: name + "-version",
+            ),
+        ):
+            info = builder.build_info(self.root, "1.2.3")
+            code.assert_called_with(self.root / "run.py")
+            self.assertEqual(status.call_args.kwargs["cwd"], self.root)
+            self.assertEqual(info["source_commit"], "abc123")
+            self.assertEqual(info["module_sha256"], version[2])
+            self.assertEqual(info["psychopy_version"], "psychopy-version")
+            status.return_value = b"?? untracked.py"
+            with self.assertRaisesRegex(RuntimeError, "干净"):
+                builder.build_info(self.root, "1.2.3")
+            status.return_value = b""
+            for commit in ("unknown", "abc123-dirty"):
+                code.return_value = (commit, *version[1:])
+                with self.assertRaisesRegex(RuntimeError, "干净"):
+                    builder.build_info(self.root, "1.2.3")
+
+    def test_smoke_test_validates_report_and_process_failure(self):
+        info = {
+            "bundle_version": "1.2.3",
+            "source_commit": "commit",
+            "entrypoint_sha256": "entry",
+            "module_sha256": {"module": "digest"},
+        }
+        expected = {**info, "status": "ok", "executable_sha256": "exe-hash"}
+        executable = self.root / "program"
+
+        def run(command, **kwargs):
+            self.assertEqual(command, [str(executable), "--standalone-smoke-test"])
+            report = Path(kwargs["env"]["STROOP_EFFICACY_SMOKE_REPORT"])
+            report.write_text(json.dumps(expected), encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with patch.object(builder.subprocess, "run", side_effect=run):
+            self.assertEqual(
+                builder.smoke_test(executable, info, "exe-hash", self.root), expected
+            )
+        with patch.object(
+            builder.subprocess,
+            "run",
+            return_value=SimpleNamespace(returncode=1, stdout="out", stderr="err"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "启动自检失败"):
+                builder.smoke_test(executable, info, "exe-hash", self.root)
+        with patch.object(
+            builder.subprocess,
+            "run",
+            return_value=SimpleNamespace(returncode=0, stdout="", stderr=""),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "启动自检失败"):
+                builder.smoke_test(executable, info, "exe-hash", self.root)
+
+        for field in (
+            "status",
+            "bundle_version",
+            "source_commit",
+            "entrypoint_sha256",
+            "module_sha256",
+            "executable_sha256",
+        ):
+            with self.subTest(field=field):
+                with self.assertRaises(RuntimeError):
+                    builder.validate_smoke_report(
+                        {**expected, field: "incorrect"}, info, "exe-hash"
+                    )
+
+    def test_archive_round_trip(self):
+        staging = self.root / "staging" / builder.APP_NAME
+        staging.mkdir(parents=True)
+        (staging / "data.txt").write_text("payload", encoding="utf-8")
+        for platform, suffix in (("windows-x64", ".zip"), ("linux-x64", ".tar.gz")):
+            with self.subTest(platform=platform):
+                archive = self.root / ("package" + suffix)
+                restored = self.root / ("restored-" + platform)
+                restored.mkdir()
+                builder.archive_package(staging, archive, platform)
+                builder.extract_package(archive, restored, platform)
+                self.assertEqual(
+                    (restored / builder.APP_NAME / "data.txt").read_text(), "payload"
+                )
+
+    def test_build_checks_and_archives_the_constructed_executable(self):
+        if sys.platform != "win32":
+            self.skipTest("The CI coverage job exercises the Windows package format")
+        source = self.root / "source"
+        (source / "packaging").mkdir(parents=True)
+        (source / "packaging" / "standalone-README.txt").write_text(
+            "version {{VERSION}}", encoding="utf-8"
+        )
+        (source / "LICENSE").write_text("license", encoding="utf-8")
+        info = {"bundle_version": "1.2.3", "source_commit": "commit"}
+        checks = []
+
+        def pyinstaller(_root, _work, dist, info_path):
+            self.assertEqual(json.loads(info_path.read_text(encoding="utf-8")), info)
+            exe = builder.executable_path(dist)
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"synthetic executable")
+
+        def smoke(executable, metadata, digest, _work):
+            self.assertEqual(metadata, info)
+            self.assertEqual(
+                hashlib.sha256(executable.read_bytes()).hexdigest(), digest
+            )
+            checks.append(executable)
+            return {"status": "ok", "executable_sha256": digest}
+
+        with (
+            patch.object(builder.platform, "machine", return_value="AMD64"),
+            patch.object(builder, "build_info", return_value=info),
+            patch.object(builder, "run_pyinstaller", side_effect=pyinstaller),
+            patch.object(builder, "smoke_test", side_effect=smoke),
+        ):
+            artifact = builder.build(
+                "1.2.3", "windows-x64", root=source, output_root=self.root / "output"
+            )
+        self.assertEqual(len(checks), 2)
+        self.assertNotEqual(checks[0], checks[1])
+        with zipfile.ZipFile(artifact) as archive:
+            self.assertEqual(
+                archive.read(f"{builder.APP_NAME}/START-HERE.txt"), b"version 1.2.3"
+            )
+            self.assertEqual(
+                archive.read(
+                    f"{builder.APP_NAME}/{builder.APP_NAME}/{builder.APP_NAME}.exe"
+                ),
+                b"synthetic executable",
+            )
+            self.assertEqual(
+                json.loads(archive.read(f"{builder.APP_NAME}/build-info.json")), info
+            )
+        digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        self.assertEqual(
+            artifact.with_name(artifact.name + ".sha256").read_text(),
+            f"{digest}  {artifact.name}\n",
+        )
+
+    def test_build_rejects_missing_executable_and_wrong_architecture(self):
+        with patch.object(builder.platform, "machine", return_value="unsupported"):
+            with self.assertRaisesRegex(ValueError, "构建环境"):
+                builder.build("1.2.3", "windows-x64", root=self.root)
+        if sys.platform == "win32":
+            with (
+                patch.object(builder.platform, "machine", return_value="AMD64"),
+                patch.object(builder, "build_info", return_value={}),
+                patch.object(builder, "run_pyinstaller"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "未生成预期程序"):
+                    builder.build("1.2.3", "windows-x64", root=self.root)
+                self.assertFalse((self.root / "dist" / "package").exists())
+
+    def test_cli_validates_version_and_platform(self):
+        for arguments in (
+            ["--tag", "standalone-v1.2.3", "--validate-tag"],
+            ["--version", "1.2.3", "--validate-tag"],
+        ):
+            with (
+                patch.object(sys, "argv", ["build_standalone.py", *arguments]),
+                contextlib.redirect_stdout(StringIO()) as output,
+            ):
+                builder.main()
+            self.assertEqual(output.getvalue().strip(), "1.2.3")
+        for arguments in (
+            [],
+            ["--tag", "standalone-v1.2.3", "--version", "1.2.4"],
+            ["--version", "1.2.3"],
+        ):
+            with (
+                patch.object(sys, "argv", ["build_standalone.py", *arguments]),
+                contextlib.redirect_stderr(StringIO()),
+            ):
+                with self.assertRaises(SystemExit) as error:
+                    builder.main()
+            self.assertEqual(error.exception.code, 2)
+        with (
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "build_standalone.py",
+                    "--version",
+                    "1.2.3",
+                    "--platform-tag",
+                    "windows-x64",
+                ],
+            ),
+            patch.object(builder, "build") as build,
+        ):
+            builder.main()
+        build.assert_called_once_with("1.2.3", "windows-x64", output_root=None)
+
+
+if __name__ == "__main__":
+    unittest.main()

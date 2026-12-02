@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from stroop_efficacy import device_check  # noqa: E402
+from stroop_efficacy import device_check, timing, window_input  # noqa: E402
 
 
 class DeviceCheckTests(unittest.TestCase):
@@ -65,6 +65,53 @@ class DeviceCheckTests(unittest.TestCase):
 
     def test_keyboard_stops_when_window_creation_fails(self):
         self.run_check([], window_error=RuntimeError("window failure"))
+
+
+class InputDeviceTests(unittest.TestCase):
+    def test_keyboard_requires_ptb_backend(self):
+        keyboard = Mock()
+        with patch.object(timing, "Keyboard", return_value=keyboard) as constructor:
+            keyboard.getBackend.return_value = "ptb"
+            self.assertIs(timing.open_timed_keyboard(), keyboard)
+            constructor.assert_called_once_with(backend="ptb", waitForStart=True)
+            keyboard.getBackend.return_value = "other"
+            with self.assertRaisesRegex(RuntimeError, "Psychtoolbox"):
+                timing.open_timed_keyboard()
+
+    def test_window_ime_detaches_root_and_children_or_warns(self):
+        if sys.platform != "win32":
+            self.skipTest("IME integration is specific to Windows")
+        ancestor = Mock(return_value=123)
+        associate = Mock(side_effect=[True, True])
+        libraries = SimpleNamespace(
+            user32=SimpleNamespace(GetAncestor=ancestor),
+            imm32=SimpleNamespace(ImmAssociateContextEx=associate),
+        )
+        with (
+            patch.object(window_input.ctypes, "windll", libraries),
+            patch.object(window_input.logging, "warning") as warning,
+        ):
+            window_input.disable_window_ime(SimpleNamespace())
+            ancestor.assert_not_called()
+            window_input.disable_window_ime(SimpleNamespace(_hw_handle=456))
+            ancestor.assert_called_once_with(456, window_input.GA_ROOT)
+            self.assertEqual(
+                associate.call_args_list,
+                [
+                    unittest.mock.call(123, None, 0),
+                    unittest.mock.call(123, None, window_input.IACE_CHILDREN),
+                ],
+            )
+            warning.assert_not_called()
+
+            ancestor.return_value = 0
+            window_input.disable_window_ime(SimpleNamespace(_hw_handle=456))
+            warning.assert_called_once()
+            warning.reset_mock()
+            ancestor.return_value = 123
+            associate.side_effect = [True, False]
+            window_input.disable_window_ime(SimpleNamespace(_hw_handle=456))
+            warning.assert_called_once()
 
 
 if __name__ == "__main__":

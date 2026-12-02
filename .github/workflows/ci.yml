@@ -57,11 +57,22 @@ jobs:
       - name: Verify standalone release metadata and paths
         run: python -m coverage run --append tests/check_standalone.py
 
+      - name: Verify standalone build and smoke checks
+        run: python -m coverage run --append tests/check_package_build.py
+
       - name: Verify Studio launcher and package construction
         run: python -m coverage run --append tests/check_studio.py
 
       - name: Verify device check interaction
         run: python -m coverage run --append tests/check_devices.py
+
+      - name: Verify practice and probe interactions
+        run: python -m coverage run --append tests/check_interactions.py
+
+      - name: Verify registration decisions
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m coverage run --append tests/check_registration_ui.py
 
       - name: Verify operator window and session archive
         env:
