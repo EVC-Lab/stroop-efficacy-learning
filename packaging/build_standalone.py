@@ -58,7 +58,7 @@ def studio_package_name(version, platform_tag):
 
 
 def executable_path(dist_root):
-    if sys.platform == "darwin":
+    if sys.platform == "darwin":  # pragma: no cover -- native macOS smoke
         return dist_root / f"{APP_NAME}.app" / "Contents" / "MacOS" / APP_NAME
     suffix = ".exe" if sys.platform == "win32" else ""
     return dist_root / APP_NAME / f"{APP_NAME}{suffix}"
@@ -199,7 +199,7 @@ def archive_package(staging, output, platform_tag):
     if platform_tag.startswith("linux"):
         with tarfile.open(output, "w:gz") as archive:
             archive.add(staging, arcname=staging.name)
-    elif platform_tag.startswith("macos"):
+    elif platform_tag.startswith("macos"):  # pragma: no cover -- native macOS smoke
         subprocess.run(
             ["zip", "-qry", str(output), staging.name],
             cwd=staging.parent,
@@ -216,7 +216,7 @@ def extract_package(artifact, destination, platform_tag):
     if platform_tag.startswith("linux"):
         with tarfile.open(artifact, "r:gz") as archive:
             archive.extractall(destination, filter="data")
-    elif platform_tag.startswith("macos"):
+    elif platform_tag.startswith("macos"):  # pragma: no cover -- native macOS smoke
         subprocess.run(
             ["unzip", "-q", str(artifact), "-d", str(destination)], check=True
         )
