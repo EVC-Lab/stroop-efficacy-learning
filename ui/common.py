@@ -13,3 +13,16 @@ def plain_label(value):
     label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
     label.setWordWrap(True)
     return label
+
+
+def confirm_action(parent, title, heading, summary, action, *, back_label="返回修改"):
+    message = QtWidgets.QMessageBox(parent)
+    message.setWindowTitle(title)
+    message.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    message.setText(heading)
+    message.setInformativeText(summary)
+    back = message.addButton(back_label, QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    begin = message.addButton(action, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    message.setDefaultButton(back)
+    message.exec()
+    return message.clickedButton() == begin

@@ -15,6 +15,7 @@ from stroop_efficacy.formal_progress import (
     lock_formal_run,
     participant_progress,
 )
+from stroop_efficacy.registration import require_registered_code
 from stroop_efficacy.timing import open_timed_keyboard
 from ui.operator import run_operator_panel
 
@@ -97,6 +98,7 @@ def start_session(
         if mode == "quick":
             return _start_registered(info, mode, archive_root)
         request = FormalRun(plan, stage)
+        require_registered_code(archive_root, mode, code)
         with lock_formal_run(archive_root, code, request.plan, mode=mode):
             participant = participant_progress(archive_root, code, mode=mode)
             if new_plan and (
@@ -112,18 +114,24 @@ def start_session(
             reason = progress.blocked_reason(request.stage, sequence=sequence)
             if reason:
                 return SessionResult("startup_failed", detail=reason)
-            formal_run = request
-            if stage == "main":
-                entry = progress.main_entry()
-                if entry.startswith("retry_") and retry != entry:
-                    return SessionResult(
-                        "startup_failed",
-                        detail="该场次已有中断记录，请核对进度并确认重跑后再启动。",
-                    )
-                formal_run = replace(
-                    request, third_completed=bool(progress.completed["prac3"])
+            if (
+                stage == "main"
+                and progress.has_unfinished_attempt(stage)
+                and retry != "retry_main"
+            ):
+                return SessionResult(
+                    "startup_failed",
+                    detail="该任务已有中断记录，请核对进度并确认重跑后再启动。",
                 )
-            return _start_registered(info, mode, archive_root, formal_run=formal_run)
+            owner = require_registered_code(
+                archive_root, mode, code, prepare_archive=True
+            )
+            return _start_registered(
+                info,
+                mode,
+                archive_root,
+                formal_run=replace(request, archive_owner=owner),
+            )
     except (OSError, ValueError) as exc:
         return SessionResult("startup_failed", detail=f"无法开始该阶段。{exc}")
 

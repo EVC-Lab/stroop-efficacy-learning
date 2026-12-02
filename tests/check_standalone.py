@@ -38,18 +38,18 @@ def check_release_versions():
 
 def check_archive_paths(root):
     source = runtime.default_archive_root(
-        environ={runtime.DATA_DIR_ENV: str(root / "override")},
-        frozen=False,
-        source_root=root / "source",
+        environ={}, frozen=False, source_root=root / "source"
     )
     assert source == root / "source" / "data"
-    override = runtime.default_archive_root(
-        environ={runtime.DATA_DIR_ENV: str(root / "override")},
-        frozen=True,
-        platform="win32",
-        home=root / "home",
-    )
-    assert override == (root / "override").resolve()
+    for packaged in (False, True):
+        override = runtime.default_archive_root(
+            environ={runtime.DATA_DIR_ENV: str(root / "alternate data")},
+            frozen=packaged,
+            platform="win32",
+            home=root / "home",
+            source_root=root / "source",
+        )
+        assert override == (root / "alternate data").resolve()
     windows = runtime.default_archive_root(
         environ={"LOCALAPPDATA": str(root / "local-app-data")},
         frozen=True,

@@ -5,18 +5,25 @@ from psychopy.gui.qtgui import ensureQtApp
 
 from stroop_efficacy.archive import (
     MODES,
+    PRACTICE_STAGES,
     SNAPSHOT_STATUS,
     STAGED_MODES,
     STATUS,
     describe_session,
     new_session_id,
-    participant_code,
     performance_first,
 )
-from stroop_efficacy.formal_progress import STAGE_LABELS, participant_progress
+from stroop_efficacy.formal_progress import (
+    PRACTICE_BUTTON_LABELS,
+    STAGE_LABELS,
+    participant_progress,
+)
+from stroop_efficacy.registration import RegistrationError, require_registered_code
 
-from .common import open_folder, plain_label
+from .common import confirm_action, open_folder, plain_label
+from .registration import request_registration
 from .session_browser import browse_sessions
+from .session_result import performance_lines
 
 
 class OperatorDialog(QtWidgets.QDialog):
@@ -25,19 +32,6 @@ class OperatorDialog(QtWidgets.QDialog):
             event.accept()
             return
         super().keyPressEvent(event)
-
-
-def confirm_launch(parent, title, heading, summary, action):
-    message = QtWidgets.QMessageBox(parent)
-    message.setWindowTitle(title)
-    message.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-    message.setText(heading)
-    message.setInformativeText(summary)
-    back = message.addButton("返回修改", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-    begin = message.addButton(action, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-    message.setDefaultButton(back)
-    message.exec()
-    return message.clickedButton() == begin
 
 
 def choose_practice(parent, progress):
@@ -51,16 +45,22 @@ def choose_practice(parent, progress):
         selection = stage
         choices.accept()
 
-    for stage in ("prac1", "prac2"):
-        button = QtWidgets.QPushButton(STAGE_LABELS[stage])
+    hint = ""
+    for stage in PRACTICE_STAGES:
+        label = PRACTICE_BUTTON_LABELS[stage]
+        button = QtWidgets.QPushButton(label)
         button.setObjectName(stage)
         reason = progress.blocked_reason(stage)
         button.setEnabled(not reason)
         button.clicked.connect(lambda checked=False, step=stage: select(step))
         layout.addWidget(button)
         if reason:
-            layout.addWidget(plain_label(reason))
-    back = QtWidgets.QPushButton("返回登记")
+            hint = hint or reason
+        elif progress.has_unfinished_attempt(stage):
+            hint = f"「{label}」上次未完成，本次从头开始。"
+    if hint:
+        layout.addWidget(plain_label(hint))
+    back = QtWidgets.QPushButton("返回")
     back.clicked.connect(choices.reject)
     layout.addWidget(back)
     choices.exec()
@@ -78,7 +78,14 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     form.setColumnStretch(1, 1)
     code_field = QtWidgets.QLineEdit()
     code_field.setObjectName("participant_code")
-    code_field.setPlaceholderText("例如 S012，使用编号")
+    code_field.setReadOnly(True)
+    code_field.setPlaceholderText("尚未选择参与者")
+    new_code = QtWidgets.QPushButton("登记参与者")
+    view_profile = QtWidgets.QPushButton("查看资料")
+    code_row = QtWidgets.QHBoxLayout()
+    code_row.addWidget(code_field, 1)
+    code_row.addWidget(new_code)
+    code_row.addWidget(view_profile)
     direction_field = QtWidgets.QComboBox()
     direction_field.setObjectName("sequence_assignment")
     direction_field.addItem("自动（按编号最后一个数字）", "自动")
@@ -97,7 +104,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         label = QtWidgets.QLabel(caption)
         label.setBuddy(field)
         form.addWidget(label, row, 0)
-        form.addWidget(field, row, 1)
+        if field is code_field:
+            form.addLayout(code_row, row, 1)
+        else:
+            form.addWidget(field, row, 1)
     layout.addLayout(form)
 
     formal_layout = QtWidgets.QVBoxLayout()
@@ -209,21 +219,22 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     latest.hide()
     layout.addStretch()
     last_path = None
-    displayed_code = displayed_plan = next_retest = None
+    selected_code = displayed_code = displayed_plan = next_retest = None
 
     def collection_mode():
         return mode_tabs.tabData(mode_tabs.currentIndex())
 
     def switch_collection():
-        nonlocal last_path
+        nonlocal last_path, selected_code
         start.setText(
             "开始预实验任务" if collection_mode() == "pilot" else "开始正式任务"
         )
         last_path = None
         latest.hide()
         notice.clear()
-        with QtCore.QSignalBlocker(code_field), QtCore.QSignalBlocker(direction_field):
-            code_field.clear()
+        selected_code = None
+        code_field.clear()
+        with QtCore.QSignalBlocker(direction_field):
             direction_field.setCurrentIndex(0)
         update_preview()
 
@@ -256,13 +267,21 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         if last_path is None:
             lines.append("本场没有可校验的存档。")
         else:
-            entry = describe_session(last_path, code, mode)
+            entry = describe_session(
+                last_path, code, mode, include_summary=mode in STAGED_MODES
+            )
             lines += [
                 f"会话编号  {entry.session_id}",
-                f"完整区段数  {entry.completed}",
                 f"保存状态  {SNAPSHOT_STATUS[entry.snapshot]}",
-                f"保存位置  {last_path}",
             ]
+            if stage not in PRACTICE_STAGES:
+                lines.append(f"完整区段数  {entry.completed}")
+            lines += performance_lines(
+                entry,
+                stage,
+                completed=result.status == "completed" and not result.save_failed,
+            )
+            lines.append(f"保存位置  {last_path}")
             if result.save_failed:
                 lines.append("结束时的保存失败。上方状态仅反映当前可读取的记录。")
         if result.detail:
@@ -272,13 +291,12 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         latest.show()
         update_preview()
         if plan is not None:
-            code_field.setFocus()
-            code_field.selectAll()
+            new_code.setFocus()
 
     def show_history():
         browse_sessions(
             root,
-            code_field.text().strip(),
+            selected_code or "",
             dialog,
             initial_mode="pilot" if collection_mode() == "pilot" else "",
         )
@@ -306,12 +324,33 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             previous_size.height() + height - previous_height,
         )
 
+    def open_registration(*, view_current=False):
+        nonlocal last_path, selected_code
+        if view_current and selected_code is None:
+            return
+        result = request_registration(
+            dialog,
+            root,
+            collection_mode(),
+            current_code=selected_code if view_current else None,
+        )
+        if result is None:
+            return
+        code, newly_issued = result
+        if newly_issued or code != selected_code:
+            with QtCore.QSignalBlocker(direction_field):
+                direction_field.setCurrentIndex(0)
+            last_path = None
+            latest.hide()
+            notice.clear()
+        selected_code = code
+        code_field.setText(code)
+        update_preview()
+
     def update_preview():
         nonlocal displayed_code, displayed_plan, next_retest
-        try:
-            code = participant_code(code_field.text())
-        except ValueError:
-            code = None
+        code = selected_code
+        view_profile.setEnabled(code is not None)
         mode = collection_mode()
         collection_path = root / mode
         path.setText(str(collection_path / code if code else collection_path))
@@ -321,18 +360,19 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         progress = None
         sequence = None
         if code is None:
-            summary = "输入参与者编码后查看练习进度。"
+            summary = "点击「登记参与者」，选择已有参与者或登记新人。"
         else:
             try:
+                require_registered_code(root, mode, code)
                 participant = participant_progress(root, code, mode=mode)
+            except RegistrationError as exc:
+                summary = str(exc)
             except OSError:
                 summary = f"无法读取{MODES[mode]}进度。请检查保存位置。"
             else:
                 candidates = participant.plan_candidates()
                 next_retest = participant.next_retest_plan()
-                if participant.unreadable_unassigned:
-                    summary = participant.for_plan(None).archive_problem()
-                elif len(candidates) == 1:
+                if len(candidates) == 1:
                     displayed_plan = candidates[0]
                 else:
                     choices = candidates
@@ -377,13 +417,9 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         return progress
 
     def selected_info():
-        try:
-            code = participant_code(code_field.text())
-        except ValueError as exc:
-            QtWidgets.QMessageBox.warning(dialog, "请核对参与者编码", str(exc))
-            code_field.setFocus()
+        if selected_code is None:
             return None
-        return {"被试编号": code, "漂移方向": direction_field.currentData()}
+        return {"被试编号": selected_code, "漂移方向": direction_field.currentData()}
 
     def launch_formal(choose_stage=False):
         info = selected_info()
@@ -403,26 +439,17 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         if reason:
             QtWidgets.QMessageBox.warning(dialog, "请核对练习进度", reason)
             return
-        retry = progress.main_entry() if stage == "main" else None
-        if retry in ("retry_main", "retry_prac3"):
-            action, next_step = {
-                "retry_main": (
-                    "确认重跑任务",
-                    "该场次已确认进入过完整任务。确认重跑后将从首段重新开始。",
-                ),
-                "retry_prac3": (
-                    "确认重做第三轮练习",
-                    "第三轮有未完成的记录。确认后将从第三轮首段重新开始。",
-                ),
-            }[retry]
-            if not confirm_launch(
+        retry = None
+        if stage == "main" and progress.has_unfinished_attempt(stage):
+            if not confirm_action(
                 dialog,
                 "确认重跑",
                 f"{code} · 第 {plan} 场 · 效能序列 {sequence}",
-                next_step,
-                action,
+                "该场次已确认进入过完整任务。确认重跑后将从首段重新开始。",
+                "确认重跑任务",
             ):
                 return
+            retry = "retry_main"
         run_formal_stage(info, plan, stage, retry=retry)
 
     def launch_retest():
@@ -435,7 +462,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             notice.setText("场次进度已更新。请先核对登记页，再安排复测。")
             return
         code = info["被试编号"]
-        if confirm_launch(
+        if confirm_action(
             dialog,
             "确认安排复测",
             f"{code} · 新建第 {plan} 场",
@@ -463,7 +490,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         direction = direction_field.currentData()
         info = {"被试编号": code, "漂移方向": direction}
         sequence = "B" if performance_first(code, direction) else "A"
-        if confirm_launch(
+        if confirm_action(
             dialog,
             "确认启动",
             f"{code} · {MODES['quick']} · 效能序列 {sequence}",
@@ -473,7 +500,8 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             result = run_in_task_window(start_session, info, "quick")
             show_result(result, code, "quick")
 
-    code_field.textChanged.connect(update_preview)
+    new_code.clicked.connect(lambda: open_registration())
+    view_profile.clicked.connect(lambda: open_registration(view_current=True))
     mode_tabs.currentChanged.connect(switch_collection)
     plan_choice.currentIndexChanged.connect(update_preview)
     direction_field.currentIndexChanged.connect(update_preview)
@@ -485,6 +513,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     practice.clicked.connect(lambda: launch_formal(choose_stage=True))
     retest.clicked.connect(launch_retest)
     dev_start.clicked.connect(launch_quick)
-    code_field.setFocus()
+    new_code.setFocus()
     update_preview()
     dialog.exec()

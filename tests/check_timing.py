@@ -27,6 +27,9 @@ from stroop_efficacy.design import CFG, run_settings
 from stroop_efficacy.formal_progress import FormalRun
 
 
+SYNTHETIC_ARCHIVE_OWNER = "0" * 32
+
+
 class VirtualClock:
     frame_period = 1 / 60
 
@@ -616,7 +619,7 @@ def check_native_keyboard():
         {"被试编号": "QA-PTB", "漂移方向": "正向"},
         entrypoint=ENTRYPOINT,
         mode="formal",
-        formal_run=FormalRun(1, "main"),
+        formal_run=FormalRun(1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
     )
     view = task.visual.TextStim(exp.win, font=CFG["FONT"], height=0.04)
     exp.win.winHandle.set_caption("PsychoPy Studio PTB test")
@@ -665,7 +668,7 @@ def run_intervals(args):
             {"被试编号": "QA-TIMING", "漂移方向": "正向"},
             entrypoint=ENTRYPOINT,
             mode="formal",
-            formal_run=FormalRun(1, "main"),
+            formal_run=FormalRun(1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
         )
         assert exp.timed_input.keyboard.getBackend() == "ptb"
         check_ptb_clock(exp.timed_input.keyboard)
@@ -693,7 +696,7 @@ def run_intervals(args):
                 keyboard=ScriptedKeyboard(clock.getTime),
                 entrypoint=ENTRYPOINT,
                 mode="formal",
-                formal_run=FormalRun(1, "main"),
+                formal_run=FormalRun(1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
             )
 
     exp.timed_input.keyboard = ScriptedKeyboard(task.psylog.defaultClock.getTime)
