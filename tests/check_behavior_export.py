@@ -15,9 +15,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from check_timing import ScriptedKeyboard, VirtualClock, VirtualStim, task
+from check_timing import (
+    SYNTHETIC_ARCHIVE_OWNER,
+    ScriptedKeyboard,
+    VirtualClock,
+    VirtualStim,
+    task,
+)
 from run import ENTRYPOINT
 from stroop_efficacy import session_data
+from stroop_efficacy.archive import SESSION_OWNER_FIELD
 from stroop_efficacy.design import CFG
 from stroop_efficacy.formal_progress import FormalRun
 
@@ -121,7 +128,7 @@ def verify_export(tmpdir):
             entrypoint=ENTRYPOINT,
             mode="formal",
             archive_root=root,
-            formal_run=FormalRun(1, "main"),
+            formal_run=FormalRun(1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
         )
         rerun = task.StroopEfficacyExp(
             info,
@@ -129,7 +136,7 @@ def verify_export(tmpdir):
             entrypoint=ENTRYPOINT,
             mode="formal",
             archive_root=root,
-            formal_run=FormalRun(1, "main"),
+            formal_run=FormalRun(1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
         )
         exp.save()
         rerun.save()
@@ -142,6 +149,8 @@ def verify_export(tmpdir):
         )
         assert first_meta["导出版本"] == 2 and first_meta["RT单位"] == "s"
         assert first_meta["会话开始时间"] == rerun_meta["会话开始时间"]
+        assert first_meta[SESSION_OWNER_FIELD] != rerun_meta[SESSION_OWNER_FIELD]
+        assert SYNTHETIC_ARCHIVE_OWNER not in first_meta[SESSION_OWNER_FIELD]
         assert "姓名" not in first_meta and "合成" not in str(exp.outdir)
         assert (
             exp.outdir.parent == rerun.outdir.parent == root / "formal" / "QA-EXPORT-01"

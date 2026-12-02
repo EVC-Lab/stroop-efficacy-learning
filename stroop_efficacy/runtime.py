@@ -73,42 +73,42 @@ def default_archive_root(
     packaged = frozen
     if packaged is None:
         packaged = is_frozen() or bundled_build_info() is not None
-    if not packaged:
-        root = SOURCE_ROOT if source_root is None else Path(source_root)
-        return root / "data"
-
     env = os.environ if environ is None else environ
     override = env.get(DATA_DIR_ENV, "").strip()
-    platform = sys.platform if platform is None else platform
-    home = Path.home() if home is None else Path(home)
     if override:
         root = Path(override).expanduser()
-    elif platform == "win32":
-        base = (
-            Path(env["LOCALAPPDATA"])
-            if env.get("LOCALAPPDATA")
-            else home / "AppData" / "Local"
-        )
-        root = base / "EVC-Lab" / "StroopEfficacyLearning" / "data"
-    elif platform == "darwin":
-        root = (
-            home
-            / "Library"
-            / "Application Support"
-            / "EVC-Lab"
-            / "StroopEfficacyLearning"
-            / "data"
-        )
+    elif not packaged:
+        root = SOURCE_ROOT if source_root is None else Path(source_root)
+        return root / "data"
     else:
-        base = (
-            Path(env["XDG_DATA_HOME"])
-            if env.get("XDG_DATA_HOME")
-            else home / ".local" / "share"
-        )
-        root = base / "EVC-Lab" / "stroop-efficacy-learning" / "data"
+        platform = sys.platform if platform is None else platform
+        home = Path.home() if home is None else Path(home)
+        if platform == "win32":
+            base = (
+                Path(env["LOCALAPPDATA"])
+                if env.get("LOCALAPPDATA")
+                else home / "AppData" / "Local"
+            )
+            root = base / "EVC-Lab" / "StroopEfficacyLearning" / "data"
+        elif platform == "darwin":
+            root = (
+                home
+                / "Library"
+                / "Application Support"
+                / "EVC-Lab"
+                / "StroopEfficacyLearning"
+                / "data"
+            )
+        else:
+            base = (
+                Path(env["XDG_DATA_HOME"])
+                if env.get("XDG_DATA_HOME")
+                else home / ".local" / "share"
+            )
+            root = base / "EVC-Lab" / "stroop-efficacy-learning" / "data"
 
     root = root.resolve()
-    if root.is_relative_to(executable_root()):
+    if packaged and root.is_relative_to(executable_root()):
         raise RuntimeError(f"数据目录不能位于程序目录内：{root}")
     return root
 
