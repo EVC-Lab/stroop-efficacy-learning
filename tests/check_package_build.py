@@ -32,9 +32,7 @@ class PackageBuildTests(unittest.TestCase):
         with (
             patch.object(sys, "path", list(sys.path)),
             patch.object(session_data, "code_version", return_value=version) as code,
-            patch.object(
-                builder.subprocess, "check_output", return_value=""
-            ) as status,
+            patch.object(builder.subprocess, "check_output", return_value="") as status,
             patch.object(builder.platform, "machine", return_value="AMD64"),
             patch.object(
                 builder.importlib.metadata,
@@ -57,9 +55,7 @@ class PackageBuildTests(unittest.TestCase):
             for commit in ("unknown", "abc123-dirty"):
                 code.return_value = (commit, *version[1:])
                 expected_error = (
-                    "无法读取 Git 提交"
-                    if commit == "unknown"
-                    else "源码文件已修改"
+                    "无法读取 Git 提交" if commit == "unknown" else "源码文件已修改"
                 )
                 with self.assertRaisesRegex(RuntimeError, expected_error):
                     builder.build_info(self.root, "1.2.3")
