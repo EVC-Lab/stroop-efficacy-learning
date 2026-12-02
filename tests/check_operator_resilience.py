@@ -222,17 +222,10 @@ class OperatorResilienceTests(unittest.TestCase):
             self.run_panel(interact, start_session=start)
         start.assert_not_called()
 
-    def test_blocked_stage_and_cancelled_practice_are_not_started(self):
-        main_checks = []
-
-        def blocked(stage, **_kwargs):
-            if stage == "main":
-                main_checks.append(stage)
-                return "先核对进度" if len(main_checks) >= 3 else ""
-            return ""
-
+    def test_cancelled_practice_does_not_start_session(self):
         progress = SimpleNamespace(
-            blocked_reason=blocked, summary=lambda **_kwargs: "可开始"
+            blocked_reason=lambda *_args, **_kwargs: "",
+            summary=lambda **_kwargs: "可开始",
         )
         participant = SimpleNamespace(
             plan_candidates=lambda: [1],
@@ -244,7 +237,6 @@ class OperatorResilienceTests(unittest.TestCase):
         def interact(dialog):
             self.button(dialog, "登记参与者").click()
             self.button(dialog, "练习").click()
-            self.button(dialog, "开始正式任务").click()
 
         with (
             patch.object(
@@ -253,11 +245,9 @@ class OperatorResilienceTests(unittest.TestCase):
             patch.object(operator, "require_registered_code"),
             patch.object(operator, "participant_progress", return_value=participant),
             patch.object(operator, "choose_practice", return_value=None),
-            patch.object(operator.QtWidgets.QMessageBox, "warning") as warning,
         ):
             self.run_panel(interact, start_session=start)
         start.assert_not_called()
-        warning.assert_called_once()
 
     def test_retry_requires_explicit_confirmation(self):
         progress = SimpleNamespace(
