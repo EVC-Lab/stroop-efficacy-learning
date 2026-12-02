@@ -301,6 +301,18 @@ class ExperimentInteractionTests(unittest.TestCase):
         self.assertEqual(trial.probe_num.text, "47")
         trial.win.setMouseVisible.assert_any_call(False)
 
+    def test_probe_ignores_outside_and_unchanged_mouse_clicks(self):
+        mouse = SimpleNamespace(
+            getPressed=Mock(side_effect=[[True], [True], [False]]),
+            getPos=Mock(side_effect=[(0.25, 0.3), (0.0, -0.04)]),
+        )
+        trial, patches = self.probe([["space"], ["space"], ["right", "space"]], mouse)
+        with patches[0], patches[1], patches[2]:
+            experiment.StroopEfficacyExp.run_probe(trial, "efficacy", 0)
+        self.assertEqual(trial.timed_input.poll_keys.call_count, 3)
+        self.assertEqual(mouse.getPos.call_count, 2)
+        self.assertEqual(trial.rows_probes[0]["评价值"], 53.33)
+
     def test_probe_clamps_mouse_rating_and_allows_escape(self):
         mouse = SimpleNamespace(getPressed=lambda: [True], getPos=lambda: (1.0, -0.04))
         trial, patches = self.probe([["space"]], mouse)

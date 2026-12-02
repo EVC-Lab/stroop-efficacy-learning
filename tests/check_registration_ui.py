@@ -330,6 +330,14 @@ class RegistrationDialogTests(unittest.TestCase):
                 dialog.findChild(QtWidgets.QLabel, "registration_status").text(),
             )
             review.click()
+            self.assertTrue(review.isVisible())
+            self.assertFalse(self.button(dialog, "保存更正").isEnabled())
+            self.assertEqual(correct.call_count, 1)
+            self.assertEqual(
+                dialog.findChild(QtWidgets.QLineEdit, "registration_name").text(),
+                corrected.name,
+            )
+            review.click()
             self.assertTrue(self.button(dialog, "保存更正").isEnabled())
             self.assertEqual(
                 dialog.findChild(QtWidgets.QLineEdit, "registration_name").text(),
@@ -345,9 +353,9 @@ class RegistrationDialogTests(unittest.TestCase):
             patch.object(
                 registration_ui,
                 "get_registration",
-                side_effect=[None, RegistrationError("登记读取失败"), current],
+                side_effect=[None, RegistrationError("登记读取失败"), current, current],
             ),
-            patch.object(registration_ui, "confirm_action", return_value=True),
+            patch.object(registration_ui, "confirm_action", side_effect=[False, True]),
             patch.object(
                 registration_ui,
                 "correct_registration",

@@ -149,6 +149,40 @@ class OperatorResilienceTests(unittest.TestCase):
             self.run_panel(interact, start_session=start)
         start.assert_not_called()
 
+    def test_declining_retest_does_not_start_new_session(self):
+        progress = SimpleNamespace(
+            blocked_reason=lambda *_args, **_kwargs: "",
+            summary=lambda **_kwargs: "已完成",
+        )
+        participant = SimpleNamespace(
+            plan_candidates=lambda: [1],
+            next_retest_plan=lambda: 2,
+            for_plan=lambda _plan: progress,
+        )
+        start = Mock()
+
+        def interact(dialog):
+            self.button(dialog, "登记参与者").click()
+            retest = self.button(dialog, "安排复测")
+            self.assertTrue(retest.isVisible())
+            retest.click()
+            self.assertTrue(dialog.isVisible())
+            start.assert_not_called()
+
+        with (
+            patch.object(
+                operator, "request_registration", return_value=("S001", False)
+            ),
+            patch.object(operator, "require_registered_code"),
+            patch.object(operator, "participant_progress", return_value=participant),
+            patch.object(operator, "confirm_action", return_value=False) as confirm,
+        ):
+            self.run_panel(interact, start_session=start)
+        confirm.assert_called_once()
+        self.assertEqual(confirm.call_args.args[1], "确认安排复测")
+        self.assertIn("第 2 场", confirm.call_args.args[2])
+        start.assert_not_called()
+
     def test_changed_plan_between_preview_and_launch_is_rejected(self):
         progress = SimpleNamespace(
             blocked_reason=lambda *_args, **_kwargs: "",
