@@ -5,6 +5,7 @@ from psychopy.gui.qtgui import ensureQtApp
 
 from stroop_efficacy.archive import (
     MODES,
+    PRACTICE_STAGES,
     SNAPSHOT_STATUS,
     STAGED_MODES,
     STATUS,
@@ -12,7 +13,11 @@ from stroop_efficacy.archive import (
     new_session_id,
     performance_first,
 )
-from stroop_efficacy.formal_progress import STAGE_LABELS, participant_progress
+from stroop_efficacy.formal_progress import (
+    PRACTICE_BUTTON_LABELS,
+    STAGE_LABELS,
+    participant_progress,
+)
 from stroop_efficacy.registration import RegistrationError, require_registered_code
 
 from .common import confirm_action, open_folder, plain_label
@@ -40,16 +45,22 @@ def choose_practice(parent, progress):
         selection = stage
         choices.accept()
 
-    for stage in ("prac1", "prac2"):
-        button = QtWidgets.QPushButton(STAGE_LABELS[stage])
+    hint = ""
+    for stage in PRACTICE_STAGES:
+        label = PRACTICE_BUTTON_LABELS[stage]
+        button = QtWidgets.QPushButton(label)
         button.setObjectName(stage)
         reason = progress.blocked_reason(stage)
         button.setEnabled(not reason)
         button.clicked.connect(lambda checked=False, step=stage: select(step))
         layout.addWidget(button)
         if reason:
-            layout.addWidget(plain_label(reason))
-    back = QtWidgets.QPushButton("返回登记")
+            hint = hint or reason
+        elif progress.has_unfinished_attempt(stage):
+            hint = f"「{label}」上次未完成，本次从头开始。"
+    if hint:
+        layout.addWidget(plain_label(hint))
+    back = QtWidgets.QPushButton("返回")
     back.clicked.connect(choices.reject)
     layout.addWidget(back)
     choices.exec()
@@ -263,7 +274,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
                 f"会话编号  {entry.session_id}",
                 f"保存状态  {SNAPSHOT_STATUS[entry.snapshot]}",
             ]
-            if stage not in ("prac1", "prac2"):
+            if stage not in PRACTICE_STAGES:
                 lines.append(f"完整区段数  {entry.completed}")
             lines += performance_lines(
                 entry,
@@ -428,26 +439,17 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         if reason:
             QtWidgets.QMessageBox.warning(dialog, "请核对练习进度", reason)
             return
-        retry = progress.main_entry() if stage == "main" else None
-        if retry in ("retry_main", "retry_prac3"):
-            action, next_step = {
-                "retry_main": (
-                    "确认重跑任务",
-                    "该场次已确认进入过完整任务。确认重跑后将从首段重新开始。",
-                ),
-                "retry_prac3": (
-                    "确认重做第三轮练习",
-                    "第三轮有未完成的记录。确认后将从第三轮首段重新开始。",
-                ),
-            }[retry]
+        retry = None
+        if stage == "main" and progress.has_unfinished_attempt(stage):
             if not confirm_action(
                 dialog,
                 "确认重跑",
                 f"{code} · 第 {plan} 场 · 效能序列 {sequence}",
-                next_step,
-                action,
+                "该场次已确认进入过完整任务。确认重跑后将从首段重新开始。",
+                "确认重跑任务",
             ):
                 return
+            retry = "retry_main"
         run_formal_stage(info, plan, stage, retry=retry)
 
     def launch_retest():

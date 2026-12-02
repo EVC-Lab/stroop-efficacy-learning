@@ -1,9 +1,11 @@
 """实验员登记和采集端场次查询所用的归档规则。"""
 
+import csv
 import hashlib
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from io import StringIO
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,7 +14,8 @@ from .session_summary import SessionSummary, summarize_session
 
 MODES = {"formal": "正式采集", "pilot": "预实验", "quick": "快跑"}
 STAGED_MODES = ("formal", "pilot")
-FORMAL_RUN_STAGES = ("prac1", "prac2", "main")
+PRACTICE_STAGES = ("prac1", "prac2", "prac3")
+FORMAL_RUN_STAGES = (*PRACTICE_STAGES, "main")
 STATUS = {
     "running": "未完成",
     "completed": "已完成",
@@ -139,11 +142,36 @@ def _valid_formal_lifecycle(meta):
         or type(confirmed) is not bool
     ):
         return False
+    if stage == "prac3":
+        return not confirmed and (third_completed or status != "completed")
     if stage != "main":
         return not (third_completed or confirmed)
     if confirmed:
         return third_completed and bool(_sequence_label(meta))
     return status != "completed"
+
+
+def _third_practice_interval_count(meta, interval_data):
+    settings = meta.get("运行参数")
+    expected = settings.get("N_PRAC3") if isinstance(settings, dict) else None
+    if type(expected) is not int or expected < 1:
+        return None
+
+    completed = 0
+    with StringIO(interval_data.decode("utf-8-sig"), newline="") as stream:
+        for number, row in enumerate(csv.DictReader(stream), start=1):
+            if (
+                number > expected
+                or row["阶段"] != "prac3"
+                or row["区段"] != str(number)
+                or row["区段状态"] not in ("completed", "interrupted")
+            ):
+                return None
+            completed += row["区段状态"] == "completed"
+
+    if meta["第三轮练习完成"] != (completed == expected):
+        return None
+    return completed
 
 
 def describe_session(directory, code, mode, *, include_summary=False):
@@ -157,7 +185,10 @@ def describe_session(directory, code, mode, *, include_summary=False):
         if owner is not None:
             owner_tag = session_owner_tag(owner, directory.name)
 
-    def matches_archive(meta):
+    practice_intervals = None
+
+    def matches_archive(meta, files):
+        nonlocal practice_intervals
         if (
             meta.get("会话编号") != directory.name
             or meta.get("被试编号") != code
@@ -167,16 +198,23 @@ def describe_session(directory, code, mode, *, include_summary=False):
         if mode not in STAGED_MODES:
             return True
         plan = meta.get("计划采集场次")
-        return (
+        if not (
             owner_tag is not None
             and meta.get(SESSION_OWNER_FIELD) == owner_tag
             and type(plan) is int
             and plan == directory_plan
             and _valid_formal_lifecycle(meta)
-        )
+        ):
+            return False
+        if meta["采集阶段"] == "prac3":
+            practice_intervals = _third_practice_interval_count(
+                meta, files["intervals.csv"]
+            )
+            return practice_intervals is not None
+        return True
 
     snapshot, recovered = read_verified_snapshot(
-        directory, matches_meta=matches_archive
+        directory, matches_snapshot=matches_archive
     )
     meta, files = snapshot if snapshot is not None else ({}, {})
     status = meta.get("会话状态", "unverified")
@@ -187,7 +225,9 @@ def describe_session(directory, code, mode, *, include_summary=False):
         mode,
         directory.name,
         "recovery" if recovered else status,
-        meta.get("完整区段数", "—"),
+        practice_intervals
+        if practice_intervals is not None
+        else meta.get("完整区段数", "—"),
         str(meta.get("会话开始时间") or ""),
         str(meta.get("会话结束时间") or "") if not recovered else "",
         directory,

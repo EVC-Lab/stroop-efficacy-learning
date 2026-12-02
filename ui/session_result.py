@@ -1,5 +1,6 @@
 """Format verified session summaries for the operator panel."""
 
+from stroop_efficacy.archive import PRACTICE_STAGES
 from stroop_efficacy.formal_progress import STAGE_LABELS
 
 
@@ -24,12 +25,8 @@ def performance_lines(entry, stage, *, completed):
             line += f" · 正确反应时中位数 {stats.median_correct_rt_ms:.0f} ms"
         lines.append(line)
 
-    if not summary.trials and stage in ("prac1", "prac2"):
-        lines.append("本轮练习暂无可评估作答。")
-    elif (
-        stage == "main" and not entry.third_completed and "prac3" not in summary.trials
-    ):
-        lines.append(f"{STAGE_LABELS['prac3']}  暂无可评估作答")
+    if stage in PRACTICE_STAGES and stage not in summary.trials:
+        lines.append(f"{STAGE_LABELS[stage]}  暂无可评估作答")
     if summary.points is not None:
         total = (
             completed
