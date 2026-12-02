@@ -57,10 +57,6 @@ class FormalProgress:
             return "该计划场次有无法校验的存档。请先在「查找场次」核对。"
         if self.main_recovery_pending:
             return "任务存档只读到上一份快照，最新进度待核对。请在「查找场次」核对。"
-        if self.third_recovery_pending and not self.completed["prac3"]:
-            return (
-                "第三轮练习存档只读到上一份快照，最新进度待核对。请在「查找场次」核对。"
-            )
         return ""
 
     def blocked_reason(self, stage, *, sequence=None):
@@ -77,6 +73,11 @@ class FormalProgress:
             if previous == stage:
                 break
             if not self.completed[previous]:
+                if previous == "prac3" and self.third_recovery_pending:
+                    return (
+                        "第三轮练习存档只读到上一份快照，最新进度待核对。"
+                        "请重新完成「连续作答」。"
+                    )
                 return f"请先完成「{PRACTICE_BUTTON_LABELS[previous]}」。"
         if stage == "main":
             return self.sequence_conflict(sequence)

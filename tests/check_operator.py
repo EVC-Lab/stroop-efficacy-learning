@@ -1,6 +1,7 @@
 """用合成场次核查登记、模式隔离、场次查询和保存结果。"""
 
 import argparse
+import csv
 import json
 import os
 import sys
@@ -354,8 +355,23 @@ def verify_formal_protocol(root, keyboard):
 
     def run_interval(exp, idx, window, eff_type, phase="main", practice_yoke=None):
         nonlocal formal_starts
-        if phase == "prac3" and idx == 1 and interrupt_at == "third":
-            exp.abort()
+        if phase == "prac3" and idx == 1:
+            input_keyboard = exp.timed_input.keyboard
+            if interrupt_at == "third_fixation":
+                input_keyboard.queue(
+                    "escape", input_keyboard.now() + 0.1, released=True
+                )
+            elif interrupt_at == "third_feedback":
+                feedback = exp._fb_interval
+
+                def feedback_with_escape(score, source, deadline):
+                    input_keyboard.queue("escape", deadline + 0.1, released=True)
+                    return feedback(score, source, deadline)
+
+                with patch.object(exp, "_fb_interval", feedback_with_escape):
+                    return interval_runner(
+                        exp, idx, window, eff_type, phase, practice_yoke
+                    )
         if phase == "main" and idx == 0:
             formal_starts += 1
             assert exp.total_score == 0 and list(exp.yoke.buf) == list(
@@ -499,15 +515,27 @@ def verify_formal_protocol(root, keyboard):
         assert progress().has_unfinished_attempt("prac3")
         assert "请先完成「连续作答」。" in start("main").detail
 
-        interrupt_at = "third"
-        partial = start("prac3")
-        assert partial.status == "interrupted"
-        meta, recovered = read_session_snapshot(partial.path)
-        assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 1
-        assert not meta["第三轮练习完成"] and not meta["正式任务已确认"]
-        assert archive.describe_session(partial.path, code, "formal").completed == 1
-        assert progress().has_unfinished_attempt("prac3")
-        assert "请先完成「连续作答」。" in start("main").detail
+        for interrupt_at, interrupt_phase in (
+            ("third_fixation", "注视中"),
+            ("third_feedback", "反馈中"),
+        ):
+            partial = start("prac3")
+            assert partial.status == "interrupted"
+            entry = archive.describe_session(partial.path, code, "formal")
+            assert entry.snapshot == "current" and entry.completed == 1
+            assert entry.verified_status == "interrupted" and not entry.third_completed
+            meta, recovered = read_session_snapshot(partial.path)
+            assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 2
+            assert not meta["第三轮练习完成"] and not meta["正式任务已确认"]
+            with (partial.path / "intervals.csv").open(
+                encoding="utf-8-sig", newline=""
+            ) as stream:
+                first, second = csv.DictReader(stream)
+            assert first["区段状态"] == "completed"
+            assert second["区段状态"] == "interrupted"
+            assert second["中断阶段"] == interrupt_phase
+            assert progress().has_unfinished_attempt("prac3")
+            assert "请先完成「连续作答」。" in start("main").detail
 
         partial_meta = partial.path / "meta.json"
         saved_partial_meta = partial_meta.read_bytes()
@@ -560,19 +588,26 @@ def verify_formal_protocol(root, keyboard):
             recovered_third = archive.describe_session(third.path, code, "formal")
             assert recovered_third.snapshot == "previous"
             assert recovered_third.verified_status == "running"
-            assert "连续作答与来源反馈 · 完成状态待核对" in progress().summary()
-            with patch.object(launcher, "open_timed_keyboard") as keyboard:
-                for stage in ("prac3", "main"):
-                    result = start(stage)
-                    assert result.status == "startup_failed"
-                    assert "第三轮练习存档" in result.detail
-                    assert "最新进度待核对" in result.detail
-                keyboard.assert_not_called()
+            pending = progress()
+            assert "连续作答与来源反馈 · 完成状态待核对" in pending.summary()
+            with patch.object(launcher, "open_timed_keyboard") as mock_keyboard:
+                result = start("main")
+                assert result.status == "startup_failed"
+                assert "第三轮练习存档" in result.detail
+                assert "最新进度待核对" in result.detail
+                mock_keyboard.assert_not_called()
+            assert "下一步：在「练习」中选择「连续作答」。" in pending.summary()
+            repeated = start("prac3")
+            assert repeated.status == "completed" and repeated.path != third.path
+            assert not progress().blocked_reason("main")
+            assert third_meta.read_text(encoding="utf-8") == "{"
+            assert (
+                archive.describe_session(third.path, code, "formal").snapshot
+                == "previous"
+            )
         finally:
             third_meta.write_bytes(saved_third_meta)
 
-        repeated = start("prac3")
-        assert repeated.status == "completed" and repeated.path != third.path
         repeat_meta, recovered = read_session_snapshot(repeated.path)
         assert not recovered and repeat_meta["采集阶段"] == "prac3"
         assert repeat_meta["数据表"]["intervals.csv"]["行数"] == 4
@@ -587,7 +622,7 @@ def verify_formal_protocol(root, keyboard):
         assert meta["数据表"]["trials.csv"]["行数"] == 0
         assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
         assert not progress().has_unfinished_attempt("main") and formal_starts == 0
-        assert practice_three_screens == 4
+        assert practice_three_screens == 5
 
         interrupt_at = "published_confirmation"
         failed_confirmation = start("main")
