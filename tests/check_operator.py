@@ -1736,6 +1736,10 @@ def verify_studio_dialogs(root):
                 assert f"{formal_code} · 新建第 2 场" in widget.text()
                 assert "从练习 1" in widget.informativeText()
             if title == "查找场次" and action == "repair_snapshot":
+                table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
+                assert {
+                    table.item(row, 3).text() for row in range(table.rowCount())
+                } == {"当前快照已校验", "无可校验快照"}
                 repair_meta.write_bytes(repair_data)
                 button(widget, "查找").click()
                 action = "返回登记"
@@ -1758,8 +1762,18 @@ def verify_studio_dialogs(root):
                 mode.setCurrentIndex(mode.findData("pilot"))
                 button(widget, "查找").click()
                 assert table.rowCount() == 1 and table.item(0, 1).text() == "预实验"
-                mode.setCurrentIndex(mode.findData("quick"))
+                assert table.item(0, 3).text() == "归属待核对"
+                assert table.item(0, 4).text() == "—"
+                assert any(
+                    "请核对登记表与场次数据是否来自同一份备份。" in label.text()
+                    for label in widget.findChildren(QtWidgets.QLabel)
+                )
+                assert button(widget, "打开场次目录").isEnabled()
                 saved = widget.findChild(QtWidgets.QComboBox, "archive_snapshot_filter")
+                saved.setCurrentIndex(saved.findData("owner_unverified"))
+                button(widget, "查找").click()
+                assert table.rowCount() == 1
+                mode.setCurrentIndex(mode.findData("quick"))
                 saved.setCurrentIndex(saved.findData("current"))
                 date = widget.findChild(QtWidgets.QDateEdit, "archive_date")
                 widget.findChild(QtWidgets.QCheckBox, "archive_use_date").setChecked(

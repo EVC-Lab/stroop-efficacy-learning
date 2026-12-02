@@ -70,6 +70,14 @@ def verify_archive_ownership(root):
     )
     registry.require_registered_code(restored, "formal", "S001")
     assert formal_progress(restored, "S001", 1).completed["prac1"] == 1
+    (restored_entry,) = archive.list_sessions(
+        restored,
+        "S001",
+        registered_owner_for=lambda mode, code: registry.require_registered_code(
+            restored, mode, code
+        ),
+    )
+    assert restored_entry.snapshot == "current" and restored_entry.status == "completed"
 
     duplicate = root / "copied-session"
     assert issue_code(duplicate, "formal", "归档丙") == "S001"
@@ -90,10 +98,19 @@ def verify_archive_ownership(root):
     assert formal_progress(duplicate, "S001", 2).unreadable_plan
 
     mixed = foreign / "formal" / "S001"
+    expected_owner = registry.require_registered_code(foreign, "formal", "S001")
     copytree(subject, mixed)
     expect_registration_error(
         lambda: registry.require_registered_code(foreign, "formal", "S001"), "归属不符"
     )
+    (folder_entry,) = archive.list_sessions(foreign, "S001")
+    assert folder_entry.snapshot == "current"
+    (mixed_entry,) = archive.list_sessions(
+        foreign, "S001", registered_owner_for=lambda _mode, _code: expected_owner
+    )
+    assert mixed_entry.path == mixed / run.name
+    assert mixed_entry.snapshot == "owner_unverified"
+    assert mixed_entry.status == "unverified" and mixed_entry.completed == "—"
     (marker,) = mixed.glob(f"{registry.ARCHIVE_OWNER_PREFIX}*")
     marker.unlink()
     expect_registration_error(

@@ -28,7 +28,10 @@ SNAPSHOT_STATUS = {
     "current": "当前快照已校验",
     "previous": "可恢复上一份快照",
     "unreadable": "无可校验快照",
+    "owner_unverified": "归属待核对",
 }
+# None indicates that a registry lookup was attempted but found no verifiable owner.
+_UNCHECKED_OWNER = object()
 PENDING_FORMAL_PREFIX = ".pending-formal-"
 ARCHIVE_OWNER_PREFIX = ".registration-owner-"
 SESSION_OWNER_FIELD = "场次归属校验"
@@ -174,9 +177,11 @@ def _third_practice_interval_count(meta, interval_data):
     return completed
 
 
-def describe_session(directory, code, mode, *, include_summary=False):
+def describe_session(
+    directory, code, mode, *, include_summary=False, registered_owner=_UNCHECKED_OWNER
+):
     directory_plan = _encoded_plan(directory.name) if mode in STAGED_MODES else None
-    owner_tag = None
+    owner = owner_tag = None
     if directory_plan is not None:
         try:
             owner = archive_owner(directory.parent.iterdir())
@@ -213,9 +218,23 @@ def describe_session(directory, code, mode, *, include_summary=False):
             return practice_intervals is not None
         return True
 
-    snapshot, recovered = read_verified_snapshot(
-        directory, matches_snapshot=matches_archive
+    owner_unverified = registered_owner is not _UNCHECKED_OWNER and (
+        registered_owner is None or owner != registered_owner
     )
+    if owner_unverified:
+        snapshot, recovered = None, False
+        snapshot_status = "owner_unverified"
+    else:
+        snapshot, recovered = read_verified_snapshot(
+            directory, matches_snapshot=matches_archive
+        )
+        snapshot_status = (
+            "previous"
+            if recovered
+            else "current"
+            if snapshot is not None
+            else "unreadable"
+        )
     meta, files = snapshot if snapshot is not None else ({}, {})
     status = meta.get("会话状态", "unverified")
     if not isinstance(status, str) or status not in STATUS:
@@ -231,7 +250,7 @@ def describe_session(directory, code, mode, *, include_summary=False):
         str(meta.get("会话开始时间") or ""),
         str(meta.get("会话结束时间") or "") if not recovered else "",
         directory,
-        "previous" if recovered else ("current" if meta else "unreadable"),
+        snapshot_status,
         _version_label(meta),
         directory_plan,
         str(meta.get("采集阶段") or ""),
@@ -243,8 +262,8 @@ def describe_session(directory, code, mode, *, include_summary=False):
     )
 
 
-def list_sessions(root, code=""):
-    """只查询正式采集、预实验和快跑目录中的当前会话。"""
+def list_sessions(root, code="", *, registered_owner_for=None):
+    """List archives, optionally checking staged ownership against the registry."""
     root = Path(root)
     entries = []
     for mode in MODES:
@@ -255,10 +274,23 @@ def list_sessions(root, code=""):
             if subject.is_dir() and (
                 not code or subject.name.casefold() == code.casefold()
             ):
-                entries.extend(
-                    describe_session(path, subject.name, mode)
+                paths = [
+                    path
                     for path in subject.iterdir()
                     if is_session_directory(path, mode)
+                ]
+                if not paths:
+                    continue
+                registered_owner = (
+                    registered_owner_for(mode, subject.name)
+                    if registered_owner_for is not None and mode in STAGED_MODES
+                    else _UNCHECKED_OWNER
+                )
+                entries.extend(
+                    describe_session(
+                        path, subject.name, mode, registered_owner=registered_owner
+                    )
+                    for path in paths
                 )
 
     def chronological_key(entry):
