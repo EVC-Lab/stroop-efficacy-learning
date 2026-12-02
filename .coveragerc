@@ -1,0 +1,8 @@
+[run]
+branch = True
+source = .
+relative_files = True
+omit = tests/*
+
+[report]
+include_namespace_packages = True

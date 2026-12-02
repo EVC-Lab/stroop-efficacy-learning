@@ -34,7 +34,7 @@ jobs:
           cache-dependency-path: .github/workflows/ci.yml
 
       - name: Install check dependencies
-        run: python -m pip install "psychopy==2026.2.5" "ruff==0.15.11"
+        run: python -m pip install "psychopy==2026.2.5" "ruff==0.15.11" "coverage==7.18.0"
 
       - name: Check Python formatting
         run: python -m ruff format --check run.py stroop_efficacy ui tests packaging
@@ -46,18 +46,62 @@ jobs:
           python -m ruff check --select E9,F63,F7,F82 run.py stroop_efficacy ui tests packaging
 
       - name: Test virtual timing (250 ms ISI)
-        run: python tests/check_timing.py --isi 0.25
+        run: python -m coverage run tests/check_timing.py --isi 0.25
 
       - name: Test virtual timing (150 ms ISI)
-        run: python tests/check_timing.py --isi 0.15
+        run: python -m coverage run --append tests/check_timing.py --isi 0.15
 
       - name: Verify synthetic behavior exports and joins
-        run: python tests/check_behavior_export.py
+        run: python -m coverage run --append tests/check_behavior_export.py
 
       - name: Verify standalone release metadata and paths
-        run: python tests/check_standalone.py
+        run: python -m coverage run --append tests/check_standalone.py
 
       - name: Verify operator window and session archive
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python tests/check_operator.py --studio-ui
+        run: python -m coverage run --append tests/check_operator.py --studio-ui
+
+      - name: Generate Python coverage report
+        run: |
+          python -m coverage xml -o "${{ runner.temp }}/coverage.xml"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m coverage report --format=markdown |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      - name: Save coverage report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: python-coverage
+          path: ${{ runner.temp }}/coverage.xml
+          if-no-files-found: error
+
+  codecov:
+    name: Publish Python coverage to Codecov
+    needs: checks
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download coverage report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: python-coverage
+          path: ${{ runner.temp }}/coverage
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        continue-on-error: true
+        with:
+          use_oidc: true
+          files: ${{ runner.temp }}/coverage/coverage.xml
+          disable_search: true
+          fail_ci_if_error: true
