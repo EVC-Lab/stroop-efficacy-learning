@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from PyQt6 import QtCore, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from stroop_efficacy.archive import ArchiveEntry  # noqa: E402
 from stroop_efficacy.registration import RegistrationError  # noqa: E402
 from ui import common, operator, session_browser, session_result  # noqa: E402
 
@@ -387,6 +388,43 @@ class OperatorResilienceTests(unittest.TestCase):
         if errors:
             raise errors[0]
         self.assertIn("cannot read", warning.call_args.args[2])
+
+    def test_browser_shows_plan_without_stage_for_unreadable_archive(self):
+        entry = ArchiveEntry(
+            code="S001",
+            mode="formal",
+            session_id="p1-" + "a" * 32,
+            status="unverified",
+            completed="—",
+            started_at="",
+            finished_at="",
+            path=self.root,
+            snapshot="unreadable",
+            version="",
+            planned_session=1,
+        )
+        errors = []
+
+        def inspect_selection():
+            dialog = self.app.activeModalWidget()
+            try:
+                location = next(
+                    label
+                    for label in dialog.findChildren(QtWidgets.QLabel)
+                    if label.text().startswith("会话编号")
+                )
+                self.assertIn("计划采集场次  1\n任务版本", location.text())
+                self.assertNotIn(" · ", location.text())
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                dialog.accept()
+
+        QtCore.QTimer.singleShot(0, inspect_selection)
+        with patch.object(session_browser, "list_sessions", return_value=[entry]):
+            session_browser.browse_sessions(self.root, "", None)
+        if errors:
+            raise errors[0]
 
     def test_summary_reports_no_assessable_responses(self):
         stats = SimpleNamespace(assessed=0)
