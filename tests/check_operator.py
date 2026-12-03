@@ -72,6 +72,10 @@ def verify_archive(root):
     assert formal == CFG
     assert launcher.start_session(INFO, "unsupported", root).status == "startup_failed"
 
+    invalid_plan = launcher.start_session(INFO, "formal", root, plan=0, stage="prac1")
+    assert invalid_plan.status == "startup_failed"
+    assert "计划采集场次须为正整数" in invalid_plan.detail
+
     clock = VirtualClock()
     keyboard = ScriptedKeyboard(clock.getTime)
     window_sizes = []
