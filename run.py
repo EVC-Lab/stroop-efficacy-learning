@@ -3,7 +3,6 @@
 import traceback
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
-from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 
@@ -13,6 +12,7 @@ from stroop_efficacy.archive import (
     participant_code,
     performance_first,
 )
+from stroop_efficacy.collection import Protocol
 from stroop_efficacy.device_check import check_devices
 from stroop_efficacy.experiment import SessionInterrupted, StroopEfficacyExp
 from stroop_efficacy.formal_progress import (
@@ -23,6 +23,7 @@ from stroop_efficacy.formal_progress import (
 from stroop_efficacy.registration import require_registered_code
 from stroop_efficacy.rehearsal import require_rehearsal_owner
 from stroop_efficacy.timing import open_timed_keyboard
+from ui.collection import CollectionSettings
 from ui.operator import run_operator_panel
 
 ENTRYPOINT = Path(__file__).resolve()
@@ -94,6 +95,7 @@ def start_session(
     stage=None,
     retry=None,
     new_plan=False,
+    batch=None,
 ):
     """登记页的启动入口。在打开实验窗前重新检查存档与前置条件。"""
     if mode not in MODES:
@@ -111,7 +113,10 @@ def start_session(
                 )
             owner = require_rehearsal_owner(archive_root, code)
         else:
-            owner = require_registered_code(archive_root, code)
+            if batch is not None:
+                batch.verify(protocol=Protocol.current())
+                archive_root = batch.root
+            owner = require_registered_code(batch or archive_root, code)
         with lock_formal_run(archive_root, code, request.plan, mode=mode):
             participant = participant_progress(archive_root, code, mode=mode)
             if new_plan and (
@@ -138,13 +143,18 @@ def start_session(
                 )
             if mode != REHEARSAL_MODE:
                 owner = require_registered_code(
-                    archive_root, code, prepare_archive=True
+                    batch or archive_root, code, prepare_archive=True
                 )
             return _start_registered(
                 info,
                 mode,
                 archive_root,
-                formal_run=replace(request, archive_owner=owner),
+                formal_run=replace(
+                    request,
+                    archive_owner=owner,
+                    batch_id=batch.id if batch else None,
+                    batch_purpose=batch.purpose if batch else None,
+                ),
             )
     except (OSError, ValueError) as exc:
         return SessionResult("startup_failed", detail=f"无法开始该阶段。{exc}")
@@ -174,12 +184,12 @@ def _start_registered(info, mode, archive_root, *, formal_run=None):
 
 def launch_experiment():
     """保持实验员窗口开启，直至实验员关闭。"""
-    from stroop_efficacy.runtime import default_archive_root, display_version
+    from stroop_efficacy.runtime import display_version
 
-    root = default_archive_root()
     run_operator_panel(
-        root,
-        start_session=partial(start_session, archive_root=root),
+        None,
+        start_session=start_session,
+        collection=CollectionSettings(Protocol.current()),
         check_devices=check_devices,
         version=display_version(ENTRYPOINT),
     )

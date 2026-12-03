@@ -1,5 +1,6 @@
 """Local identity lookup and transactional participant-code assignment."""
 
+import csv
 import os
 import re
 import sqlite3
@@ -18,7 +19,7 @@ from .archive import (
     is_session_directory,
     participant_code,
 )
-from .runtime import DATA_DIR_ENV
+from .collection import Batch, CollectionError
 from .session_data import RECOVERY_FILE, TABLE_FIELDS
 
 REGISTRY_DIRECTORY = ".participant-registry"
@@ -28,15 +29,29 @@ SEX_OPTIONS = ("女", "男", "其他")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS participants (
     person_id INTEGER PRIMARY KEY,
-    owner_key TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
     name_key TEXT NOT NULL,
     sex TEXT NOT NULL,
-    birthday TEXT NOT NULL,
-    code TEXT NOT NULL UNIQUE
+    birthday TEXT NOT NULL
 )
 """
-SELECT_REGISTRATION = "SELECT person_id, name, sex, birthday, code FROM participants"
+ENROLLMENTS = """
+CREATE TABLE IF NOT EXISTS enrollments (
+    batch_id TEXT NOT NULL,
+    person_id INTEGER NOT NULL REFERENCES participants(person_id),
+    owner_key TEXT NOT NULL UNIQUE,
+    code TEXT NOT NULL,
+    label TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    PRIMARY KEY (batch_id, person_id),
+    UNIQUE (batch_id, code)
+)
+"""
+SELECT_REGISTRATION = """
+SELECT p.person_id, p.name, p.sex, p.birthday, e.code
+FROM participants p
+LEFT JOIN enrollments e ON p.person_id = e.person_id AND e.batch_id = ?
+"""
 STALE_REGISTRATION = "登记已被其他窗口更新。请重新核对后再提交。"
 STAGED_REGISTRY_ERROR = (
     "采集目录有场次数据，但缺少对应的登记表或登记表为空。请核对保存位置与备份。"
@@ -89,7 +104,20 @@ class Identity:
 class Registration:
     person_id: int
     identity: Identity
-    code: str
+    code: str | None
+    other_batches: tuple[tuple[str, str, str], ...] = ()
+
+    @property
+    def attended_pilot(self):
+        return any(purpose == "pilot" for _, purpose, _ in self.other_batches)
+
+
+def _batch_id(scope):
+    return scope.id if isinstance(scope, Batch) else "local"
+
+
+def _archive_root(scope):
+    return scope.root if isinstance(scope, Batch) else Path(scope)
 
 
 def _require_private(path):
@@ -140,24 +168,30 @@ def _check_registration_root(root):
                 continue
         raise RegistrationError(
             f"首次登记发现已有归档或非预期目录。请核对 {root}，"
-            f"或在启动前用 {DATA_DIR_ENV} 指定空数据目录。"
+            "或选择空数据目录新建项目。"
         )
 
 
 @contextmanager
-def _registry(root, *, write=False):
-    root = Path(root)
+def _registry(scope, *, write=False):
+    batch = scope if isinstance(scope, Batch) else None
+    root = batch.project.root if batch else Path(scope)
     path = root / REGISTRY_DIRECTORY / REGISTRY_FILENAME
     try:
+        if batch:
+            batch.verify()
+        staged_roots = batch.project.batches_dir.iterdir() if batch else (root,)
+        staged_data = any(_has_staged_data(directory) for directory in staged_roots)
         try:
             path.lstat()
         except FileNotFoundError:
-            if _has_staged_data(root):
+            if staged_data:
                 raise RegistrationError(STAGED_REGISTRY_ERROR)
             if not write:
                 yield None
                 return
-            _check_registration_root(root)
+            if not batch:
+                _check_registration_root(root)
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             _require_private(path.parent)
             try:
@@ -176,89 +210,103 @@ def _registry(root, *, write=False):
             )
         ) as db:
             with db:
-                if write:
-                    db.execute("BEGIN IMMEDIATE")
+                db.execute("PRAGMA foreign_keys = ON")
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 columns = {
                     column[1]
                     for column in db.execute("PRAGMA table_info(participants)")
                 }
                 has_table = bool(columns)
-                if has_table and not {"owner_key", "code"} <= columns:
+                if has_table and (
+                    "code" in columns
+                    or not db.execute("PRAGMA table_info(enrollments)").fetchall()
+                ):
                     raise RegistrationError(
                         "登记表格式与本版不一致。首次使用本版请选择空数据目录。"
                     )
-                if _has_staged_data(root):
-                    if (
-                        not has_table
-                        or db.execute(
-                            SELECT_REGISTRATION + " WHERE name_key IS NOT NULL LIMIT 1"
-                        ).fetchone()
-                        is None
-                    ):
-                        raise RegistrationError(STAGED_REGISTRY_ERROR)
+                if staged_data and (
+                    not has_table
+                    or db.execute("SELECT 1 FROM enrollments LIMIT 1").fetchone()
+                    is None
+                ):
+                    raise RegistrationError(STAGED_REGISTRY_ERROR)
                 if not has_table:
                     if not write:
                         yield None
                         return
-                    _check_registration_root(root)
+                    if not batch:
+                        _check_registration_root(root)
                     db.execute(SCHEMA)
+                    db.execute(ENROLLMENTS)
                 yield db
     except RegistrationError:
         raise
+    except CollectionError as exc:
+        raise RegistrationError(str(exc)) from None
     except (OSError, sqlite3.Error):
         raise RegistrationError(
             "本地登记表暂不可用。请检查保存位置、权限和其他登记窗口后重试。"
         ) from None
 
 
-def _registration(row):
+def _registration(db, row, batch_id):
     person_id, name, sex, birthday, code = row
-    return Registration(person_id, Identity(name, sex, birthday), code)
+    history = tuple(
+        db.execute(
+            "SELECT label, purpose, code FROM enrollments "
+            "WHERE person_id = ? AND batch_id <> ? ORDER BY batch_id",
+            (person_id, batch_id),
+        )
+    )
+    return Registration(person_id, Identity(name, sex, birthday), code, history)
 
 
-def _find(db, identity):
+def _find(db, identity, batch_id):
     if db is None:
         return ()
     identity_key = (identity.name_key, identity.sex, identity.birthday)
     rows = db.execute(
         SELECT_REGISTRATION
         + """
-        WHERE name_key = ? OR (sex = ? AND birthday = ?)
-        ORDER BY (name_key = ? AND sex = ? AND birthday = ?) DESC, person_id
+        WHERE p.name_key = ? OR (p.sex = ? AND p.birthday = ?)
+        ORDER BY (p.name_key = ? AND p.sex = ? AND p.birthday = ?) DESC, p.person_id
         """,
-        identity_key * 2,
+        (batch_id, *identity_key, *identity_key),
     )
-    return tuple(map(_registration, rows))
+    return tuple(_registration(db, row, batch_id) for row in rows)
 
 
 def find_registrations(root, identity):
-    """Read possible matches within the current batch."""
+    """Read possible identity matches across the project."""
     with _registry(root) as db:
-        return _find(db, identity)
+        return _find(db, identity, _batch_id(root))
 
 
-def _get_registration(db, person_id):
+def _get_registration(db, batch_id, person_id):
     if db is None:
         return None
     row = db.execute(
-        SELECT_REGISTRATION + " WHERE person_id = ?", (person_id,)
+        SELECT_REGISTRATION + " WHERE p.person_id = ?", (batch_id, person_id)
     ).fetchone()
-    return _registration(row) if row is not None else None
+    return _registration(db, row, batch_id) if row is not None else None
 
 
 def get_registration(root, person_id):
     with _registry(root) as db:
-        return _get_registration(db, person_id)
+        return _get_registration(db, _batch_id(root), person_id)
 
 
 def get_registration_by_code(root, value):
     """Look up a participant by code in the current batch."""
     code = participant_code(value)
+    batch_id = _batch_id(root)
     with _registry(root) as db:
         if db is None:
             return None
-        row = db.execute(SELECT_REGISTRATION + " WHERE code = ?", (code,)).fetchone()
-    return _registration(row) if row is not None else None
+        row = db.execute(
+            SELECT_REGISTRATION + " WHERE e.code = ?", (batch_id, code)
+        ).fetchone()
+        return _registration(db, row, batch_id) if row is not None else None
 
 
 def _check_archive_owner(directory, marker):
@@ -284,7 +332,8 @@ def require_registered_code(root, code, *, prepare_archive=False):
     with _registry(root) as db:
         row = (
             db.execute(
-                "SELECT owner_key FROM participants WHERE code = ?", (code,)
+                "SELECT owner_key FROM enrollments WHERE batch_id = ? AND code = ?",
+                (_batch_id(root), code),
             ).fetchone()
             if db is not None
             else None
@@ -293,7 +342,7 @@ def require_registered_code(root, code, *, prepare_archive=False):
         raise RegistrationError(
             "此编号在本批次未登记。请核对编号，或使用「登记参与者」。"
         )
-    directory = Path(root) / COLLECTION_MODE / code
+    directory = _archive_root(root) / COLLECTION_MODE / code
     token = uuid5(NAMESPACE_OID, row[0]).hex
     marker = directory / f"{ARCHIVE_OWNER_PREFIX}{token}"
     bound = _check_archive_owner(directory, marker)
@@ -306,11 +355,13 @@ def require_registered_code(root, code, *, prepare_archive=False):
 
 def _next_code(db, root):
     issued = db.execute(
-        "SELECT code FROM participants ORDER BY LENGTH(code) DESC, code DESC LIMIT 1"
+        "SELECT code FROM enrollments WHERE batch_id = ? "
+        "ORDER BY LENGTH(code) DESC, code DESC LIMIT 1",
+        (_batch_id(root),),
     ).fetchone()
     highest = int(issued[0][1:]) if issued else 0
     code = f"S{highest + 1:03d}"
-    if os.path.lexists(Path(root) / COLLECTION_MODE / code):
+    if os.path.lexists(_archive_root(root) / COLLECTION_MODE / code):
         raise RegistrationError(
             "待发编号已有归档目录。请核对登记表与场次数据是否来自同一份备份。"
         )
@@ -318,27 +369,77 @@ def _next_code(db, root):
 
 
 def register_participant(root, identity, *, reviewed, selected=None):
-    """Recheck the reviewed matches and save the chosen registration atomically."""
+    """Recheck the reviewed matches and save the batch enrollment atomically."""
     if selected is not None and selected not in reviewed:
         raise ValueError("请先选择并核对已有登记。")
+    batch_id = _batch_id(root)
+    batch = root if isinstance(root, Batch) else None
     with _registry(root, write=True) as db:
-        if _find(db, identity) != reviewed:
+        if _find(db, identity, batch_id) != reviewed:
             raise RegistrationError(STALE_REGISTRATION)
         if selected is not None:
-            return selected.code
+            if selected.code is not None:
+                return selected.code
+            if (
+                batch
+                and batch.purpose == "formal"
+                and selected.attended_pilot
+                and not batch.allow_after_pilot
+            ):
+                raise RegistrationError(
+                    "本批次的招募方案不允许已参加预实验的参与者再次参加。"
+                )
+            person_id = selected.person_id
+        else:
+            person_id = db.execute(
+                "INSERT INTO participants (name, name_key, sex, birthday) VALUES (?, ?, ?, ?)",
+                (identity.name, identity.name_key, identity.sex, identity.birthday),
+            ).lastrowid
         code = _next_code(db, root)
         db.execute(
-            "INSERT INTO participants (owner_key, name, name_key, sex, birthday, code) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO enrollments (batch_id, person_id, owner_key, code, label, purpose) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
             (
+                batch_id,
+                person_id,
                 uuid4().hex,
-                identity.name,
-                identity.name_key,
-                identity.sex,
-                identity.birthday,
                 code,
+                batch.label if batch else "",
+                batch.purpose if batch else "",
             ),
         )
     return code
+
+
+def export_batch_links(batch, other, destination):
+    """Export only the enrollment codes for people present in both batches."""
+    if batch.project != other.project or batch.id == other.id:
+        raise RegistrationError("请选择同一项目的两个不同批次。")
+    other.verify()
+    with _registry(batch) as db:
+        pairs = (
+            db.execute(
+                """SELECT a.code, b.code
+                   FROM enrollments a JOIN enrollments b ON a.person_id = b.person_id
+                   WHERE a.batch_id = ? AND b.batch_id = ? ORDER BY a.code""",
+                (batch.id, other.id),
+            ).fetchall()
+            if db is not None
+            else ()
+        )
+    output = Path(destination)
+    stream = output.open("x", encoding="utf-8-sig", newline="")
+    try:
+        with stream:
+            writer = csv.writer(stream)
+            writer.writerow(("批次ID1", "参与者编号1", "批次ID2", "参与者编号2"))
+            writer.writerows(
+                (batch.id, first, other.id, second) for first, second in pairs
+            )
+    except OSError:
+        output.unlink(missing_ok=True)
+        raise
+    return len(pairs)
 
 
 def _other_registrations(records, person_id):
@@ -352,9 +453,14 @@ def find_correction_matches(root, original, identity):
 def correct_registration(root, original, identity, *, reviewed):
     """Save the reviewed correction only while both registry snapshots still match."""
     with _registry(root, write=True) as db:
-        if _get_registration(db, original.person_id) != original:
+        if _get_registration(db, _batch_id(root), original.person_id) != original:
             raise RegistrationChanged(STALE_REGISTRATION)
-        if _other_registrations(_find(db, identity), original.person_id) != reviewed:
+        if (
+            _other_registrations(
+                _find(db, identity, _batch_id(root)), original.person_id
+            )
+            != reviewed
+        ):
             raise RegistrationError("可能匹配的登记已更新。请再次核对后提交。")
         db.execute(
             "UPDATE participants SET name = ?, name_key = ?, sex = ?, birthday = ? WHERE person_id = ?",

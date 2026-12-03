@@ -397,6 +397,11 @@ class StroopEfficacyExp:
             出题估计帧长s=self.frame_period,
         )
         if self.formal_run is not None:
+            if self.formal_run.batch_id is not None:
+                meta.update(
+                    批次ID=self.formal_run.batch_id,
+                    批次用途=self.formal_run.batch_purpose,
+                )
             meta[SESSION_OWNER_FIELD] = session_owner_tag(
                 self.formal_run.archive_owner, self.session_id
             )

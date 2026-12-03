@@ -19,8 +19,10 @@ from stroop_efficacy.formal_progress import (
     STAGE_LABELS,
     participant_progress,
 )
+from stroop_efficacy.collection import CollectionError
 from stroop_efficacy.registration import RegistrationError, require_registered_code
 
+from .collection import request_collection
 from .common import confirm_action, open_folder, plain_label
 from .registration import request_registration
 from .rehearsal import RehearsalControls
@@ -69,8 +71,15 @@ def choose_practice(parent, progress):
     return selection
 
 
-def run_operator_panel(root, *, start_session, check_devices, version):
+def run_operator_panel(root, *, start_session, check_devices, version, collection=None):
     ensureQtApp()
+    project = batch = None
+    startup_notice = ""
+    if collection is not None:
+        project, batch, startup_notice = collection.restore()
+        root = project.root if project else None
+    formal_root = batch.root if batch else root
+
     dialog = OperatorDialog()
     dialog.setWindowTitle("色词 Stroop · 实验员登记")
     dialog.setMinimumWidth(520)
@@ -93,13 +102,13 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     direction_field.addItem("自动（按编号最后一个数字）", "自动")
     direction_field.addItem("手动指定 A", "正向")
     direction_field.addItem("手动指定 B", "反向")
-    path = plain_label(str(root))
+    path = plain_label(str(root) if root is not None else "尚未选择项目")
     path.setObjectName("archive_path")
     for row, (caption, field) in enumerate(
         (
             ("参与者编码", code_field),
             ("序列分配", direction_field),
-            ("本批保存目录", path),
+            ("保存位置" if collection is not None else "本批保存目录", path),
             ("任务版本", plain_label(version)),
         )
     ):
@@ -110,6 +119,18 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             form.addLayout(code_row, row, 1)
         else:
             form.addWidget(field, row, 1)
+    if collection is not None:
+        batch_label = plain_label("")
+        batch_label.setObjectName("active_batch")
+        config_actions = QtWidgets.QHBoxLayout()
+        config_actions.addWidget(batch_label, 1)
+        config = QtWidgets.QPushButton("采集设置")
+        config.setAutoDefault(False)
+        open_archive = QtWidgets.QPushButton("打开目录")
+        open_archive.setAutoDefault(False)
+        config_actions.addWidget(config)
+        config_actions.addWidget(open_archive)
+        layout.addLayout(config_actions)
     layout.addLayout(form)
 
     formal_layout = QtWidgets.QVBoxLayout()
@@ -187,8 +208,8 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     development.setObjectName("development_controls")
     dev_layout = QtWidgets.QFormLayout(development)
     dev_layout.setContentsMargins(16, 0, 0, 0)
-    quick_root = root / "quick"
-    dev_path = plain_label(str(quick_root))
+    quick_root = root / "quick" if root is not None else None
+    dev_path = plain_label(str(quick_root) if quick_root is not None else "")
     dev_path.setObjectName("development_archive_path")
     dev_start = QtWidgets.QPushButton("启动快跑")
     dev_start.setAutoDefault(False)
@@ -197,7 +218,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     dev_layout.addRow(dev_start)
     add_disclosure("开发与验证", "development", development)
 
-    notice = plain_label("")
+    notice = plain_label(startup_notice)
     layout.addWidget(notice)
     latest = QtWidgets.QGroupBox("最近一场")
     latest_layout = QtWidgets.QVBoxLayout(latest)
@@ -225,6 +246,18 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             dialog.showNormal()
             dialog.raise_()
             dialog.activateWindow()
+
+    def start_current(info, mode, **kwargs):
+        if collection is not None:
+            try:
+                project.verify()
+            except CollectionError as exc:
+                notice.setText(str(exc))
+                return None
+            kwargs["archive_root"] = root
+            if mode == "formal":
+                kwargs["batch"] = batch
+        return run_in_task_window(start_session, info, mode, **kwargs)
 
     def show_device_check():
         try:
@@ -271,7 +304,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             new_code.setFocus()
 
     def show_history():
-        browse_sessions(root, selected_code or "", dialog)
+        scope = (
+            {"batch": batch, "project_scope": True} if collection is not None else {}
+        )
+        browse_sessions(root, selected_code or "", dialog, **scope)
         update_preview()
 
     def fit_content():
@@ -283,13 +319,50 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         dialog.setMinimumHeight(height)
         return height
 
+    def show_collection():
+        nonlocal project, batch, root, formal_root, quick_root, selected_code, last_path
+        selected = request_collection(dialog, collection, project, batch)
+        if selected is None:
+            return
+        if selected != (project, batch):
+            project, batch = selected
+            root = project.root
+            formal_root = batch.root if batch else root
+            quick_root = root / "quick"
+            rehearsal.root = root
+            rehearsal.reload()
+            selected_code = last_path = None
+            code_field.clear()
+            with QtCore.QSignalBlocker(direction_field):
+                direction_field.setCurrentIndex(0)
+            latest.hide()
+        notice.clear()
+        refresh_collection()
+        update_preview()
+
+    def refresh_collection():
+        batch_label.setText(
+            f"当前批次  {batch.description}" if batch else "当前批次  未选择"
+        )
+        shown_root = formal_root or root
+        caption = str(shown_root) if shown_root else "尚未选择项目"
+        if collection.override:
+            caption += " · 环境变量指定项目"
+        path.setText(caption)
+        open_archive.setEnabled(root is not None)
+        new_code.setEnabled(batch is not None)
+        history.setEnabled(root is not None)
+        rehearsal.setEnabled(root is not None)
+        dev_start.setEnabled(root is not None)
+        dev_path.setText(str(quick_root) if quick_root else "请先选择项目")
+
     def open_registration(*, view_current=False):
         nonlocal last_path, selected_code
         if view_current and selected_code is None:  # pragma: no cover
             return
         result = request_registration(
             dialog,
-            root,
+            batch or root,
             current_code=selected_code if view_current else None,
         )
         if result is None:
@@ -315,13 +388,17 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         choices = []
         progress = None
         sequence = None
-        if code is None:
+        if collection is not None and batch is None:
+            summary = "在「采集设置」中选择项目和批次后，即可登记参与者。"
+        elif code is None:
             summary = "点击「登记参与者」，选择已有参与者或登记新人。"
         else:
             try:
-                require_registered_code(root, code)
-                participant = participant_progress(root, code, mode=mode)
-            except RegistrationError as exc:
+                if batch is not None:
+                    batch.verify(protocol=collection.protocol)
+                require_registered_code(batch or root, code)
+                participant = participant_progress(formal_root, code, mode=mode)
+            except (CollectionError, RegistrationError) as exc:
                 summary = str(exc)
             except OSError:
                 summary = f"无法读取{MODES[mode]}进度。请检查保存位置。"
@@ -432,8 +509,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
 
     def run_stage(info, mode, plan, stage, *, retry=None, new_plan=False):
         notice.clear()
-        result = run_in_task_window(
-            start_session,
+        result = start_current(
             info,
             mode,
             plan=plan,
@@ -441,7 +517,8 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             retry=retry,
             new_plan=new_plan,
         )
-        show_result(result, info["被试编号"], mode, plan=plan, stage=stage)
+        if result is not None:
+            show_result(result, info["被试编号"], mode, plan=plan, stage=stage)
 
     def launch_quick():
         code = f"QA-{new_session_id()[:16].upper()}"
@@ -455,8 +532,9 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             f"窗口模式，12 个区段，仅供检查流程。\n保存位置  {quick_root / code}",
             "确认启动",
         ):
-            result = run_in_task_window(start_session, info, "quick")
-            show_result(result, code, "quick")
+            result = start_current(info, "quick")
+            if result is not None:
+                show_result(result, code, "quick")
 
     rehearsal.status_changed.connect(fit_content)
     new_code.clicked.connect(lambda: open_registration())
@@ -470,6 +548,12 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     practice.clicked.connect(lambda: launch_formal(choose_stage=True))
     retest.clicked.connect(launch_retest)
     dev_start.clicked.connect(launch_quick)
-    new_code.setFocus()
+    if collection is not None:
+        config.clicked.connect(show_collection)
+        open_archive.clicked.connect(lambda: open_folder(formal_root or root, dialog))
+        refresh_collection()
+        (new_code if batch else config).setFocus()
+    else:
+        new_code.setFocus()
     update_preview()
     dialog.exec()

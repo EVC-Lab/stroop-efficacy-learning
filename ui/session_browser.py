@@ -9,7 +9,9 @@ from stroop_efficacy.registration import RegistrationError, require_registered_c
 from .common import open_folder, plain_label
 
 
-def browse_sessions(root, initial_code, parent, *, initial_mode=""):
+def browse_sessions(
+    root, initial_code, parent, *, initial_mode="", batch=None, project_scope=False
+):
     dialog = QtWidgets.QDialog(parent)
     dialog.setWindowTitle("查找场次")
     dialog.resize(860, 420)
@@ -29,7 +31,8 @@ def browse_sessions(root, initial_code, parent, *, initial_mode=""):
     mode.setObjectName("archive_mode_filter")
     mode.addItem("全部模式", "")
     for key, name in MODES.items():
-        mode.addItem(name, key)
+        if key != "formal" or not project_scope or batch is not None:
+            mode.addItem(name, key)
     mode.setCurrentIndex(mode.findData(initial_mode))
     saved = QtWidgets.QComboBox()
     saved.setObjectName("archive_snapshot_filter")
@@ -101,7 +104,7 @@ def browse_sessions(root, initial_code, parent, *, initial_mode=""):
 
     def registered_owner(code):
         try:
-            return require_registered_code(root, code)
+            return require_registered_code(batch or root, code)
         except RegistrationError:
             return None
 
@@ -109,7 +112,11 @@ def browse_sessions(root, initial_code, parent, *, initial_mode=""):
         nonlocal entries
         try:
             matches = list_sessions(
-                root, field.text().strip(), registered_owner_for=registered_owner
+                root,
+                field.text().strip(),
+                registered_owner_for=registered_owner,
+                batch_root=batch.root if batch else None,
+                include_collection=not project_scope or batch is not None,
             )
         except OSError as exc:
             QtWidgets.QMessageBox.warning(dialog, "无法读取场次目录", str(exc))

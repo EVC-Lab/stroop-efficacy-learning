@@ -1056,11 +1056,10 @@ def verify_startup_checks(root):
         patch.object(launcher, "run_operator_panel") as panel,
     ):
         launcher.launch_experiment()
-    bound_root = panel.call_args.args[0]
-    assert bound_root == alternate.resolve()
-    assert (
-        panel.call_args.kwargs["start_session"].keywords["archive_root"] == bound_root
-    )
+    assert panel.call_args.args == (None,)
+    settings = panel.call_args.kwargs["collection"]
+    assert settings.override and settings.suggested_root == alternate.resolve()
+    assert panel.call_args.kwargs["start_session"] is launcher.start_session
 
     blocked = root / "blocked"
     blocked.write_text("This is a file.", encoding="utf-8")

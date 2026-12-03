@@ -51,6 +51,9 @@ class RehearsalControls(QtWidgets.QWidget):
         self.start.clicked.connect(lambda: self.launch(choose_stage=False))
 
     def reload(self, *, select=None):
+        if self.root is None:
+            self.show_unavailable("请先在「采集设置」中选择项目。")
+            return
         selected = select or self.records.currentData()
         try:
             codes = list_rehearsals(self.root)

@@ -34,6 +34,8 @@ class FormalRun:
     plan: int
     stage: str
     archive_owner: str | None = field(default=None, repr=False)
+    batch_id: str | None = None
+    batch_purpose: str | None = None
 
     def __post_init__(self):
         if type(self.plan) is not int or self.plan < 1:

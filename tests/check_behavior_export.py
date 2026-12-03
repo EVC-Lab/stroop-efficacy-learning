@@ -122,13 +122,16 @@ def verify_export(tmpdir):
             patch.object(task, "datetime", SimpleNamespace(now=lambda: fixed_time))
         )
         root = tmpdir / "data"
+        batch_fields = {"batch_id": "a" * 32, "batch_purpose": "pilot"}
         exp = task.StroopEfficacyExp(
             info,
             keyboard=keyboard,
             entrypoint=ENTRYPOINT,
             mode="formal",
             archive_root=root,
-            formal_run=FormalRun(1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
+            formal_run=FormalRun(
+                1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER, **batch_fields
+            ),
         )
         rerun = task.StroopEfficacyExp(
             info,
@@ -136,7 +139,9 @@ def verify_export(tmpdir):
             entrypoint=ENTRYPOINT,
             mode="formal",
             archive_root=root,
-            formal_run=FormalRun(1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
+            formal_run=FormalRun(
+                1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER, **batch_fields
+            ),
         )
         exp.save()
         rerun.save()
@@ -147,7 +152,9 @@ def verify_export(tmpdir):
             exp.outdir != rerun.outdir
             and first_meta["会话编号"] != rerun_meta["会话编号"]
         )
-        assert first_meta["导出版本"] == 2 and first_meta["RT单位"] == "s"
+        assert first_meta["导出版本"] == 3 and first_meta["RT单位"] == "s"
+        assert first_meta["批次ID"] == batch_fields["batch_id"]
+        assert first_meta["批次用途"] == "pilot" and "person_id" not in first_meta
         assert first_meta["会话开始时间"] == rerun_meta["会话开始时间"]
         assert first_meta[SESSION_OWNER_FIELD] != rerun_meta[SESSION_OWNER_FIELD]
         assert SYNTHETIC_ARCHIVE_OWNER not in first_meta[SESSION_OWNER_FIELD]
