@@ -14,9 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import run
 from stroop_efficacy import registration as registry
+from stroop_efficacy import runtime
 from stroop_efficacy.collection import Batch, CollectionError, Project, Protocol
+from stroop_efficacy.file_lock import lock_file
 from stroop_efficacy.runtime import DATA_DIR_ENV
-from ui import operator
+from ui import operator, rehearsal
 from ui.collection import CollectionSettings, request_collection
 
 
@@ -38,33 +40,67 @@ def button(dialog, label):
 
 
 def verify_picker(root, settings):
-    def fill(dialog):
-        if dialog.windowTitle() == "采集设置":
-            button(dialog, "新建项目").click()
-            button(dialog, "新建批次").click()
-            button(dialog, "应用").click()
-        else:
-            dialog.findChild(QtWidgets.QLineEdit, "batch_name").setText("小规模测试")
-            buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
-            buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).click()
+    root.mkdir()
+    marker = root / "project.json"
+
+    def select_empty_folder(dialog):
+        button(dialog, "选择项目文件夹…").click()
+        assert not marker.exists()
+        button(dialog, "应用").click()
+
+    def reopen_and_make_batch(dialog):
+        button(dialog, "选择项目文件夹…").click()
+        button(dialog, "新建批次").click()
+        button(dialog, "应用").click()
 
     assert settings.restore() == (None, None, "")
-    with (
-        patch.object(
-            QtWidgets.QFileDialog, "getExistingDirectory", return_value=str(root)
-        ),
-        patch.object(QtWidgets.QDialog, "exec", fill),
+    with patch.object(
+        QtWidgets.QFileDialog, "getExistingDirectory", return_value=str(root)
     ):
-        project, pilot = request_collection(None, settings, None, None)
-    assert project.root == root.resolve()
-    assert pilot.purpose == "pilot"
+        with patch.object(QtWidgets.QDialog, "exec", select_empty_folder):
+            project, batch = request_collection(None, settings, None, None)
+        assert batch is None and marker.is_file()
+        with patch.object(QtWidgets.QDialog, "exec", reopen_and_make_batch):
+            opened, pilot = request_collection(None, settings, None, None)
+    assert project == opened and opened.root == root.resolve()
+    assert pilot.purpose == "pilot" and pilot.label == "第 1 批"
     assert settings.restore() == (project, pilot, "")
     return project, pilot
 
 
-def verify_registration(project, pilot, protocol):
-    blocked = Batch.create(project, "正式一", "formal", protocol)
-    allowed = Batch.create(project, "复测", "formal", protocol, allow_after_pilot=True)
+def verify_formal_button(project, pilot, settings):
+    def drive(dialog):
+        if dialog.windowTitle() == "采集设置":
+            button(dialog, "启用正式采集…").click()
+            button(dialog, "应用").click()
+        else:
+            button(dialog, "启用正式采集").click()
+            return QtWidgets.QDialog.DialogCode.Accepted
+
+    with patch.object(QtWidgets.QDialog, "exec", drive):
+        _, formal = request_collection(None, settings, project, pilot)
+    assert formal.label == "第 2 批" and formal.purpose == "formal"
+    assert formal.id != pilot.id and not formal.allow_after_pilot
+    assert project.batches()[0] == pilot
+    with lock_file(project.root / ".batch-creation.lock"):
+        check_rejected(
+            lambda: Batch.create(project, settings.protocol),
+            CollectionError,
+            "另一个窗口正在新建批次",
+        )
+    return formal
+
+
+def verify_registration(project, pilot, blocked, protocol):
+    allowed = Batch.create(project, protocol, formal=True, allow_after_pilot=True)
+    following = Batch.create(project, protocol)
+    assert following.label == "第 4 批" and following.purpose == "formal"
+    assert following.protocol == allowed.protocol and following.allow_after_pilot
+    check_rejected(
+        lambda: Batch.create(project, replace(protocol, code_sha256="changed")),
+        CollectionError,
+        "正式版本不一致",
+    )
     identity = registry.Identity("合成参与者", "其他", "2000-01-01")
     first_code = registry.register_participant(pilot, identity, reviewed=())
     pilot_owner = registry.require_registered_code(
@@ -170,6 +206,8 @@ def verify_launch(pilot, formal, code, protocol):
 
 
 def verify_operator(settings, project, pilot, formal, code):
+    settings.remember(project, pilot)
+
     def drive(dialog):
         button(dialog, "登记参与者").click()
         field = dialog.findChild(QtWidgets.QLineEdit, "participant_code")
@@ -199,6 +237,90 @@ def verify_operator(settings, project, pilot, formal, code):
     assert registration.call_args.args[1] == pilot
 
 
+def verify_project_access(root, project, pilot, settings):
+    other = root / "non-project"
+    other.mkdir()
+    (other / "example.txt").write_text("example", encoding="utf-8")
+    check_rejected(lambda: Project.inspect(other), CollectionError, "已有其他文件")
+    (other / "project.json").write_text("{", encoding="utf-8")
+    check_rejected(lambda: Project.inspect(other), CollectionError, "找不到有效")
+
+    installation = root / "Program"
+    target = installation / "project"
+    bundled_project = Project.create(target)
+    with (
+        patch.object(runtime, "is_frozen", return_value=True),
+        patch.object(runtime, "executable_root", return_value=installation.resolve()),
+    ):
+        check_rejected(
+            lambda: Project.create(installation / "empty"),
+            CollectionError,
+            "程序目录内",
+        )
+        check_rejected(
+            lambda: Project.inspect(bundled_project.root), CollectionError, "程序目录内"
+        )
+        check_rejected(bundled_project.verify, CollectionError, "程序目录内")
+    assert not (installation / "empty").exists()
+
+    iterdir = Path.iterdir
+
+    def reject_batch_listing(path):
+        if path == project.batches_dir:
+            raise PermissionError("synthetic denied")
+        return iterdir(path)
+
+    def check_settings(dialog):
+        assert not button(dialog, "应用").isEnabled()
+        assert not button(dialog, "新建批次").isEnabled()
+
+    with (
+        patch.object(Path, "iterdir", reject_batch_listing),
+        patch.object(QtWidgets.QDialog, "exec", check_settings),
+        patch.object(QtWidgets.QMessageBox, "warning") as warning,
+    ):
+        check_rejected(project.batches, CollectionError, "读取权限")
+        assert request_collection(None, settings, project, pilot) is None
+    assert "读取权限" in warning.call_args.args[2]
+
+
+def verify_rehearsal_without_project(settings, root):
+    assert settings.restore() == (None, None, "")
+
+    def drive(dialog):
+        dialog.findChild(QtWidgets.QToolButton, "rehearsal_toggle").click()
+        button(dialog, "新建演练").click()
+        records = dialog.findChild(QtWidgets.QComboBox, "rehearsal_record")
+        assert records.currentData().startswith("R-")
+        button(dialog, "打开演练目录").click()
+        button(dialog, "练习检测").click()
+        button(dialog, "查找场次").click()
+        assert not button(dialog, "登记参与者").isEnabled()
+
+    with (
+        patch.object(operator.OperatorDialog, "exec", drive),
+        patch.object(operator, "app_data_root", return_value=root),
+        patch.object(operator, "choose_practice", return_value="prac1"),
+        patch.object(operator, "browse_sessions") as history,
+        patch.object(rehearsal, "open_folder") as folder,
+        patch.object(
+            run, "start_session", return_value=run.SessionResult("interrupted")
+        ) as start,
+    ):
+        operator.run_operator_panel(
+            None,
+            start_session=run.start_session,
+            check_devices=run.check_devices,
+            version="验证",
+            collection=settings,
+        )
+    assert start.call_args.args[1] == "rehearsal"
+    assert start.call_args.kwargs["archive_root"] == root
+    assert folder.call_args.args[0] == root / "rehearsal"
+    assert history.call_args.args[0] is None
+    assert history.call_args.kwargs["rehearsal_root"] == root
+
+
 if __name__ == "__main__":
     operator.ensureQtApp()
     with TemporaryDirectory() as directory, patch.dict(os.environ, {DATA_DIR_ENV: ""}):
@@ -208,8 +330,11 @@ if __name__ == "__main__":
             str(root / "local.ini"), QtCore.QSettings.Format.IniFormat
         )
         settings = CollectionSettings(protocol, settings=store)
+        verify_rehearsal_without_project(settings, root / "machine")
         project, pilot = verify_picker(root / "project", settings)
-        formal, code = verify_registration(project, pilot, protocol)
+        blocked = verify_formal_button(project, pilot, settings)
+        verify_project_access(root, project, pilot, settings)
+        formal, code = verify_registration(project, pilot, blocked, protocol)
         verify_link_dialog(project, pilot, formal, settings)
         verify_launch(pilot, formal, code, protocol)
         verify_operator(settings, project, pilot, formal, code)

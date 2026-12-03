@@ -10,7 +10,7 @@ from stroop_efficacy.rehearsal import (
     require_rehearsal_owner,
 )
 
-from .common import plain_label
+from .common import open_folder, plain_label
 
 
 class RehearsalControls(QtWidgets.QWidget):
@@ -32,6 +32,10 @@ class RehearsalControls(QtWidgets.QWidget):
         create = QtWidgets.QPushButton("新建演练")
         create.setAutoDefault(False)
         records.addWidget(create)
+        folder = QtWidgets.QPushButton("打开演练目录")
+        folder.setAutoDefault(False)
+        folder.clicked.connect(self.open_archive)
+        records.addWidget(folder)
         controls.addLayout(records)
 
         self.status = plain_label("")
@@ -51,9 +55,6 @@ class RehearsalControls(QtWidgets.QWidget):
         self.start.clicked.connect(lambda: self.launch(choose_stage=False))
 
     def reload(self, *, select=None):
-        if self.root is None:
-            self.show_unavailable("请先在「采集设置」中选择项目。")
-            return
         selected = select or self.records.currentData()
         try:
             codes = list_rehearsals(self.root)
@@ -70,6 +71,15 @@ class RehearsalControls(QtWidgets.QWidget):
             else:
                 self.records.addItem("尚无演练记录")
         self.update_progress()
+
+    def open_archive(self):
+        directory = self.root / REHEARSAL_MODE
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            self.set_status("无法打开演练目录。请检查保存位置。")
+            return
+        open_folder(directory, self)
 
     def new_record(self):
         try:

@@ -21,6 +21,7 @@ from stroop_efficacy.formal_progress import (
 )
 from stroop_efficacy.collection import CollectionError
 from stroop_efficacy.registration import RegistrationError, require_registered_code
+from stroop_efficacy.runtime import app_data_root
 
 from .collection import request_collection
 from .common import confirm_action, open_folder, plain_label
@@ -78,6 +79,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     if collection is not None:
         project, batch, startup_notice = collection.restore()
         root = project.root if project else None
+    rehearsal_root = app_data_root() if collection is not None else root
     formal_root = batch.root if batch else root
 
     dialog = OperatorDialog()
@@ -197,7 +199,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         toggle.toggled.connect(show_contents)
 
     rehearsal = RehearsalControls(
-        root,
+        rehearsal_root,
         lambda info, progress, choose_stage: launch_stage(
             info, REHEARSAL_MODE, 1, progress, choose_stage
         ),
@@ -249,14 +251,17 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
 
     def start_current(info, mode, **kwargs):
         if collection is not None:
-            try:
-                project.verify()
-            except CollectionError as exc:
-                notice.setText(str(exc))
-                return None
-            kwargs["archive_root"] = root
-            if mode == "formal":
-                kwargs["batch"] = batch
+            if mode == REHEARSAL_MODE:
+                kwargs["archive_root"] = rehearsal_root
+            else:
+                try:
+                    project.verify()
+                except CollectionError as exc:
+                    notice.setText(str(exc))
+                    return None
+                kwargs["archive_root"] = root
+                if mode == "formal":
+                    kwargs["batch"] = batch
         return run_in_task_window(start_session, info, mode, **kwargs)
 
     def show_device_check():
@@ -305,7 +310,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
 
     def show_history():
         scope = (
-            {"batch": batch, "project_scope": True} if collection is not None else {}
+            {"batch": batch, "rehearsal_root": rehearsal_root}
+            if collection is not None
+            else {}
         )
         browse_sessions(root, selected_code or "", dialog, **scope)
         update_preview()
@@ -329,8 +336,6 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             root = project.root
             formal_root = batch.root if batch else root
             quick_root = root / "quick"
-            rehearsal.root = root
-            rehearsal.reload()
             selected_code = last_path = None
             code_field.clear()
             with QtCore.QSignalBlocker(direction_field):
@@ -351,8 +356,6 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         path.setText(caption)
         open_archive.setEnabled(root is not None)
         new_code.setEnabled(batch is not None)
-        history.setEnabled(root is not None)
-        rehearsal.setEnabled(root is not None)
         dev_start.setEnabled(root is not None)
         dev_path.setText(str(quick_root) if quick_root else "请先选择项目")
 

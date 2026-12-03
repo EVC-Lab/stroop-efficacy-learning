@@ -2,12 +2,15 @@
 
 import json
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from uuid import UUID, uuid4
 
-from .archive import COLLECTION_MODE
+from .archive import COLLECTION_MODE, REHEARSAL_MODE
 from .design import run_settings
+from .file_lock import FileLockBusy, lock_file
+from .runtime import app_data_root, validate_archive_root
 from .session_data import code_version, parameter_hash
 
 PROJECT_FILE = "project.json"
@@ -18,6 +21,17 @@ ENTRYPOINT = Path(__file__).resolve().parent.parent / "run.py"
 
 class CollectionError(OSError):
     """A project or batch cannot be used safely."""
+
+
+def _project_directory(root):
+    try:
+        directory = validate_archive_root(root)
+        rehearsal = (app_data_root() / REHEARSAL_MODE).resolve()
+    except (OSError, RuntimeError) as exc:
+        raise CollectionError(str(exc)) from None
+    if directory.is_relative_to(rehearsal) or rehearsal.is_relative_to(directory):
+        raise CollectionError("请选择独立的采集项目文件夹。内部演练有自己的保存目录。")
+    return directory
 
 
 def _valid_id(value):
@@ -52,6 +66,12 @@ class Protocol:
     code_sha256: str
     parameter_sha256: str
 
+    def matches(self, other):
+        return (
+            self.code_sha256 == other.code_sha256
+            and self.parameter_sha256 == other.parameter_sha256
+        )
+
     @classmethod
     def current(cls):
         version, entry, modules = code_version(ENTRYPOINT)
@@ -68,15 +88,35 @@ class Project:
     id: str
 
     @classmethod
+    def inspect(cls, root):
+        """Return the selected directory and its project, if already initialized."""
+        root = _project_directory(root)
+        marker = root / PROJECT_FILE
+        try:
+            if marker.exists() or marker.is_symlink():
+                project = cls.open(root)
+                project.verify()
+                return root, project
+            if root.exists() and any(root.iterdir()):
+                raise CollectionError(
+                    "文件夹内已有其他文件。请选择已有项目或空文件夹。"
+                )
+        except CollectionError:
+            raise
+        except OSError:
+            raise CollectionError(
+                f"无法读取此文件夹。请核对路径和权限。\n{root}"
+            ) from None
+        return root, None
+
+    @classmethod
     def create(cls, root):
-        root = Path(root).expanduser().resolve()
+        root = _project_directory(root)
         project = cls(root, uuid4().hex)
         try:
             root.mkdir(parents=True, exist_ok=True)
             if any(root.iterdir()):
-                raise CollectionError(
-                    "新建项目请选择空文件夹。已有项目请用「打开项目」。"
-                )
+                raise CollectionError("新建项目需要空文件夹。请另选一个空文件夹。")
             _write_json(root / PROJECT_FILE, {"id": project.id})
         except CollectionError:
             raise
@@ -86,7 +126,7 @@ class Project:
 
     @classmethod
     def open(cls, root):
-        root = Path(root).expanduser().resolve()
+        root = _project_directory(root)
         try:
             project_id = _read_json(root / PROJECT_FILE)["id"]
             if not _valid_id(project_id):
@@ -108,24 +148,32 @@ class Project:
 
     def batches(self):
         self.verify()
-        if self.batches_dir.is_symlink() or (
-            self.batches_dir.exists() and not self.batches_dir.is_dir()
-        ):
-            raise CollectionError("项目的批次保存目录无法使用。")
-        if not self.batches_dir.exists():
+        try:
+            if self.batches_dir.is_symlink():
+                raise CollectionError("批次保存目录须使用实际目录。")
+            paths = tuple(self.batches_dir.iterdir())
+        except FileNotFoundError:
             return ()
-        return tuple(
+        except CollectionError:
+            raise
+        except OSError:
+            raise CollectionError(
+                "无法读取批次。请检查批次目录及其读取权限。"
+            ) from None
+        batches = (
             Batch.open(self, path.name)
-            for path in sorted(self.batches_dir.iterdir())
+            for path in paths
             if not path.name.startswith(".")
         )
+        return tuple(sorted(batches, key=lambda batch: batch.number))
 
 
 @dataclass(frozen=True)
 class Batch:
     project: Project
     id: str
-    label: str
+    number: int
+    created_at: str
     purpose: str
     protocol: Protocol
     allow_after_pilot: bool
@@ -135,26 +183,52 @@ class Batch:
         return self.project.batches_dir / self.id
 
     @property
+    def label(self):
+        return f"第 {self.number} 批"
+
+    @property
     def description(self):
-        return f"{self.label} · {PURPOSES[self.purpose]}"
+        return f"{self.label} · {PURPOSES[self.purpose]} · {self.created_at[:10]}"
 
     @classmethod
-    def create(cls, project, label, purpose, protocol, *, allow_after_pilot=False):
-        label = label.strip()
-        if not label or len(label) > 48 or purpose not in PURPOSES:
-            raise CollectionError("请输入批次名称（最多 48 字）并选择用途。")
-        batch = cls(project, uuid4().hex, label, purpose, protocol, allow_after_pilot)
-        if any(item.label.casefold() == label.casefold() for item in project.batches()):
-            raise CollectionError("已有同名批次，请使用其他名称。")
+    def create(cls, project, protocol, *, formal=False, allow_after_pilot=False):
+        project.verify()
         try:
-            project.batches_dir.mkdir(exist_ok=True)
-            with TemporaryDirectory(
-                prefix=".new-batch-", dir=project.batches_dir
-            ) as staging:
-                staged = Path(staging) / "batch"
-                staged.mkdir()
-                _write_json(staged / BATCH_FILE, batch._record())
-                staged.rename(batch.root)
+            with lock_file(project.root / ".batch-creation.lock"):
+                existing = project.batches()
+                previous_formal = next(
+                    (item for item in reversed(existing) if item.purpose == "formal"),
+                    None,
+                )
+                if not formal and previous_formal is not None:
+                    if not previous_formal.protocol.matches(protocol):
+                        raise CollectionError(
+                            "当前程序与已锁定的正式版本不一致。请使用确认的版本，或重新启用正式采集。"
+                        )
+                    formal = True
+                    protocol = previous_formal.protocol
+                    allow_after_pilot = previous_formal.allow_after_pilot
+                batch = cls(
+                    project,
+                    uuid4().hex,
+                    existing[-1].number + 1 if existing else 1,
+                    datetime.now().astimezone().isoformat(timespec="seconds"),
+                    "formal" if formal else "pilot",
+                    protocol,
+                    formal and allow_after_pilot,
+                )
+                project.batches_dir.mkdir(exist_ok=True)
+                with TemporaryDirectory(
+                    prefix=".new-batch-", dir=project.batches_dir
+                ) as staging:
+                    staged = Path(staging) / "batch"
+                    staged.mkdir()
+                    _write_json(staged / BATCH_FILE, batch._record())
+                    staged.rename(batch.root)
+        except FileLockBusy:
+            raise CollectionError("另一个窗口正在新建批次。请稍后重试。") from None
+        except CollectionError:
+            raise
         except OSError:
             raise CollectionError("无法新建批次。请检查项目保存位置。") from None
         return batch
@@ -169,10 +243,12 @@ class Batch:
                 record.pop("project_id") != project.id
                 or record.pop("id") != batch_id
                 or record["purpose"] not in PURPOSES
-                or not isinstance(record["label"], str)
+                or type(record["number"]) is not int
+                or record["number"] < 1
                 or type(record["allow_after_pilot"]) is not bool
             ):
                 raise ValueError
+            datetime.fromisoformat(record["created_at"])
             record["protocol"] = Protocol(**record["protocol"])
             return cls(project, batch_id, **record)
         except (OSError, ValueError, KeyError, TypeError):
@@ -184,7 +260,8 @@ class Batch:
         return {
             "project_id": self.project.id,
             "id": self.id,
-            "label": self.label,
+            "number": self.number,
+            "created_at": self.created_at,
             "purpose": self.purpose,
             "protocol": asdict(self.protocol),
             "allow_after_pilot": self.allow_after_pilot,
@@ -198,10 +275,7 @@ class Batch:
         if (
             self.purpose == "formal"
             and protocol is not None
-            and (
-                self.protocol.code_sha256 != protocol.code_sha256
-                or self.protocol.parameter_sha256 != protocol.parameter_sha256
-            )
+            and not self.protocol.matches(protocol)
         ):
             raise CollectionError(
                 f"当前任务与正式批次锁定的版本或参数不一致（{self.protocol.version}）。"

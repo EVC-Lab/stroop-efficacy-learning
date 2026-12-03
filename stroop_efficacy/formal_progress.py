@@ -1,7 +1,5 @@
 """正式采集前置条件、归档进度与同一计划场次的运行锁。"""
 
-import errno
-import os
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -14,6 +12,7 @@ from .archive import (
     is_session_directory,
     participant_code,
 )
+from .file_lock import FileLockBusy, lock_file
 
 
 PRACTICE_BUTTON_LABELS = {"prac1": "按键", "prac2": "字色", "prac3": "连续作答"}
@@ -225,21 +224,8 @@ def lock_formal_run(root, code, plan, *, mode="formal"):
     """由操作系统持锁，窗口退出或进程中止时随文件关闭释放。"""
     directory = Path(root) / f".{mode}-locks" / participant_code(code)
     directory.mkdir(parents=True, exist_ok=True)
-    with (directory / f"{plan}.lock").open("a+b") as lock:
-        lock.seek(0)
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-                raise StageUnavailable(
-                    "该被试的计划场次正在另一个窗口中运行。"
-                ) from exc
-            raise
-        yield
+    try:
+        with lock_file(directory / f"{plan}.lock"):
+            yield
+    except FileLockBusy as exc:
+        raise StageUnavailable("该被试的计划场次正在另一个窗口中运行。") from exc

@@ -66,51 +66,60 @@ def bundled_build_info(required=False):
     return info
 
 
+def app_data_root(*, environ=None, platform=None, home=None):
+    """每个系统账户的统一应用数据目录，供 Studio 和发布包共用。"""
+    env = os.environ if environ is None else environ
+    platform = sys.platform if platform is None else platform
+    home = Path.home() if home is None else Path(home)
+    if platform == "win32":
+        base = (
+            Path(env["LOCALAPPDATA"])
+            if env.get("LOCALAPPDATA")
+            else home / "AppData" / "Local"
+        )
+        return base / "EVC-Lab" / "StroopEfficacyLearning"
+    if platform == "darwin":
+        return (
+            home
+            / "Library"
+            / "Application Support"
+            / "EVC-Lab"
+            / "StroopEfficacyLearning"
+        )
+    base = (
+        Path(env["XDG_DATA_HOME"])
+        if env.get("XDG_DATA_HOME")
+        else home / ".local" / "share"
+    )
+    return base / "EVC-Lab" / "stroop-efficacy-learning"
+
+
+def validate_archive_root(root, *, packaged=None):
+    root = Path(root).expanduser().resolve()
+    if packaged is None:
+        packaged = is_frozen() or bundled_build_info() is not None
+    if packaged and root.is_relative_to(executable_root()):
+        raise RuntimeError(f"数据目录不能位于程序目录内：{root}")
+    return root
+
+
 def default_archive_root(
     *, environ=None, frozen=None, platform=None, home=None, source_root=None
 ):
-    """返回持久数据目录；显式环境变量优先，便于采集机统一管理。"""
+    """返回采集目录建议值，自动化可通过环境变量覆盖。"""
     packaged = frozen
     if packaged is None:
         packaged = is_frozen() or bundled_build_info() is not None
     env = os.environ if environ is None else environ
     override = env.get(DATA_DIR_ENV, "").strip()
     if override:
-        root = Path(override).expanduser()
+        root = Path(override)
     elif not packaged:
         root = SOURCE_ROOT if source_root is None else Path(source_root)
         return root / "data"
     else:
-        platform = sys.platform if platform is None else platform
-        home = Path.home() if home is None else Path(home)
-        if platform == "win32":
-            base = (
-                Path(env["LOCALAPPDATA"])
-                if env.get("LOCALAPPDATA")
-                else home / "AppData" / "Local"
-            )
-            root = base / "EVC-Lab" / "StroopEfficacyLearning" / "data"
-        elif platform == "darwin":
-            root = (
-                home
-                / "Library"
-                / "Application Support"
-                / "EVC-Lab"
-                / "StroopEfficacyLearning"
-                / "data"
-            )
-        else:
-            base = (
-                Path(env["XDG_DATA_HOME"])
-                if env.get("XDG_DATA_HOME")
-                else home / ".local" / "share"
-            )
-            root = base / "EVC-Lab" / "stroop-efficacy-learning" / "data"
-
-    root = root.resolve()
-    if packaged and root.is_relative_to(executable_root()):
-        raise RuntimeError(f"数据目录不能位于程序目录内：{root}")
-    return root
+        root = app_data_root(environ=env, platform=platform, home=home) / "data"
+    return validate_archive_root(root, packaged=packaged)
 
 
 def display_version(entrypoint):

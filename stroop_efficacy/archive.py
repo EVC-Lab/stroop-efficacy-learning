@@ -273,19 +273,13 @@ def list_sessions(
     code="",
     *,
     registered_owner_for=None,
-    batch_root=None,
-    include_collection=True,
+    mode_roots=None,
 ):
     """List archives, optionally checking staged ownership against the registry."""
-    root = Path(root)
+    roots = dict.fromkeys(MODES, root) if mode_roots is None else mode_roots
     entries = []
-    for mode in MODES:
-        if mode == COLLECTION_MODE and not include_collection:
-            continue
-        base = (
-            batch_root if mode == COLLECTION_MODE and batch_root is not None else root
-        )
-        directory = base / mode
+    for mode, base in roots.items():
+        directory = Path(base) / mode
         if not directory.is_dir():
             continue
         for subject in directory.iterdir():
