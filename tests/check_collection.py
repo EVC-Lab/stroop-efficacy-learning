@@ -56,7 +56,8 @@ def verify_picker(root, settings):
         patch.object(QtWidgets.QDialog, "exec", fill),
     ):
         project, pilot = request_collection(None, settings, None, None)
-    assert project.root == root and pilot.purpose == "pilot"
+    assert project.root == root.resolve()
+    assert pilot.purpose == "pilot"
     assert settings.restore() == (project, pilot, "")
     return project, pilot
 
