@@ -547,9 +547,64 @@ def check_interval_interruptions(exp):
                     assert saved["反馈翻屏时刻s"] == f"{row['反馈翻屏时刻s']:.6f}"
                 else:
                     assert saved["反馈翻屏时刻s"] == ""
+
+    finish_calls = []
+    finished = SimpleNamespace(
+        session_status="completed",
+        finish=lambda *_args: finish_calls.append(True),
+    )
+    try:
+        task.StroopEfficacyExp.abort(finished)
+    except task.SessionInterrupted:
+        pass
+    else:
+        raise AssertionError("Escape did not interrupt after the terminal state.")
+    assert not finish_calls, "Abort overwrote a terminal session state."
+
     print(
         "UI input, both mouse APIs, and seven abort scenarios including the feedback flip boundary passed."
     )
+
+
+def check_intertrial_wait_overshoot(exp, clock):
+    """A delayed blank-screen wait must not start a trial too near the cutoff."""
+    present = exp._present_target
+    wait = exp.timed_input.wait_until_or_escape
+    first_onset = None
+    waits = 0
+    before = len(exp.rows_trials)
+    previous_score = exp.total_score
+
+    def present_with_response(ink, word):
+        nonlocal first_onset
+        onset = present(ink, word)
+        if first_onset is None:
+            first_onset = onset
+        exp.timed_input.keyboard.queue(CFG["KEYS"][ink], onset + 0.1)
+        return onset
+
+    def delayed_wait(until):
+        nonlocal waits
+        result = wait(until)
+        waits += 1
+        if waits == 2:
+            clock.now = first_onset + 2.0 - exp.frame_period
+        return result
+
+    with (
+        patch.object(exp, "_present_target", side_effect=present_with_response),
+        patch.object(exp.timed_input, "wait_until_or_escape", side_effect=delayed_wait),
+        patch.dict(exp.settings, {"ISI_BETWEEN": 0.25}),
+    ):
+        row = exp.run_interval(
+            None, 2.0, "performance", phase="prac3", practice_yoke=task.YokeWindow()
+        )
+    assert waits >= 2
+    assert len(exp.rows_trials) == before + 1
+    assert row["试次数"] == row["正确数"] == 1
+    assert row["区段截止时刻s"] == first_onset + 2.0
+    assert row["反馈翻屏时刻s"] >= row["区段截止时刻s"]
+    assert row["区段得分"] == 10 and exp.total_score == previous_score
 
 
 def check_failed_save(exp):
@@ -852,6 +907,7 @@ def run_intervals(args):
         check_interval_interruptions(exp)
         check_failed_save(exp)
         if not args.studio:
+            check_intertrial_wait_overshoot(exp, task.psylog.defaultClock)
             check_formal_protocol(exp, color_keys)
     finally:
         window.close()

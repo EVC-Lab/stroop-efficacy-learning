@@ -57,6 +57,34 @@ jobs:
       - name: Verify standalone release metadata and paths
         run: python -m coverage run --append tests/check_standalone.py
 
+      - name: Verify standalone build and smoke checks
+        run: python -m coverage run --append tests/check_package_build.py
+
+      - name: Verify release publisher safeguards
+        run: python -m coverage run --append tests/check_publisher.py
+
+      - name: Verify Studio launcher and package construction
+        run: python -m coverage run --append tests/check_studio.py
+
+      - name: Verify device check interaction
+        run: python -m coverage run --append tests/check_devices.py
+
+      - name: Verify practice and probe interactions
+        run: python -m coverage run --append tests/check_interactions.py
+
+      - name: Verify archive and runtime failure handling
+        run: python -m coverage run --append tests/check_resilience.py
+
+      - name: Verify registration decisions
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m coverage run --append tests/check_registration_ui.py
+
+      - name: Verify operator failure handling
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m coverage run --append tests/check_operator_resilience.py
+
       - name: Verify operator window and session archive
         env:
           QT_QPA_PLATFORM: offscreen
@@ -69,7 +97,90 @@ jobs:
           python -m coverage report --format=markdown |
             Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
-      - name: Save coverage report
+      - name: Save Windows coverage data
+        run: Copy-Item .coverage "${{ runner.temp }}/windows.coverage"
+
+      - name: Upload Windows coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: python-coverage-windows
+          path: ${{ runner.temp }}/windows.coverage
+          if-no-files-found: error
+
+  posix-checks:
+    name: POSIX packaging and data safeguards
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install coverage
+        run: python -m pip install "coverage==7.18.0"
+
+      - name: Verify POSIX safeguards
+        run: |
+          python -m coverage run tests/check_resilience.py
+          python -m coverage run --append tests/check_package_build.py
+          python -m coverage run --append tests/check_studio.py
+
+      - name: Save POSIX coverage data
+        run: cp .coverage "${{ runner.temp }}/linux.coverage"
+
+      - name: Upload POSIX coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: python-coverage-linux
+          path: ${{ runner.temp }}/linux.coverage
+          if-no-files-found: error
+
+  coverage:
+    name: Combine Python coverage
+    needs: [checks, posix-checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install coverage
+        run: python -m pip install "coverage==7.18.0"
+
+      - name: Download Windows coverage data
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: python-coverage-windows
+          path: ${{ runner.temp }}/coverage-data
+
+      - name: Download POSIX coverage data
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: python-coverage-linux
+          path: ${{ runner.temp }}/coverage-data
+
+      - name: Combine coverage and generate report
+        run: |
+          python -m coverage combine "${{ runner.temp }}/coverage-data/windows.coverage" "${{ runner.temp }}/coverage-data/linux.coverage"
+          python -m coverage xml -o "${{ runner.temp }}/coverage.xml"
+          python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload combined coverage report
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: python-coverage
@@ -78,7 +189,7 @@ jobs:
 
   codecov:
     name: Publish Python coverage to Codecov
-    needs: checks
+    needs: coverage
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5

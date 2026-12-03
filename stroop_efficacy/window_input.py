@@ -14,7 +14,7 @@ IACE_CHILDREN = 1
 def disable_window_ime(window):
     """Detach IME contexts from this native window and its existing children."""
     if sys.platform != "win32":
-        return
+        return  # pragma: no cover -- non-Windows platforms intentionally do nothing
 
     handle = getattr(window, "_hw_handle", None)
     if not handle:

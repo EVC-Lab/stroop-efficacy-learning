@@ -180,5 +180,5 @@ def main():
     publish(args.directory, args.repo, args.release_id, args.tag, args.commit)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover -- main() tested directly
     main()

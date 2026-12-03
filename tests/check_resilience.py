@@ -1,0 +1,455 @@
+"""Verify archive, registration, and runtime failure paths with synthetic data."""
+
+import errno
+import json
+import os
+import random
+import sqlite3
+import subprocess
+import sys
+import unittest
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from stroop_efficacy import (  # noqa: E402
+    archive,
+    design,
+    formal_progress,
+    registration,
+    runtime,
+    session_data,
+    session_summary,
+)
+
+
+class ResilienceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_invalid_build_info_is_not_accepted(self):
+        path = self.root / runtime.BUILD_INFO_NAME
+        valid = {
+            "package_kind": "studio",
+            "bundle_version": "1.2.3",
+            "source_commit": "commit",
+            "entrypoint_sha256": "entry",
+            "module_sha256": {"module": "digest"},
+        }
+        cases = [
+            "not json",
+            json.dumps([]),
+            json.dumps({**valid, "source_commit": ""}),
+            json.dumps({**valid, "module_sha256": "not a mapping"}),
+        ]
+        with patch.object(runtime, "SOURCE_ROOT", self.root):
+            for content in cases:
+                with self.subTest(content=content):
+                    path.write_text(content, encoding="utf-8")
+                    self.assertIsNone(runtime.bundled_build_info())
+                    with self.assertRaisesRegex(RuntimeError, "构建信息无效"):
+                        runtime.bundled_build_info(required=True)
+            path.write_text(
+                json.dumps({**valid, "package_kind": "other"}), encoding="utf-8"
+            )
+            self.assertIsNone(runtime.bundled_build_info(required=True))
+
+    def test_failed_unfrozen_smoke_test_writes_failure_report(self):
+        report = self.root / "report" / "smoke.json"
+        with patch.object(runtime, "is_frozen", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "只适用于"):
+                runtime.standalone_smoke_test(report_path=report)
+        result = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("RuntimeError", result["error"])
+
+    def test_registry_rejects_legacy_schema_and_unreviewed_selection(self):
+        directory = self.root / registration.REGISTRY_DIRECTORY
+        directory.mkdir(mode=0o700)
+        with closing(
+            sqlite3.connect(directory / registration.REGISTRY_FILENAME)
+        ) as database:
+            database.execute(
+                "CREATE TABLE participants (person_id INTEGER PRIMARY KEY)"
+            )
+        (directory / registration.REGISTRY_FILENAME).chmod(0o600)
+        with self.assertRaisesRegex(registration.RegistrationError, "格式与本版不一致"):
+            registration.get_registration(self.root, 1)
+
+        identity = registration.Identity("Synthetic", "其他", "2000-01-01")
+        selected = registration.Registration(1, identity, "S001", None)
+        with self.assertRaisesRegex(ValueError, "选择并核对"):
+            registration.register_participant(
+                self.root, "formal", identity, reviewed=(), selected=selected
+            )
+        with self.assertRaisesRegex(ValueError, "正式采集或预实验"):
+            registration.get_registration_by_code(self.root, "quick", "S001")
+
+    def test_registry_creation_handles_another_window_creating_the_file(self):
+        identity = registration.Identity("Synthetic", "其他", "2000-01-01")
+        real_open = os.open
+
+        def concurrent_open(path, flags, mode):
+            descriptor = real_open(path, flags, mode)
+            os.close(descriptor)
+            raise FileExistsError("another window created the registry")
+
+        with patch.object(registration.os, "open", side_effect=concurrent_open):
+            code = registration.register_participant(
+                self.root, "formal", identity, reviewed=()
+            )
+        self.assertEqual(code, "S001")
+        self.assertEqual(
+            registration.get_registration_by_code(self.root, "formal", code).identity,
+            identity,
+        )
+
+    def test_registry_path_checks_and_empty_lookups(self):
+        link = SimpleNamespace(is_symlink=lambda: True)
+        with self.assertRaisesRegex(registration.RegistrationError, "实际路径"):
+            registration._require_private(link)
+        self.assertIsNone(registration.get_registration(self.root, 1))
+        self.assertIsNone(
+            registration.get_registration_by_code(self.root, "formal", "S001")
+        )
+        empty = self.root / "formal" / "S001"
+        empty.mkdir(parents=True)
+        self.assertFalse(
+            registration._check_archive_owner(empty, "formal", empty / "marker")
+        )
+
+    def test_first_registration_rejects_symlinked_archive_root_entry(self):
+        target = self.root.parent / f"{self.root.name}-archive-target"
+        target.write_text("synthetic archive", encoding="utf-8")
+        self.addCleanup(target.unlink)
+        link = self.root / "old-archive"
+        try:
+            link.symlink_to(target)
+        except OSError as exc:
+            if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest(f"Symlink privilege unavailable: {exc}")
+            raise
+
+        identity = registration.Identity("Synthetic", "其他", "2000-01-01")
+        with self.assertRaisesRegex(registration.RegistrationError, "已有归档"):
+            registration.register_participant(
+                self.root, "formal", identity, reviewed=()
+            )
+        self.assertTrue(target.is_file())
+
+    def test_posix_registry_permissions_must_be_private_and_owned(self):
+        path = SimpleNamespace(
+            is_symlink=lambda: False,
+            stat=lambda: SimpleNamespace(st_uid=42, st_mode=0o600),
+        )
+        with (
+            patch.object(registration.os, "name", "posix"),
+            patch.object(registration.os, "getuid", return_value=42, create=True),
+        ):
+            registration._require_private(path)
+            path.stat = lambda: SimpleNamespace(st_uid=99, st_mode=0o600)
+            with self.assertRaisesRegex(registration.RegistrationError, "当前采集账户"):
+                registration._require_private(path)
+            path.stat = lambda: SimpleNamespace(st_uid=42, st_mode=0o644)
+            with self.assertRaisesRegex(registration.RegistrationError, "当前采集账户"):
+                registration._require_private(path)
+
+    def test_archive_rejects_bad_owner_and_mismatched_metadata(self):
+        directory = self.root / "formal" / "S001" / ("p1-" + "a" * 32)
+        directory.mkdir(parents=True)
+        for token in ("a" * 32, "b" * 32):
+            (directory.parent / (archive.ARCHIVE_OWNER_PREFIX + token)).touch()
+
+        def read_snapshot(_directory, *, matches_snapshot):
+            self.assertFalse(matches_snapshot({"会话编号": "different"}, {}))
+            return None, False
+
+        with patch.object(archive, "read_verified_snapshot", side_effect=read_snapshot):
+            entry = archive.describe_session(directory, "S001", "formal")
+        self.assertEqual(entry.snapshot, "unreadable")
+        self.assertEqual(entry.status, "unverified")
+        with patch.object(
+            archive,
+            "read_verified_snapshot",
+            return_value=(({"会话状态": "invalid"}, {}), False),
+        ):
+            entry = archive.describe_session(directory, "S001", "formal")
+        self.assertEqual(entry.status, "unverified")
+
+    def test_formal_schedule_rejects_invalid_lengths_and_indices(self):
+        for n in (0, 12, 289):
+            with self.subTest(n=n), self.assertRaisesRegex(ValueError, "正式调度"):
+                design.make_main_schedule(
+                    False, random.Random(1), {**design.CFG, "N_INTERVALS": n}
+                )
+        schedule = design.make_main_schedule(False, random.Random(1))
+        for index in (-1, len(schedule.windows)):
+            with (
+                self.subTest(index=index),
+                self.assertRaisesRegex(ValueError, "区段下标"),
+            ):
+                schedule.block_number(index)
+
+    def test_code_version_marks_tracked_source_changes_dirty(self):
+        entrypoint = self.root / "run.py"
+        entrypoint.write_text("# synthetic\n", encoding="utf-8")
+        module = self.root / "stroop_efficacy" / "session_data.py"
+        module.parent.mkdir()
+        module.write_text("# synthetic module\n", encoding="utf-8")
+        with (
+            patch.object(session_data, "__file__", str(module)),
+            patch.object(runtime, "bundled_build_info", return_value=None),
+            patch.object(
+                session_data.subprocess,
+                "check_output",
+                side_effect=["", "commit", " M run.py"],
+            ) as git,
+        ):
+            commit, _, _ = session_data.code_version(entrypoint, git_timeout=10)
+        self.assertEqual(commit, "commit-dirty")
+        self.assertEqual(
+            [call.kwargs["timeout"] for call in git.call_args_list], [10, 10, 10]
+        )
+
+    def test_ambiguous_owner_marker_rejects_archive(self):
+        directory = self.root / "formal" / "S001"
+        directory.mkdir(parents=True)
+        (directory / (archive.ARCHIVE_OWNER_PREFIX + "a" * 32)).touch()
+        (directory / (archive.ARCHIVE_OWNER_PREFIX + "b" * 32)).touch()
+        with self.assertRaisesRegex(ValueError, "归属标记"):
+            archive.archive_owner(directory.iterdir())
+        with self.assertRaisesRegex(registration.RegistrationError, "归属标记"):
+            registration._check_archive_owner(
+                directory,
+                "formal",
+                directory / (archive.ARCHIVE_OWNER_PREFIX + "a" * 32),
+            )
+
+    def test_registered_archive_rejects_malformed_owner_marker(self):
+        identity = registration.Identity("Synthetic", "其他", "2000-01-01")
+        code = registration.register_participant(
+            self.root, "formal", identity, reviewed=()
+        )
+        registration.require_registered_code(
+            self.root, "formal", code, prepare_archive=True
+        )
+        directory = self.root / "formal" / code
+        marker = next(directory.glob(f"{archive.ARCHIVE_OWNER_PREFIX}*"))
+        marker.rename(directory / f"{archive.ARCHIVE_OWNER_PREFIX}not-a-token")
+        with self.assertRaisesRegex(registration.RegistrationError, "归属标记无法校验"):
+            registration.require_registered_code(self.root, "formal", code)
+
+    def test_registered_archive_rejects_symlink_owner_marker(self):
+        identity = registration.Identity("Synthetic", "其他", "2000-01-01")
+        code = registration.register_participant(
+            self.root, "formal", identity, reviewed=()
+        )
+        registration.require_registered_code(
+            self.root, "formal", code, prepare_archive=True
+        )
+        directory = self.root / "formal" / code
+        marker = next(directory.glob(f"{archive.ARCHIVE_OWNER_PREFIX}*"))
+        target = self.root / "synthetic-marker-target"
+        target.touch()
+        marker.unlink()
+        try:
+            marker.symlink_to(target)
+        except OSError as exc:
+            if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest(f"Symlink privilege unavailable: {exc}")
+            raise
+        with self.assertRaisesRegex(registration.RegistrationError, "归属标记无法校验"):
+            registration.require_registered_code(self.root, "formal", code)
+        self.assertTrue(target.is_file())
+
+    def test_summary_excludes_invalid_rts_without_changing_accuracy(self):
+        trials = (
+            "阶段,作答状态,正确,反应时\n"
+            "main,responded,1,0.2\n"
+            "main,responded,1,0.4\n"
+            "main,responded,1,-0.5\n"
+            "main,responded,1,nan\n"
+            "main,responded,1,inf\n"
+            "main,responded,1,invalid\n"
+            "main,responded,0,0.3\n"
+            "main,timeout,0,\n"
+            "main,interrupted,,\n"
+            "legacy,responded,1,0.2\n"
+        )
+        intervals = "阶段,区段得分\nmain,10\nmain,20\nmain,\nprac3,10\n"
+        result = session_summary.summarize_session(
+            {
+                "trials.csv": trials.encode("utf-8"),
+                "intervals.csv": intervals.encode("utf-8"),
+            }
+        )
+        stats = result.trials["main"]
+        self.assertEqual(
+            (stats.assessed, stats.correct, stats.incorrect, stats.unanswered),
+            (8, 6, 1, 1),
+        )
+        self.assertAlmostEqual(stats.median_correct_rt_ms, 300.0)
+        self.assertEqual((result.points, result.settled_intervals), (30.0, 2))
+        self.assertEqual(set(result.trials), {"main"})
+
+    def test_archive_orders_timezone_aware_session_timestamps(self):
+        subject = self.root / "quick" / "S001"
+        paths = [
+            subject / ("p1-" + "a" * 32),
+            subject / ("p1-" + "b" * 32),
+            subject / ("p1-" + "c" * 32),
+        ]
+        for path in paths:
+            path.mkdir(parents=True)
+        records = {
+            paths[0]: SimpleNamespace(
+                started_at="2025-02-01T10:00:00+02:00", session_id="offset"
+            ),
+            paths[1]: SimpleNamespace(
+                started_at="2025-02-01T07:30:00+00:00", session_id="utc"
+            ),
+            paths[2]: SimpleNamespace(
+                started_at="2025-02-01T08:00:00", session_id="naive"
+            ),
+        }
+        with (
+            patch.object(archive, "is_session_directory", return_value=True),
+            patch.object(
+                archive,
+                "describe_session",
+                side_effect=lambda path, *_args, **_kwargs: records[path],
+            ),
+        ):
+            entries = archive.list_sessions(self.root, "S001")
+        self.assertEqual(
+            [entry.session_id for entry in entries], ["offset", "utc", "naive"]
+        )
+
+    def test_third_practice_rejects_invalid_interval_records(self):
+        meta = {"运行参数": {"N_PRAC3": 2}, "第三轮练习完成": False}
+        header = "阶段,区段,区段状态\n"
+        valid = (header + "prac3,1,completed\nprac3,2,interrupted\n").encode("utf-8")
+        self.assertEqual(archive._third_practice_interval_count(meta, valid), 1)
+        for rows in (
+            "prac3,2,completed\n",
+            "prac1,1,completed\n",
+            "prac3,1,invalid\n",
+            "prac3,1,completed\nprac3,2,completed\n",
+            "prac3,1,completed\nprac3,2,completed\nprac3,3,completed\n",
+        ):
+            with self.subTest(rows=rows):
+                self.assertIsNone(
+                    archive._third_practice_interval_count(
+                        meta, (header + rows).encode("utf-8")
+                    )
+                )
+        self.assertIsNone(
+            archive._third_practice_interval_count({"运行参数": {"N_PRAC3": 0}}, valid)
+        )
+
+    def test_progress_preserves_sequence_conflict_and_archive_warning(self):
+        progress = formal_progress.FormalProgress(
+            unreadable_plan=True, confirmed_sequences={"A", "B"}
+        )
+        summary = progress.summary(sequence="A")
+        self.assertIn("不同序列", summary)
+        self.assertIn("无法校验", summary)
+        with self.assertRaises(formal_progress.StageUnavailable):
+            formal_progress.FormalRun(1, "invalid")
+
+    def test_unconfirmed_main_attempt_leaves_practice_incomplete(self):
+        directory = self.root / "formal" / "S001" / ("p1-" + "a" * 32)
+        directory.mkdir(parents=True)
+        entry = SimpleNamespace(
+            planned_session=1,
+            snapshot="current",
+            stage="main",
+            verified_status="interrupted",
+            third_completed=False,
+            main_confirmed=False,
+            sequence="",
+        )
+        with patch.object(formal_progress, "describe_session", return_value=entry):
+            progress = formal_progress.formal_progress(self.root, "S001", 1)
+        self.assertIn("prac3", progress.attempted)
+        self.assertNotIn("main", progress.attempted)
+        self.assertEqual(progress.completed["prac3"], 0)
+
+    def test_progress_tracks_confirmed_main_and_ignores_unknown_stage(self):
+        directory = self.root / "formal" / "S001"
+        directory.mkdir(parents=True)
+        for index in range(3):
+            (directory / f"session-{index}").mkdir()
+        common = {
+            "planned_session": 1,
+            "snapshot": "current",
+            "verified_status": "interrupted",
+            "third_completed": False,
+            "main_confirmed": False,
+            "sequence": "",
+        }
+        records = [
+            SimpleNamespace(**{**common, "stage": "legacy"}),
+            SimpleNamespace(**{**common, "stage": "main", "main_confirmed": True}),
+            SimpleNamespace(
+                **{
+                    **common,
+                    "stage": "main",
+                    "verified_status": "completed",
+                    "third_completed": True,
+                    "main_confirmed": True,
+                    "sequence": "A",
+                }
+            ),
+        ]
+        with (
+            patch.object(formal_progress, "is_session_directory", return_value=True),
+            patch.object(
+                formal_progress,
+                "describe_session",
+                side_effect=records,
+            ),
+        ):
+            progress = formal_progress.formal_progress(self.root, "S001", 1)
+        self.assertIn("main", progress.attempted)
+        self.assertEqual(progress.confirmed_sequences, {"A"})
+        self.assertEqual(progress.completed["main"], 1)
+        self.assertEqual(progress.completed["prac3"], 1)
+
+    def test_unexpected_lock_error_is_not_treated_as_contention(self):
+        if sys.platform != "win32":
+            self.skipTest("CI uses Windows file locking")
+        import msvcrt
+
+        with patch.object(
+            msvcrt, "locking", side_effect=OSError(errno.EIO, "I/O error")
+        ):
+            with self.assertRaises(OSError) as error:
+                with formal_progress.lock_formal_run(self.root, "S001", 1):
+                    self.fail("Lock unexpectedly acquired")
+        self.assertEqual(error.exception.errno, errno.EIO)
+
+    def test_formal_lock_blocks_other_process_until_released(self):
+        script = (
+            "import sys\n"
+            "from stroop_efficacy.formal_progress import lock_formal_run, StageUnavailable\n"
+            "try:\n"
+            "    with lock_formal_run(sys.argv[1], 'S001', 1):\n"
+            "        blocked = False\n"
+            "except StageUnavailable:\n"
+            "    blocked = True\n"
+            "assert blocked == (sys.argv[2] == 'blocked')\n"
+        )
+        command = [sys.executable, "-c", script, str(self.root)]
+        with formal_progress.lock_formal_run(self.root, "S001", 1):
+            subprocess.run([*command, "blocked"], check=True, timeout=30)
+        subprocess.run([*command, "available"], check=True, timeout=30)
+
+
+if __name__ == "__main__":
+    unittest.main()

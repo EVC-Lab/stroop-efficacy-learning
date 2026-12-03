@@ -58,7 +58,7 @@ def studio_package_name(version, platform_tag):
 
 
 def executable_path(dist_root):
-    if sys.platform == "darwin":
+    if sys.platform == "darwin":  # pragma: no cover -- native macOS smoke
         return dist_root / f"{APP_NAME}.app" / "Contents" / "MacOS" / APP_NAME
     suffix = ".exe" if sys.platform == "win32" else ""
     return dist_root / APP_NAME / f"{APP_NAME}{suffix}"
@@ -68,12 +68,27 @@ def build_info(root, version):
     sys.path.insert(0, str(root))
     from stroop_efficacy.session_data import code_version
 
-    commit, entry_hash, module_hashes = code_version(root / "run.py")
+    commit, entry_hash, module_hashes = code_version(root / "run.py", git_timeout=10)
     dirty = subprocess.check_output(
-        ["git", "status", "--porcelain", "--untracked-files=normal"], cwd=root
+        ["git", "status", "--porcelain", "--untracked-files=normal"],
+        cwd=root,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if dirty or commit == "unknown" or commit.endswith("-dirty"):
-        raise RuntimeError("发布构建必须来自干净且可识别的 Git 提交。")
+        details = []
+        if commit == "unknown":
+            details.append("无法读取 Git 提交")
+        elif commit.endswith("-dirty"):
+            details.append(f"源码文件已修改：{commit}")
+        if dirty:
+            details.append(f"工作区状态：\n{dirty.rstrip()}")
+        detail_text = "\n".join(details)
+        raise RuntimeError(
+            "发布构建必须来自干净且可识别的 Git 提交。"
+            + (f"\n{detail_text}" if detail_text else "")
+        )
     return {
         "schema_version": 1,
         "bundle_version": version,
@@ -184,7 +199,7 @@ def archive_package(staging, output, platform_tag):
     if platform_tag.startswith("linux"):
         with tarfile.open(output, "w:gz") as archive:
             archive.add(staging, arcname=staging.name)
-    elif platform_tag.startswith("macos"):
+    elif platform_tag.startswith("macos"):  # pragma: no cover -- native macOS smoke
         subprocess.run(
             ["zip", "-qry", str(output), staging.name],
             cwd=staging.parent,
@@ -201,7 +216,7 @@ def extract_package(artifact, destination, platform_tag):
     if platform_tag.startswith("linux"):
         with tarfile.open(artifact, "r:gz") as archive:
             archive.extractall(destination, filter="data")
-    elif platform_tag.startswith("macos"):
+    elif platform_tag.startswith("macos"):  # pragma: no cover -- native macOS smoke
         subprocess.run(
             ["unzip", "-q", str(artifact), "-d", str(destination)], check=True
         )

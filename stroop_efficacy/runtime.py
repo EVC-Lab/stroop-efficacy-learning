@@ -31,7 +31,7 @@ def executable_root():
     if not is_frozen():
         return SOURCE_ROOT
     executable = Path(sys.executable).resolve()
-    if sys.platform == "darwin":
+    if sys.platform == "darwin":  # pragma: no cover -- native macOS smoke
         for directory in executable.parents:
             if directory.suffix.lower() == ".app":
                 return directory

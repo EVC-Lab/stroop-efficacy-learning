@@ -114,7 +114,7 @@ def parameter_hash(settings):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def code_version(entrypoint):
+def code_version(entrypoint, *, git_timeout=2):
     """记录入口及模块的摘要，离开 Git 仓库也可核对运行版本。"""
     from .runtime import bundled_build_info, is_frozen
 
@@ -160,7 +160,7 @@ def code_version(entrypoint):
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=2,
+            timeout=git_timeout,
             env={**os.environ, "GIT_CONFIG_COUNT": "0"},
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).strip()
