@@ -9,6 +9,7 @@ import subprocess
 import sys
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from stroop_efficacy import (  # noqa: E402
     archive,
+    collection,
     design,
     formal_progress,
     registration,
@@ -31,6 +33,110 @@ class ResilienceTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+
+    def test_collection_rejects_invalid_project_locations(self):
+        rehearsal = self.root / "application" / "rehearsal"
+        with patch.object(collection, "app_data_root", return_value=rehearsal.parent):
+            for directory in (rehearsal.parent, rehearsal / "child"):
+                with (
+                    self.subTest(directory=directory),
+                    self.assertRaisesRegex(
+                        collection.CollectionError, "演练有自己的保存目录"
+                    ),
+                ):
+                    collection.Project.inspect(directory)
+        self.assertFalse(rehearsal.parent.exists())
+
+        plain_file = self.root / "not-a-folder"
+        plain_file.write_text("existing", encoding="utf-8")
+        with self.assertRaisesRegex(collection.CollectionError, "无法读取此文件夹"):
+            collection.Project.inspect(plain_file)
+        with self.assertRaisesRegex(collection.CollectionError, "无法在此处新建"):
+            collection.Project.create(plain_file)
+        self.assertEqual(plain_file.read_text(encoding="utf-8"), "existing")
+
+        project = collection.Project.create(self.root / "project")
+        with patch.object(collection, "TemporaryFile", side_effect=PermissionError):
+            with self.assertRaisesRegex(collection.CollectionError, "保存位置不可写"):
+                project.verify()
+        marker = project.root / collection.PROJECT_FILE
+        marker.write_text(json.dumps({"id": "invalid"}), encoding="utf-8")
+        with self.assertRaisesRegex(collection.CollectionError, "找不到有效"):
+            collection.Project.open(project.root)
+        marker.write_text(json.dumps({"id": "0" * 32}), encoding="utf-8")
+        with self.assertRaisesRegex(collection.CollectionError, "另一个采集项目"):
+            project.verify()
+
+    def test_collection_batch_checks_and_failed_publishing(self):
+        project = collection.Project.create(self.root / "project")
+        first = collection.Batch.create(project)
+        with patch.object(collection, "TemporaryDirectory", side_effect=OSError):
+            with self.assertRaisesRegex(collection.CollectionError, "无法新建批次"):
+                collection.Batch.create(project)
+        self.assertEqual(project.batches(), (first,))
+        self.assertEqual(collection.Batch.create(project).number, 2)
+
+        with self.assertRaisesRegex(collection.CollectionError, "批次缺失或无法核验"):
+            collection.Batch.open(project, "../outside")
+        stale = replace(first, number=50)
+        with self.assertRaisesRegex(collection.CollectionError, "批次配置已变化"):
+            stale.verify()
+        with self.assertRaisesRegex(registration.RegistrationError, "批次配置已变化"):
+            registration.get_registration_by_code(stale, "S001")
+
+        is_symlink = Path.is_symlink
+        linked = {project.root / collection.PROJECT_FILE}
+
+        def reports_link(path):
+            return path in linked or is_symlink(path)
+
+        with patch.object(Path, "is_symlink", reports_link):
+            with self.assertRaisesRegex(collection.CollectionError, "找不到有效"):
+                collection.Project.open(project.root)
+            linked.clear()
+            linked.add(project.batches_dir)
+            with self.assertRaisesRegex(
+                collection.CollectionError, "批次保存目录须使用实际目录"
+            ):
+                collection.Batch.create(project)
+
+        marker = first.root / collection.BATCH_FILE
+        record = json.loads(marker.read_text(encoding="utf-8"))
+        record["number"] = 0
+        marker.write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(collection.CollectionError, "批次缺失或无法核验"):
+            collection.Batch.open(project, first.id)
+
+    def test_batch_link_export_rejects_invalid_pairs_and_cleans_failed_output(self):
+        project = collection.Project.create(self.root / "project")
+        first = collection.Batch.create(project)
+        second = collection.Batch.create(project)
+        foreign = collection.Batch.create(
+            collection.Project.create(self.root / "foreign")
+        )
+        output = self.root / "pairs.csv"
+
+        for invalid in (first, foreign):
+            with (
+                self.subTest(batch=invalid),
+                self.assertRaisesRegex(
+                    registration.RegistrationError, "同一项目的两个不同批次"
+                ),
+            ):
+                registration.export_batch_links(first, invalid, output)
+        self.assertFalse(output.exists())
+
+        with patch.object(
+            registration.csv, "writer", side_effect=OSError("write failed")
+        ):
+            with self.assertRaisesRegex(OSError, "write failed"):
+                registration.export_batch_links(first, second, output)
+        self.assertFalse(output.exists())
+        self.assertEqual(registration.export_batch_links(first, second, output), 0)
+        self.assertEqual(
+            output.read_text(encoding="utf-8-sig").splitlines(),
+            ["批次ID1,参与者编号1,批次ID2,参与者编号2"],
+        )
 
     def test_invalid_build_info_is_not_accepted(self):
         path = self.root / runtime.BUILD_INFO_NAME
