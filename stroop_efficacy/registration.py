@@ -42,7 +42,6 @@ CREATE TABLE IF NOT EXISTS enrollments (
     owner_key TEXT NOT NULL UNIQUE,
     code TEXT NOT NULL,
     label TEXT NOT NULL,
-    purpose TEXT NOT NULL,
     PRIMARY KEY (batch_id, person_id),
     UNIQUE (batch_id, code)
 )
@@ -105,11 +104,7 @@ class Registration:
     person_id: int
     identity: Identity
     code: str | None
-    other_batches: tuple[tuple[str, str, str], ...] = ()
-
-    @property
-    def attended_pilot(self):
-        return any(purpose == "pilot" for _, purpose, _ in self.other_batches)
+    other_batches: tuple[tuple[str, str], ...] = ()
 
 
 def _batch_id(scope):
@@ -253,7 +248,7 @@ def _registration(db, row, batch_id):
     person_id, name, sex, birthday, code = row
     history = tuple(
         db.execute(
-            "SELECT label, purpose, code FROM enrollments "
+            "SELECT label, code FROM enrollments "
             "WHERE person_id = ? AND batch_id <> ? ORDER BY batch_id",
             (person_id, batch_id),
         )
@@ -380,15 +375,6 @@ def register_participant(root, identity, *, reviewed, selected=None):
         if selected is not None:
             if selected.code is not None:
                 return selected.code
-            if (
-                batch
-                and batch.purpose == "formal"
-                and selected.attended_pilot
-                and not batch.allow_after_pilot
-            ):
-                raise RegistrationError(
-                    "本批次的招募方案不允许已参加预实验的参与者再次参加。"
-                )
             person_id = selected.person_id
         else:
             person_id = db.execute(
@@ -397,15 +383,14 @@ def register_participant(root, identity, *, reviewed, selected=None):
             ).lastrowid
         code = _next_code(db, root)
         db.execute(
-            "INSERT INTO enrollments (batch_id, person_id, owner_key, code, label, purpose) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO enrollments (batch_id, person_id, owner_key, code, label) "
+            "VALUES (?, ?, ?, ?, ?)",
             (
                 batch_id,
                 person_id,
                 uuid4().hex,
                 code,
                 batch.label if batch else "",
-                batch.purpose if batch else "",
             ),
         )
     return code

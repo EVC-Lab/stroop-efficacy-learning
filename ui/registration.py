@@ -2,7 +2,6 @@
 
 from PyQt6 import QtCore, QtWidgets
 
-from stroop_efficacy.collection import PURPOSES
 from stroop_efficacy.registration import (
     SEX_OPTIONS,
     Identity,
@@ -25,10 +24,7 @@ def _describe_identity(identity):
 
 def _describe_registration(record):
     label = record.code if record.code is not None else "本批未登记"
-    other = "、".join(
-        f"{name}（{PURPOSES[purpose]} {code}）"
-        for name, purpose, code in record.other_batches
-    )
+    other = "、".join(f"{name}（{code}）" for name, code in record.other_batches)
     return f"{_describe_identity(record.identity)} · {label}" + (
         f" · 其他批次 {other}" if other else ""
     )

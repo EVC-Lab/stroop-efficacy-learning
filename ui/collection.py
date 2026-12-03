@@ -13,8 +13,7 @@ from .common import plain_label
 
 
 class CollectionSettings:
-    def __init__(self, protocol, *, settings=None):
-        self.protocol = protocol
+    def __init__(self, *, settings=None):
         self.settings = (
             settings
             if settings is not None
@@ -62,30 +61,6 @@ class CollectionSettings:
             raise CollectionError("无法记住本次选择。请检查系统的应用设置权限。")
 
 
-def _confirm_formal(parent, protocol):
-    dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle("启用正式采集")
-    form = QtWidgets.QFormLayout(dialog)
-    form.addRow(plain_label("将建立新批次，并锁定当前任务版本和参数。"))
-    form.addRow("任务版本", plain_label(protocol.version))
-    allow = QtWidgets.QCheckBox("研究方案允许已有预实验登记的人员再次参加")
-    form.addRow(allow)
-    controls = QtWidgets.QDialogButtonBox(
-        QtWidgets.QDialogButtonBox.StandardButton.Ok
-        | QtWidgets.QDialogButtonBox.StandardButton.Cancel
-    )
-    controls.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText("取消")
-    confirm = controls.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
-    confirm.setText("启用正式采集")
-    confirm.setAutoDefault(False)
-    controls.accepted.connect(dialog.accept)
-    controls.rejected.connect(dialog.reject)
-    form.addRow(controls)
-    if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-        return allow.isChecked()
-    return None
-
-
 def request_collection(parent, settings, project, batch):
     dialog = QtWidgets.QDialog(parent)
     dialog.setWindowTitle("采集设置")
@@ -100,13 +75,10 @@ def request_collection(parent, settings, project, batch):
     batches.setObjectName("collection_batch_choice")
     new_batch = QtWidgets.QPushButton("新建批次")
     new_batch.setAutoDefault(False)
-    formal = QtWidgets.QPushButton("启用正式采集…")
-    formal.setAutoDefault(False)
     batch_row = QtWidgets.QHBoxLayout()
     batch_row.addWidget(batches, 1)
     batch_row.addWidget(new_batch)
     form.addRow("采集批次", batch_row)
-    form.addRow(formal)
     links = QtWidgets.QPushButton("导出跨批编号对照")
     links.setAutoDefault(False)
     form.addRow(links)
@@ -132,7 +104,6 @@ def request_collection(parent, settings, project, batch):
         batches.addItem("未选择批次", None)
         apply.setEnabled(project is not None or pending_path is not None)
         new_batch.setEnabled(project is not None)
-        formal.setEnabled(project is not None)
         if project is None:
             return
         try:
@@ -141,7 +112,6 @@ def request_collection(parent, settings, project, batch):
         except CollectionError as exc:
             apply.setEnabled(False)
             new_batch.setEnabled(False)
-            formal.setEnabled(False)
             QtWidgets.QMessageBox.warning(dialog, "无法读取批次", str(exc))
             return
         if selected is not None:
@@ -175,17 +145,9 @@ def request_collection(parent, settings, project, batch):
         pending_path = root if candidate is None else None
         refresh(batch if batch is not None and batch.project == candidate else None)
 
-    def create_batch(*, enable_formal=False):
-        allow = _confirm_formal(dialog, settings.protocol) if enable_formal else False
-        if allow is None:
-            return
+    def create_batch():
         try:
-            created = Batch.create(
-                project,
-                settings.protocol,
-                formal=enable_formal,
-                allow_after_pilot=allow,
-            )
+            created = Batch.create(project)
         except CollectionError as exc:
             QtWidgets.QMessageBox.warning(dialog, "无法新建批次", str(exc))
             return
@@ -253,8 +215,7 @@ def request_collection(parent, settings, project, batch):
         dialog.accept()
 
     pick.clicked.connect(choose)
-    new_batch.clicked.connect(lambda: create_batch())
-    formal.clicked.connect(lambda: create_batch(enable_formal=True))
+    new_batch.clicked.connect(create_batch)
     batches.currentIndexChanged.connect(
         lambda: links.setEnabled(
             batches.currentData() is not None and batches.count() > 2

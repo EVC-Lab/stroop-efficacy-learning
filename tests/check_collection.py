@@ -1,9 +1,9 @@
 """Synthetic acceptance checks for project selection and batch enrollment."""
 
 import csv
+import json
 import os
 import sys
-from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run
 from stroop_efficacy import registration as registry
 from stroop_efficacy import runtime
-from stroop_efficacy.collection import Batch, CollectionError, Project, Protocol
+from stroop_efficacy.collection import BATCH_FILE, Batch, CollectionError, Project
 from stroop_efficacy.file_lock import lock_file
 from stroop_efficacy.runtime import DATA_DIR_ENV
 from ui import operator, rehearsal
@@ -61,72 +61,57 @@ def verify_picker(root, settings):
             project, batch = request_collection(None, settings, None, None)
         assert batch is None and marker.is_file()
         with patch.object(QtWidgets.QDialog, "exec", reopen_and_make_batch):
-            opened, pilot = request_collection(None, settings, None, None)
+            opened, first = request_collection(None, settings, None, None)
     assert project == opened and opened.root == root.resolve()
-    assert pilot.purpose == "pilot" and pilot.label == "第 1 批"
-    assert settings.restore() == (project, pilot, "")
-    return project, pilot
+    assert first.label == "第 1 批"
+    assert settings.restore() == (project, first, "")
+    return project, first
 
 
-def verify_formal_button(project, pilot, settings):
+def verify_second_batch(project, first, settings):
     def drive(dialog):
-        if dialog.windowTitle() == "采集设置":
-            button(dialog, "启用正式采集…").click()
-            button(dialog, "应用").click()
-        else:
-            button(dialog, "启用正式采集").click()
-            return QtWidgets.QDialog.DialogCode.Accepted
+        button(dialog, "新建批次").click()
+        button(dialog, "应用").click()
 
     with patch.object(QtWidgets.QDialog, "exec", drive):
-        _, formal = request_collection(None, settings, project, pilot)
-    assert formal.label == "第 2 批" and formal.purpose == "formal"
-    assert formal.id != pilot.id and not formal.allow_after_pilot
-    assert project.batches()[0] == pilot
+        _, second = request_collection(None, settings, project, first)
+    assert second.label == "第 2 批" and second.id != first.id
+    assert project.batches() == (first, second)
+    assert set(json.loads((second.root / BATCH_FILE).read_text(encoding="utf-8"))) == {
+        "project_id",
+        "id",
+        "number",
+        "created_at",
+    }
     with lock_file(project.root / ".batch-creation.lock"):
         check_rejected(
-            lambda: Batch.create(project, settings.protocol),
+            lambda: Batch.create(project),
             CollectionError,
             "另一个窗口正在新建批次",
         )
-    return formal
+    return second
 
 
-def verify_registration(project, pilot, blocked, protocol):
-    allowed = Batch.create(project, protocol, formal=True, allow_after_pilot=True)
-    following = Batch.create(project, protocol)
-    assert following.label == "第 4 批" and following.purpose == "formal"
-    assert following.protocol == allowed.protocol and following.allow_after_pilot
-    check_rejected(
-        lambda: Batch.create(project, replace(protocol, code_sha256="changed")),
-        CollectionError,
-        "正式版本不一致",
-    )
+def verify_registration(project, first, allowed):
     identity = registry.Identity("合成参与者", "其他", "2000-01-01")
-    first_code = registry.register_participant(pilot, identity, reviewed=())
+    first_code = registry.register_participant(first, identity, reviewed=())
     pilot_owner = registry.require_registered_code(
-        pilot, first_code, prepare_archive=True
+        first, first_code, prepare_archive=True
     )
-    pilot_matches = registry.find_registrations(pilot, identity)
+    pilot_matches = registry.find_registrations(first, identity)
     assert (
         registry.register_participant(
-            pilot, identity, reviewed=pilot_matches, selected=pilot_matches[0]
+            first, identity, reviewed=pilot_matches, selected=pilot_matches[0]
         )
         == first_code
     )
 
-    matches = registry.find_registrations(blocked, identity)
-    assert not matches[0].code and matches[0].attended_pilot
-    check_rejected(
-        lambda: registry.register_participant(
-            blocked, identity, reviewed=matches, selected=matches[0]
-        ),
-        registry.RegistrationError,
-        "招募方案不允许",
-    )
     other = registry.Identity("另一位合成参与者", "女", "2000-02-02")
     other_code = registry.register_participant(allowed, other, reviewed=())
     assert other_code == first_code == "S001"
     matches = registry.find_registrations(allowed, identity)
+    assert matches[0].code is None
+    assert matches[0].other_batches == ((first.label, first_code),)
     second_code = registry.register_participant(
         allowed, identity, reviewed=matches, selected=matches[0]
     )
@@ -136,26 +121,26 @@ def verify_registration(project, pilot, blocked, protocol):
     assert original.person_id == pilot_matches[0].person_id
     corrected = registry.Identity("更正后的合成参与者", "其他", "2000-01-01")
     registry.correct_registration(allowed, original, corrected, reviewed=())
-    assert registry.get_registration_by_code(pilot, first_code).identity == corrected
+    assert registry.get_registration_by_code(first, first_code).identity == corrected
     assert not (allowed.root / "formal").exists()
     assert (
         project.root / registry.REGISTRY_DIRECTORY / registry.REGISTRY_FILENAME
     ).is_file()
     destination = project.root / "paired.csv"
-    assert registry.export_batch_links(pilot, allowed, destination) == 1
+    assert registry.export_batch_links(first, allowed, destination) == 1
     with destination.open(encoding="utf-8-sig", newline="") as stream:
         columns, pair = csv.reader(stream)
     assert columns == ["批次ID1", "参与者编号1", "批次ID2", "参与者编号2"]
-    assert pair == [pilot.id, first_code, allowed.id, second_code]
+    assert pair == [first.id, first_code, allowed.id, second_code]
     check_rejected(
-        lambda: registry.export_batch_links(pilot, allowed, destination),
+        lambda: registry.export_batch_links(first, allowed, destination),
         FileExistsError,
         "paired.csv",
     )
-    return allowed, first_code
+    return first_code
 
 
-def verify_link_dialog(project, pilot, formal, settings):
+def verify_link_dialog(project, first, second, settings):
     output = project.root / "dialog-links.csv"
 
     def drive(dialog):
@@ -166,47 +151,34 @@ def verify_link_dialog(project, pilot, formal, settings):
     with (
         patch.object(QtWidgets.QDialog, "exec", drive),
         patch.object(
-            QtWidgets.QInputDialog, "getItem", return_value=(formal.description, True)
+            QtWidgets.QInputDialog, "getItem", return_value=(second.description, True)
         ),
         patch.object(
             QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(output), "CSV")
         ),
         patch.object(QtWidgets.QMessageBox, "information") as message,
     ):
-        assert request_collection(None, settings, project, pilot) is None
+        assert request_collection(None, settings, project, first) is None
     assert output.is_file()
     assert "1 条" in message.call_args.args[2]
 
 
-def verify_launch(pilot, formal, code, protocol):
+def verify_launch(batch, code):
     info = {"被试编号": code, "漂移方向": "自动"}
-    with (
-        patch.object(
-            run.Protocol,
-            "current",
-            return_value=replace(protocol, parameter_sha256="changed"),
-        ),
-        patch.object(run, "open_timed_keyboard") as keyboard,
-    ):
-        result = run.start_session(
-            info, "formal", formal.project.root, plan=1, stage="prac1", batch=formal
-        )
-        assert result.status == "startup_failed" and "锁定" in result.detail
-        keyboard.assert_not_called()
     with patch.object(
         run, "_start_registered", return_value=run.SessionResult("completed")
     ) as start:
         result = run.start_session(
-            info, "formal", pilot.project.root, plan=1, stage="prac1", batch=pilot
+            info, "formal", batch.project.root, plan=1, stage="prac1", batch=batch
         )
         assert result.status == "completed"
-    assert start.call_args.args[2] == pilot.root
+    assert start.call_args.args[2] == batch.root
     session = start.call_args.kwargs["formal_run"]
-    assert session.batch_id == pilot.id and session.batch_purpose == "pilot"
+    assert session.batch_id == batch.id
 
 
-def verify_operator(settings, project, pilot, formal, code):
-    settings.remember(project, pilot)
+def verify_operator(settings, project, first, second, code):
+    settings.remember(project, first)
 
     def drive(dialog):
         button(dialog, "登记参与者").click()
@@ -216,8 +188,8 @@ def verify_operator(settings, project, pilot, formal, code):
         assert field.text() == ""
         active = dialog.findChild(QtWidgets.QLabel, "active_batch")
         path = dialog.findChild(QtWidgets.QLabel, "archive_path")
-        assert formal.description in active.text()
-        assert str(formal.root) == path.text()
+        assert second.description in active.text()
+        assert str(second.root) == path.text()
         assert not button(dialog, "练习").isEnabled()
 
     with (
@@ -225,7 +197,7 @@ def verify_operator(settings, project, pilot, formal, code):
         patch.object(
             operator, "request_registration", return_value=(code, False)
         ) as registration,
-        patch.object(operator, "request_collection", return_value=(project, formal)),
+        patch.object(operator, "request_collection", return_value=(project, second)),
     ):
         operator.run_operator_panel(
             None,
@@ -234,10 +206,10 @@ def verify_operator(settings, project, pilot, formal, code):
             version="验证",
             collection=settings,
         )
-    assert registration.call_args.args[1] == pilot
+    assert registration.call_args.args[1] == first
 
 
-def verify_project_access(root, project, pilot, settings):
+def verify_project_access(root, project, first, settings):
     other = root / "non-project"
     other.mkdir()
     (other / "example.txt").write_text("example", encoding="utf-8")
@@ -280,7 +252,7 @@ def verify_project_access(root, project, pilot, settings):
         patch.object(QtWidgets.QMessageBox, "warning") as warning,
     ):
         check_rejected(project.batches, CollectionError, "读取权限")
-        assert request_collection(None, settings, project, pilot) is None
+        assert request_collection(None, settings, project, first) is None
     assert "读取权限" in warning.call_args.args[2]
 
 
@@ -325,19 +297,19 @@ if __name__ == "__main__":
     operator.ensureQtApp()
     with TemporaryDirectory() as directory, patch.dict(os.environ, {DATA_DIR_ENV: ""}):
         root = Path(directory)
-        protocol = Protocol.current()
         store = QtCore.QSettings(
             str(root / "local.ini"), QtCore.QSettings.Format.IniFormat
         )
-        settings = CollectionSettings(protocol, settings=store)
+        settings = CollectionSettings(settings=store)
         verify_rehearsal_without_project(settings, root / "machine")
-        project, pilot = verify_picker(root / "project", settings)
-        blocked = verify_formal_button(project, pilot, settings)
-        verify_project_access(root, project, pilot, settings)
-        formal, code = verify_registration(project, pilot, blocked, protocol)
-        verify_link_dialog(project, pilot, formal, settings)
-        verify_launch(pilot, formal, code, protocol)
-        verify_operator(settings, project, pilot, formal, code)
+        project, first = verify_picker(root / "project", settings)
+        second = verify_second_batch(project, first, settings)
+        verify_project_access(root, project, first, settings)
+        code = verify_registration(project, first, second)
+        verify_link_dialog(project, first, second, settings)
+        verify_launch(first, code)
+        verify_launch(second, code)
+        verify_operator(settings, project, first, second, code)
         check_rejected(
             lambda: Project.create(project.root), CollectionError, "空文件夹"
         )

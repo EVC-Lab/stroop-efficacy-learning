@@ -1,22 +1,18 @@
 """Persistent collection projects and immutable batch settings."""
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from uuid import UUID, uuid4
 
-from .archive import COLLECTION_MODE, REHEARSAL_MODE
-from .design import run_settings
+from .archive import REHEARSAL_MODE
 from .file_lock import FileLockBusy, lock_file
 from .runtime import app_data_root, validate_archive_root
-from .session_data import code_version, parameter_hash
 
 PROJECT_FILE = "project.json"
 BATCH_FILE = "batch.json"
-PURPOSES = {"pilot": "预实验", "formal": "正式"}
-ENTRYPOINT = Path(__file__).resolve().parent.parent / "run.py"
 
 
 class CollectionError(OSError):
@@ -58,28 +54,6 @@ def check_writable(directory):
         raise CollectionError(
             f"保存位置不可写。请检查目录权限和磁盘空间。\n{directory}"
         ) from None
-
-
-@dataclass(frozen=True)
-class Protocol:
-    version: str
-    code_sha256: str
-    parameter_sha256: str
-
-    def matches(self, other):
-        return (
-            self.code_sha256 == other.code_sha256
-            and self.parameter_sha256 == other.parameter_sha256
-        )
-
-    @classmethod
-    def current(cls):
-        version, entry, modules = code_version(ENTRYPOINT)
-        return cls(
-            version,
-            parameter_hash({"entrypoint": entry, "modules": modules}),
-            parameter_hash(run_settings(COLLECTION_MODE)),
-        )
 
 
 @dataclass(frozen=True)
@@ -174,9 +148,6 @@ class Batch:
     id: str
     number: int
     created_at: str
-    purpose: str
-    protocol: Protocol
-    allow_after_pilot: bool
 
     @property
     def root(self):
@@ -188,34 +159,19 @@ class Batch:
 
     @property
     def description(self):
-        return f"{self.label} · {PURPOSES[self.purpose]} · {self.created_at[:10]}"
+        return f"{self.label} · {self.created_at[:10]}"
 
     @classmethod
-    def create(cls, project, protocol, *, formal=False, allow_after_pilot=False):
+    def create(cls, project):
         project.verify()
         try:
             with lock_file(project.root / ".batch-creation.lock"):
                 existing = project.batches()
-                previous_formal = next(
-                    (item for item in reversed(existing) if item.purpose == "formal"),
-                    None,
-                )
-                if not formal and previous_formal is not None:
-                    if not previous_formal.protocol.matches(protocol):
-                        raise CollectionError(
-                            "当前程序与已锁定的正式版本不一致。请使用确认的版本，或重新启用正式采集。"
-                        )
-                    formal = True
-                    protocol = previous_formal.protocol
-                    allow_after_pilot = previous_formal.allow_after_pilot
                 batch = cls(
                     project,
                     uuid4().hex,
                     existing[-1].number + 1 if existing else 1,
                     datetime.now().astimezone().isoformat(timespec="seconds"),
-                    "formal" if formal else "pilot",
-                    protocol,
-                    formal and allow_after_pilot,
                 )
                 project.batches_dir.mkdir(exist_ok=True)
                 with TemporaryDirectory(
@@ -242,14 +198,11 @@ class Batch:
             if (
                 record.pop("project_id") != project.id
                 or record.pop("id") != batch_id
-                or record["purpose"] not in PURPOSES
                 or type(record["number"]) is not int
                 or record["number"] < 1
-                or type(record["allow_after_pilot"]) is not bool
             ):
                 raise ValueError
             datetime.fromisoformat(record["created_at"])
-            record["protocol"] = Protocol(**record["protocol"])
             return cls(project, batch_id, **record)
         except (OSError, ValueError, KeyError, TypeError):
             raise CollectionError(
@@ -262,22 +215,10 @@ class Batch:
             "id": self.id,
             "number": self.number,
             "created_at": self.created_at,
-            "purpose": self.purpose,
-            "protocol": asdict(self.protocol),
-            "allow_after_pilot": self.allow_after_pilot,
         }
 
-    def verify(self, *, protocol=None):
+    def verify(self):
         self.project.verify()
         if self.open(self.project, self.id) != self:
             raise CollectionError("批次配置已变化。请重新选择当前批次。")
         check_writable(self.root)
-        if (
-            self.purpose == "formal"
-            and protocol is not None
-            and not self.protocol.matches(protocol)
-        ):
-            raise CollectionError(
-                f"当前任务与正式批次锁定的版本或参数不一致（{self.protocol.version}）。"
-                "请使用该批次确认的程序，或由导师建立新批次。"
-            )

@@ -397,8 +397,6 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             summary = "点击「登记参与者」，选择已有参与者或登记新人。"
         else:
             try:
-                if batch is not None:
-                    batch.verify(protocol=collection.protocol)
                 require_registered_code(batch or root, code)
                 participant = participant_progress(formal_root, code, mode=mode)
             except (CollectionError, RegistrationError) as exc:

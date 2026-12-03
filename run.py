@@ -12,7 +12,6 @@ from stroop_efficacy.archive import (
     participant_code,
     performance_first,
 )
-from stroop_efficacy.collection import Protocol
 from stroop_efficacy.device_check import check_devices
 from stroop_efficacy.experiment import SessionInterrupted, StroopEfficacyExp
 from stroop_efficacy.formal_progress import (
@@ -114,7 +113,6 @@ def start_session(
             owner = require_rehearsal_owner(archive_root, code)
         else:
             if batch is not None:
-                batch.verify(protocol=Protocol.current())
                 archive_root = batch.root
             owner = require_registered_code(batch or archive_root, code)
         with lock_formal_run(archive_root, code, request.plan, mode=mode):
@@ -153,7 +151,6 @@ def start_session(
                     request,
                     archive_owner=owner,
                     batch_id=batch.id if batch else None,
-                    batch_purpose=batch.purpose if batch else None,
                 ),
             )
     except (OSError, ValueError) as exc:
@@ -189,7 +186,7 @@ def launch_experiment():
     run_operator_panel(
         None,
         start_session=start_session,
-        collection=CollectionSettings(Protocol.current()),
+        collection=CollectionSettings(),
         check_devices=check_devices,
         version=display_version(ENTRYPOINT),
     )
