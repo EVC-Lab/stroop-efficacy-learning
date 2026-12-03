@@ -6,6 +6,7 @@ from psychopy.gui.qtgui import ensureQtApp
 from stroop_efficacy.archive import (
     MODES,
     PRACTICE_STAGES,
+    REHEARSAL_MODE,
     SNAPSHOT_STATUS,
     STAGED_MODES,
     STATUS,
@@ -22,6 +23,7 @@ from stroop_efficacy.registration import RegistrationError, require_registered_c
 
 from .common import confirm_action, open_folder, plain_label
 from .registration import request_registration
+from .rehearsal import RehearsalControls
 from .session_browser import browse_sessions
 from .session_result import performance_lines
 
@@ -97,7 +99,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         (
             ("参与者编码", code_field),
             ("序列分配", direction_field),
-            ("场次保存位置", path),
+            ("本批保存目录", path),
             ("任务版本", plain_label(version)),
         )
     ):
@@ -111,40 +113,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     layout.addLayout(form)
 
     formal_layout = QtWidgets.QVBoxLayout()
-    mode_tabs = QtWidgets.QTabBar()
-    mode_tabs.setObjectName("collection_mode_tabs")
-    mode_tabs.setAccessibleName("采集模式")
-    mode_tabs.setDrawBase(False)
-    mode_tabs.setExpanding(False)
-    mode_tabs.setStyleSheet("""
-        QTabBar::tab {
-            background: palette(button);
-            color: palette(button-text);
-            border: 1px solid palette(mid);
-            padding: 4px 14px;
-        }
-        QTabBar::tab:first {
-            border-top-left-radius: 5px;
-            border-bottom-left-radius: 5px;
-        }
-        QTabBar::tab:last {
-            border-left: 0;
-            border-top-right-radius: 5px;
-            border-bottom-right-radius: 5px;
-        }
-        QTabBar::tab:selected {
-            background: palette(highlight);
-            color: palette(highlighted-text);
-            font-weight: bold;
-        }
-        QTabBar::tab:selected:focus {
-            border-color: palette(highlighted-text);
-        }
-    """)
-    for mode in STAGED_MODES:
-        mode_tabs.setTabData(mode_tabs.addTab(MODES[mode]), mode)
-    formal_layout.addWidget(mode_tabs, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
-
     plan_choice = QtWidgets.QComboBox()
     plan_choice.setObjectName("formal_plan_choice")
     plan_choice.setAccessibleName("要继续的采集场次")
@@ -161,7 +129,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     formal_layout.addWidget(progress_widget)
     formal_buttons = QtWidgets.QHBoxLayout()
     practice = QtWidgets.QPushButton("练习")
-    start = QtWidgets.QPushButton("开始正式任务")
+    start = QtWidgets.QPushButton("开始任务")
     formal_buttons.addWidget(practice)
     formal_buttons.addWidget(start)
     retest = QtWidgets.QPushButton("安排复测")
@@ -178,15 +146,42 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     buttons.addStretch()
     layout.addLayout(buttons)
 
-    development_toggle = QtWidgets.QToolButton()
-    development_toggle.setObjectName("development_toggle")
-    development_toggle.setText("开发与验证")
-    development_toggle.setToolButtonStyle(
-        QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+    def add_disclosure(title, name, contents, *, on_open=None):
+        toggle = QtWidgets.QToolButton()
+        toggle.setObjectName(f"{name}_toggle")
+        toggle.setText(title)
+        toggle.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toggle.setArrowType(QtCore.Qt.ArrowType.RightArrow)
+        toggle.setCheckable(True)
+        layout.addWidget(toggle, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(contents)
+        contents.hide()
+
+        def show_contents(visible):
+            previous_height = fit_content()
+            previous_size = dialog.size()
+            if visible and on_open is not None:
+                on_open()
+            toggle.setArrowType(
+                QtCore.Qt.ArrowType.DownArrow
+                if visible
+                else QtCore.Qt.ArrowType.RightArrow
+            )
+            contents.setVisible(visible)
+            height = fit_content()
+            dialog.resize(
+                previous_size.width(), previous_size.height() + height - previous_height
+            )
+
+        toggle.toggled.connect(show_contents)
+
+    rehearsal = RehearsalControls(
+        root,
+        lambda info, progress, choose_stage: launch_stage(
+            info, REHEARSAL_MODE, 1, progress, choose_stage
+        ),
     )
-    development_toggle.setArrowType(QtCore.Qt.ArrowType.RightArrow)
-    development_toggle.setCheckable(True)
-    layout.addWidget(development_toggle, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
+    add_disclosure("内部演练", "rehearsal", rehearsal, on_open=rehearsal.reload)
 
     development = QtWidgets.QWidget()
     development.setObjectName("development_controls")
@@ -200,8 +195,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     dev_layout.addRow("测试编号", plain_label("自动生成"))
     dev_layout.addRow("保存位置", dev_path)
     dev_layout.addRow(dev_start)
-    layout.addWidget(development)
-    development.hide()
+    add_disclosure("开发与验证", "development", development)
 
     notice = plain_label("")
     layout.addWidget(notice)
@@ -220,23 +214,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
     layout.addStretch()
     last_path = None
     selected_code = displayed_code = displayed_plan = next_retest = None
-
-    def collection_mode():
-        return mode_tabs.tabData(mode_tabs.currentIndex())
-
-    def switch_collection():
-        nonlocal last_path, selected_code
-        start.setText(
-            "开始预实验任务" if collection_mode() == "pilot" else "开始正式任务"
-        )
-        last_path = None
-        latest.hide()
-        notice.clear()
-        selected_code = None
-        code_field.clear()
-        with QtCore.QSignalBlocker(direction_field):
-            direction_field.setCurrentIndex(0)
-        update_preview()
 
     def run_in_task_window(action, *args, **kwargs):
         dialog.setEnabled(False)
@@ -290,16 +267,11 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         folder.setVisible(last_path is not None)
         latest.show()
         update_preview()
-        if plan is not None:
+        if mode == "formal":
             new_code.setFocus()
 
     def show_history():
-        browse_sessions(
-            root,
-            selected_code or "",
-            dialog,
-            initial_mode="pilot" if collection_mode() == "pilot" else "",
-        )
+        browse_sessions(root, selected_code or "", dialog)
         update_preview()
 
     def fit_content():
@@ -311,19 +283,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         dialog.setMinimumHeight(height)
         return height
 
-    def set_development_visible(visible):
-        previous_height = fit_content()
-        previous_size = dialog.size()
-        development_toggle.setArrowType(
-            QtCore.Qt.ArrowType.DownArrow if visible else QtCore.Qt.ArrowType.RightArrow
-        )
-        development.setVisible(visible)
-        height = fit_content()
-        dialog.resize(
-            previous_size.width(),
-            previous_size.height() + height - previous_height,
-        )
-
     def open_registration(*, view_current=False):
         nonlocal last_path, selected_code
         if view_current and selected_code is None:  # pragma: no cover
@@ -331,7 +290,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         result = request_registration(
             dialog,
             root,
-            collection_mode(),
             current_code=selected_code if view_current else None,
         )
         if result is None:
@@ -351,9 +309,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         nonlocal displayed_code, displayed_plan, next_retest
         code = selected_code
         view_profile.setEnabled(code is not None)
-        mode = collection_mode()
-        collection_path = root / mode
-        path.setText(str(collection_path / code if code else collection_path))
+        mode = "formal"
         selected = plan_choice.currentData() if code == displayed_code else None
         displayed_code, displayed_plan, next_retest = code, None, None
         choices = []
@@ -363,7 +319,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             summary = "点击「登记参与者」，选择已有参与者或登记新人。"
         else:
             try:
-                require_registered_code(root, mode, code)
+                require_registered_code(root, code)
                 participant = participant_progress(root, code, mode=mode)
             except RegistrationError as exc:
                 summary = str(exc)
@@ -425,12 +381,15 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         info = selected_info()
         if info is None:  # pragma: no cover
             return
-        code = info["被试编号"]
         plan = displayed_plan
         progress = update_preview()
         if plan is None or plan != displayed_plan or progress is None:
             notice.setText("场次进度已更新。请核对登记页后再启动。")
             return
+        launch_stage(info, "formal", plan, progress, choose_stage)
+
+    def launch_stage(info, mode, plan, progress, choose_stage):
+        code = info["被试编号"]
         stage = choose_practice(dialog, progress) if choose_stage else "main"
         if stage is None:
             return
@@ -450,7 +409,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             ):
                 return
             retry = "retry_main"
-        run_formal_stage(info, plan, stage, retry=retry)
+        run_stage(info, mode, plan, stage, retry=retry)
 
     def launch_retest():
         info = selected_info()
@@ -469,11 +428,10 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             "新场次会单独记录进度，并从练习 1「颜色与按键」开始。",
             "确认并开始练习",
         ):
-            run_formal_stage(info, plan, "prac1", new_plan=True)
+            run_stage(info, "formal", plan, "prac1", new_plan=True)
 
-    def run_formal_stage(info, plan, stage, *, retry=None, new_plan=False):
+    def run_stage(info, mode, plan, stage, *, retry=None, new_plan=False):
         notice.clear()
-        mode = collection_mode()
         result = run_in_task_window(
             start_session,
             info,
@@ -500,12 +458,11 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             result = run_in_task_window(start_session, info, "quick")
             show_result(result, code, "quick")
 
+    rehearsal.status_changed.connect(fit_content)
     new_code.clicked.connect(lambda: open_registration())
     view_profile.clicked.connect(lambda: open_registration(view_current=True))
-    mode_tabs.currentChanged.connect(switch_collection)
     plan_choice.currentIndexChanged.connect(update_preview)
     direction_field.currentIndexChanged.connect(update_preview)
-    development_toggle.toggled.connect(set_development_visible)
     history.clicked.connect(show_history)
     devices.clicked.connect(show_device_check)
     folder.clicked.connect(lambda: open_folder(last_path, dialog))

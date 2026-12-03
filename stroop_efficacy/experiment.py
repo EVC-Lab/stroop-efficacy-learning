@@ -141,9 +141,9 @@ class StroopEfficacyExp:
         if mode not in MODES:
             raise ValueError("无法识别运行模式。")
         if (mode in STAGED_MODES) != (formal_run is not None):
-            raise ValueError("正式采集和预实验须指定场次和阶段。")
+            raise ValueError("参与者采集和内部演练须指定场次和阶段。")
         if formal_run is not None and formal_run.archive_owner is None:
-            raise ValueError("正式采集和预实验须先核对归档归属。")
+            raise ValueError("参与者采集和内部演练须先核对归档归属。")
         self.outdir = None
         self.formal_run = formal_run
         self.main_confirmed = False
@@ -410,7 +410,6 @@ class StroopEfficacyExp:
                 == self.settings["N_PRAC3"]
             )
             meta.update(
-                预实验=self.mode == "pilot",
                 计划采集场次=self.formal_run.plan,
                 采集阶段=stage,
                 第三轮练习完成=third_completed,

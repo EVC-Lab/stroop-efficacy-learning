@@ -2,7 +2,6 @@
 
 from PyQt6 import QtCore, QtWidgets
 
-from stroop_efficacy.archive import MODES
 from stroop_efficacy.registration import (
     SEX_OPTIONS,
     Identity,
@@ -24,22 +23,17 @@ def _describe_identity(identity):
 
 
 def _describe_registration(record):
-    codes = " · ".join(
-        f"{MODES[mode]} {code}"
-        for mode in ("formal", "pilot")
-        if (code := record.code_for(mode))
-    )
-    return f"{_describe_identity(record.identity)} · {codes}"
+    return f"{_describe_identity(record.identity)} · {record.code}"
 
 
-def request_registration(parent, root, mode, *, current_code=None):
+def request_registration(parent, root, *, current_code=None):
     details = current_code is not None
     record = None
     if details:
         try:
-            record = get_registration_by_code(root, mode, current_code)
+            record = get_registration_by_code(root, current_code)
             if record is None:
-                raise RegistrationError("当前模式下找不到此参与者的登记。")
+                raise RegistrationError("本批次找不到此参与者的登记。")
         except (RegistrationError, ValueError) as exc:
             QtWidgets.QMessageBox.warning(parent, "无法查看资料", str(exc))
             return None
@@ -48,7 +42,6 @@ def request_registration(parent, root, mode, *, current_code=None):
     dialog.setWindowTitle("参与者资料" if details else "参与者登记")
     dialog.setMinimumWidth(520)
     layout = QtWidgets.QVBoxLayout(dialog)
-    layout.addWidget(plain_label(f"{MODES[mode]} · 参与者登记"))
     code_search = QtWidgets.QWidget()
     code_row = QtWidgets.QHBoxLayout(code_search)
     code_row.setContentsMargins(0, 0, 0, 0)
@@ -183,9 +176,9 @@ def request_registration(parent, root, mode, *, current_code=None):
         nonlocal code_match
         clear_lookup()
         try:
-            code_match = get_registration_by_code(root, mode, code_input.text())
+            code_match = get_registration_by_code(root, code_input.text())
             if code_match is None:
-                raise RegistrationError("当前采集模式没有这个编号。请核对编号和模式。")
+                raise RegistrationError("本批次没有这个编号。请核对编号和保存目录。")
         except (RegistrationError, ValueError) as exc:
             status.setText(str(exc))
             return
@@ -214,34 +207,20 @@ def request_registration(parent, root, mode, *, current_code=None):
         name.setReadOnly(True)
         sex.setEnabled(False)
         birthday.setReadOnly(True)
-        status.setText(f"参与者编号 {selected.code_for(mode)}")
+        status.setText(f"参与者编号 {selected.code}")
         correct.setEnabled(True)
         correct.show()
 
-    def confirm_mode(selected):
-        if selected.code_for(mode) is not None:
-            return True
-        return confirm_action(
-            dialog,
-            "确认跨模式登记",
-            "此人已有另一模式的编号",
-            f"确认符合研究方案后，发放{MODES[mode]}编号。",
-            "确认继续",
-            back_label="返回核对",
-        )
-
-    def accept_registration(code, previous_code):
+    def accept_registration(code, *, newly_issued=False):
         nonlocal result
-        result = code, previous_code is None
+        result = code, newly_issued
         dialog.accept()
 
     def save(*, existing=False):
         selected = selected_record() if existing else None
         if existing and code_match is not None:
             try:
-                current = get_registration_by_code(
-                    root, mode, code_match.code_for(mode)
-                )
+                current = get_registration_by_code(root, code_match.code)
             except RegistrationError as exc:
                 status.setText(str(exc))
                 return
@@ -249,8 +228,7 @@ def request_registration(parent, root, mode, *, current_code=None):
                 lookup_code()
                 status.setText("登记已更新。请重新核对后选择。")
                 return
-            code = code_match.code_for(mode)
-            accept_registration(code, code)
+            accept_registration(code_match.code)
             return
         if identity is None or (existing and selected is None):  # pragma: no cover
             return
@@ -274,12 +252,9 @@ def request_registration(parent, root, mode, *, current_code=None):
                 back_label="返回核对",
             ):
                 return
-            if not confirm_mode(selected):
-                return
         try:
             code = register_participant(
                 root,
-                mode,
                 identity,
                 reviewed=matches,
                 selected=selected,
@@ -288,9 +263,7 @@ def request_registration(parent, root, mode, *, current_code=None):
             clear_lookup()
             status.setText(str(exc))
             return
-        accept_registration(
-            code, selected.code_for(mode) if selected is not None else None
-        )
+        accept_registration(code, newly_issued=selected is None)
 
     def begin_correction():
         nonlocal editing
@@ -309,10 +282,7 @@ def request_registration(parent, root, mode, *, current_code=None):
         sex.setEnabled(True)
         birthday.setReadOnly(False)
         show_identity(editing.identity)
-        codes = " · ".join(
-            code for code in (editing.formal_code, editing.pilot_code) if code
-        )
-        status.setText(f"正在更正 {codes} 的登记资料。已有编号会保留。")
+        status.setText(f"正在更正 {editing.code} 的登记资料。已有编号会保留。")
         name.setFocus()
 
     def cancel_correction():
@@ -392,11 +362,7 @@ def request_registration(parent, root, mode, *, current_code=None):
                 back_label="返回更正",
             ):
                 return
-            if not confirm_mode(editing):
-                return
-            code = correct_registration(
-                root, mode, editing, corrected, reviewed=reviewed
-            )
+            code = correct_registration(root, editing, corrected, reviewed=reviewed)
         except RegistrationChanged as exc:
             status.setText(str(exc))
             save_correction.setEnabled(False)
@@ -405,7 +371,7 @@ def request_registration(parent, root, mode, *, current_code=None):
         except (RegistrationError, ValueError) as exc:
             status.setText(str(exc))
             return
-        accept_registration(code, editing.code_for(mode))
+        accept_registration(code)
 
     if details:
         show_details(record)

@@ -15,7 +15,7 @@ def browse_sessions(root, initial_code, parent, *, initial_mode=""):
     dialog.resize(860, 420)
     layout = QtWidgets.QVBoxLayout(dialog)
     search = QtWidgets.QHBoxLayout()
-    label = QtWidgets.QLabel("参与者编码")
+    label = QtWidgets.QLabel("编号")
     field = QtWidgets.QLineEdit(initial_code)
     field.setObjectName("archive_code")
     label.setBuddy(field)
@@ -53,7 +53,7 @@ def browse_sessions(root, initial_code, parent, *, initial_mode=""):
     table = QtWidgets.QTableWidget(0, 6)
     table.setObjectName("archive_sessions")
     table.setHorizontalHeaderLabels(
-        ["参与者编码", "模式", "任务状态", "保存状态", "完整区段", "开始时间"]
+        ["编号", "模式", "任务状态", "保存状态", "完整区段", "开始时间"]
     )
     table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
@@ -99,9 +99,9 @@ def browse_sessions(root, initial_code, parent, *, initial_mode=""):
             f"保存位置  {entry.path}"
         )
 
-    def registered_owner(mode, code):
+    def registered_owner(code):
         try:
-            return require_registered_code(root, mode, code)
+            return require_registered_code(root, code)
         except RegistrationError:
             return None
 

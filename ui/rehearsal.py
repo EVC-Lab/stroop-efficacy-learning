@@ -1,0 +1,120 @@
+"""实验员的内部演练入口。"""
+
+from PyQt6 import QtCore, QtWidgets
+
+from stroop_efficacy.archive import REHEARSAL_MODE, performance_first
+from stroop_efficacy.formal_progress import formal_progress
+from stroop_efficacy.rehearsal import (
+    create_rehearsal,
+    list_rehearsals,
+    require_rehearsal_owner,
+)
+
+from .common import plain_label
+
+
+class RehearsalControls(QtWidgets.QWidget):
+    status_changed = QtCore.pyqtSignal()
+
+    def __init__(self, root, run_stage):
+        super().__init__()
+        self.root = root
+        self.run_stage = run_stage
+        self.setObjectName("rehearsal_controls")
+        controls = QtWidgets.QVBoxLayout(self)
+        controls.setContentsMargins(16, 0, 0, 0)
+
+        records = QtWidgets.QHBoxLayout()
+        self.records = QtWidgets.QComboBox()
+        self.records.setObjectName("rehearsal_record")
+        self.records.setAccessibleName("演练记录")
+        records.addWidget(self.records, 1)
+        create = QtWidgets.QPushButton("新建演练")
+        create.setAutoDefault(False)
+        records.addWidget(create)
+        controls.addLayout(records)
+
+        self.status = plain_label("")
+        self.status.setObjectName("rehearsal_progress")
+        controls.addWidget(self.status)
+
+        actions = QtWidgets.QHBoxLayout()
+        self.practice = QtWidgets.QPushButton("练习检测")
+        self.start = QtWidgets.QPushButton("任务检测")
+        for button in (self.practice, self.start):
+            button.setAutoDefault(False)
+            actions.addWidget(button)
+        controls.addLayout(actions)
+        create.clicked.connect(self.new_record)
+        self.records.currentIndexChanged.connect(self.update_progress)
+        self.practice.clicked.connect(lambda: self.launch(choose_stage=True))
+        self.start.clicked.connect(lambda: self.launch(choose_stage=False))
+
+    def reload(self, *, select=None):
+        selected = select or self.records.currentData()
+        try:
+            codes = list_rehearsals(self.root)
+        except OSError:
+            self.show_unavailable("无法读取演练记录。请检查保存目录。")
+            return
+        with QtCore.QSignalBlocker(self.records):
+            self.records.clear()
+            if codes:
+                for code in codes:
+                    self.records.addItem(code, code)
+                if selected in codes:
+                    self.records.setCurrentIndex(self.records.findData(selected))
+            else:
+                self.records.addItem("尚无演练记录")
+        self.update_progress()
+
+    def new_record(self):
+        try:
+            code = create_rehearsal(self.root)
+        except OSError:
+            self.set_status("无法新建演练。请检查保存目录后重试。")
+            return
+        self.reload(select=code)
+
+    def set_status(self, text):
+        self.status.setText(text)
+        self.layout().invalidate()
+        self.updateGeometry()
+        self.status_changed.emit()
+
+    def show_unavailable(self, message):
+        self.practice.setEnabled(False)
+        self.start.setEnabled(False)
+        self.set_status(message)
+
+    def update_progress(self):
+        code = self.records.currentData()
+        if code is None:
+            self.show_unavailable("点击「新建演练」开始检查流程和保存记录。")
+            return None
+        try:
+            require_rehearsal_owner(self.root, code)
+            progress = formal_progress(self.root, code, 1, mode=REHEARSAL_MODE)
+        except (OSError, ValueError):
+            self.show_unavailable("无法核对演练记录。请检查保存目录。")
+            return None
+        sequence = "B" if performance_first(code) else "A"
+        self.set_status(
+            f"效能序列 {sequence}\n"
+            + progress.summary(
+                sequence=sequence,
+                practice_label=self.practice.text(),
+                start_label=self.start.text(),
+            )
+        )
+        self.practice.setEnabled(not progress.blocked_reason("prac1"))
+        self.start.setEnabled(not progress.blocked_reason("main", sequence=sequence))
+        return progress
+
+    def launch(self, *, choose_stage):
+        progress = self.update_progress()
+        if progress is None:
+            return
+        info = {"被试编号": self.records.currentData(), "漂移方向": "自动"}
+        self.run_stage(info, progress, choose_stage)
+        self.update_progress()

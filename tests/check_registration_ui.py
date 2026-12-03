@@ -28,7 +28,7 @@ class RegistrationDialogTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 
-    def run_dialog(self, action, *, mode="formal", current_code=None):
+    def run_dialog(self, action, *, current_code=None):
         errors = []
 
         def drive():
@@ -43,7 +43,7 @@ class RegistrationDialogTests(unittest.TestCase):
 
         QtCore.QTimer.singleShot(0, drive)
         result = registration_ui.request_registration(
-            None, self.root, mode, current_code=current_code
+            None, self.root, current_code=current_code
         )
         if errors:
             raise errors[0]
@@ -68,10 +68,14 @@ class RegistrationDialogTests(unittest.TestCase):
 
     def test_existing_code_changed_after_lookup_requires_reconfirmation(self):
         original = Registration(
-            1, Identity("Synthetic", "其他", "2000-01-01"), "S001", None
+            1,
+            Identity("Synthetic", "其他", "2000-01-01"),
+            "S001",
         )
         updated = Registration(
-            1, Identity("Synthetic updated", "其他", "2000-01-01"), "S001", None
+            1,
+            Identity("Synthetic updated", "其他", "2000-01-01"),
+            "S001",
         )
 
         def interact(dialog):
@@ -92,45 +96,12 @@ class RegistrationDialogTests(unittest.TestCase):
         ):
             self.assertEqual(self.run_dialog(interact), ("S001", False))
 
-    def test_cross_mode_existing_record_requires_confirmation(self):
+    def test_partial_match_requires_confirmation_before_using_existing_number(self):
         entered = Identity("Synthetic", "其他", "2000-01-01")
-        existing = Registration(
-            1, Identity("Synthetic", "其他", "2000-01-02"), "S001", None
-        )
+        existing = Registration(1, Identity("Synthetic", "其他", "2000-01-02"), "S001")
 
         def interact(dialog):
             self.fill_identity(dialog, entered)
-            self.button(dialog, "核对登记").click()
-            dialog.findChild(
-                QtWidgets.QListWidget, "registration_candidates"
-            ).setCurrentRow(0)
-            self.button(dialog, "使用所选登记").click()
-            self.assertTrue(dialog.isVisible())
-            self.button(dialog, "使用所选登记").click()
-
-        with (
-            patch.object(
-                registration_ui, "find_registrations", return_value=(existing,)
-            ),
-            patch.object(
-                registration_ui, "confirm_action", side_effect=[False, True, True]
-            ) as confirm,
-            patch.object(
-                registration_ui, "register_participant", return_value="P001"
-            ) as register,
-        ):
-            self.assertEqual(self.run_dialog(interact, mode="pilot"), ("P001", True))
-        self.assertEqual(confirm.call_count, 3)
-        register.assert_called_once_with(
-            self.root, "pilot", entered, reviewed=(existing,), selected=existing
-        )
-
-    def test_declining_cross_mode_registration_does_not_issue_number(self):
-        identity = Identity("Synthetic", "其他", "2000-01-01")
-        existing = Registration(1, identity, "S001", None)
-
-        def interact(dialog):
-            self.fill_identity(dialog, identity)
             self.button(dialog, "核对登记").click()
             dialog.findChild(
                 QtWidgets.QListWidget, "registration_candidates"
@@ -144,18 +115,22 @@ class RegistrationDialogTests(unittest.TestCase):
             patch.object(
                 registration_ui, "find_registrations", return_value=(existing,)
             ),
-            patch.object(registration_ui, "confirm_action", side_effect=[False, True]),
             patch.object(
-                registration_ui, "register_participant", return_value="P001"
+                registration_ui, "confirm_action", side_effect=[False, True]
+            ) as confirm,
+            patch.object(
+                registration_ui, "register_participant", return_value="S001"
             ) as register,
         ):
-            self.assertEqual(self.run_dialog(interact, mode="pilot"), ("P001", True))
-        register.assert_called_once()
+            self.assertEqual(self.run_dialog(interact), ("S001", False))
+        self.assertEqual(confirm.call_count, 2)
+        register.assert_called_once_with(
+            self.root, entered, reviewed=(existing,), selected=existing
+        )
 
-    def test_declining_cross_mode_correction_does_not_save(self):
+    def test_exact_match_reuses_number_without_additional_confirmation(self):
         identity = Identity("Synthetic", "其他", "2000-01-01")
-        existing = Registration(1, identity, "S001", None)
-        corrected = Identity("Synthetic corrected", "其他", "2000-01-01")
+        existing = Registration(1, identity, "S001")
 
         def interact(dialog):
             self.fill_identity(dialog, identity)
@@ -163,26 +138,21 @@ class RegistrationDialogTests(unittest.TestCase):
             dialog.findChild(
                 QtWidgets.QListWidget, "registration_candidates"
             ).setCurrentRow(0)
-            self.button(dialog, "更正资料").click()
-            self.fill_identity(dialog, corrected)
-            self.button(dialog, "保存更正").click()
-            correct.assert_not_called()
-            self.assertTrue(dialog.isVisible())
-            self.button(dialog, "保存更正").click()
+            self.button(dialog, "使用所选登记").click()
 
         with (
             patch.object(
                 registration_ui, "find_registrations", return_value=(existing,)
             ),
-            patch.object(registration_ui, "find_correction_matches", return_value=()),
-            patch.object(registration_ui, "confirm_action", side_effect=[False, True]),
+            patch.object(registration_ui, "confirm_action") as confirm,
             patch.object(
-                registration_ui, "correct_registration", return_value="P001"
-            ) as correct,
+                registration_ui, "register_participant", return_value="S001"
+            ) as register,
         ):
-            self.assertEqual(self.run_dialog(interact, mode="pilot"), ("P001", True))
-        correct.assert_called_once_with(
-            self.root, "pilot", existing, corrected, reviewed=()
+            self.assertEqual(self.run_dialog(interact), ("S001", False))
+        confirm.assert_not_called()
+        register.assert_called_once_with(
+            self.root, identity, reviewed=(existing,), selected=existing
         )
 
     def test_registration_error_keeps_dialog_open(self):
@@ -210,7 +180,9 @@ class RegistrationDialogTests(unittest.TestCase):
 
     def test_existing_code_recheck_failure_is_shown(self):
         record = Registration(
-            1, Identity("Synthetic", "其他", "2000-01-01"), "S001", None
+            1,
+            Identity("Synthetic", "其他", "2000-01-01"),
+            "S001",
         )
 
         def interact(dialog):
@@ -234,7 +206,9 @@ class RegistrationDialogTests(unittest.TestCase):
 
     def test_replacing_all_identity_fields_requires_confirmation(self):
         original = Registration(
-            1, Identity("Synthetic", "其他", "2000-01-01"), "S001", None
+            1,
+            Identity("Synthetic", "其他", "2000-01-01"),
+            "S001",
         )
         corrected = Identity("Different synthetic", "男", "2001-02-02")
 
@@ -268,14 +242,14 @@ class RegistrationDialogTests(unittest.TestCase):
             ) as correct,
         ):
             self.assertEqual(self.run_dialog(interact), ("S001", False))
-        correct.assert_called_once_with(
-            self.root, "formal", original, corrected, reviewed=()
-        )
+        correct.assert_called_once_with(self.root, original, corrected, reviewed=())
 
     def test_new_participant_with_possible_match_requires_confirmation(self):
         identity = Identity("Synthetic", "其他", "2000-01-01")
         existing = Registration(
-            1, Identity("Synthetic", "其他", "2000-01-02"), "S001", None
+            1,
+            Identity("Synthetic", "其他", "2000-01-02"),
+            "S001",
         )
 
         def interact(dialog):
@@ -296,15 +270,19 @@ class RegistrationDialogTests(unittest.TestCase):
         ):
             self.assertEqual(self.run_dialog(interact), ("S002", True))
         register.assert_called_once_with(
-            self.root, "formal", identity, reviewed=(existing,), selected=None
+            self.root, identity, reviewed=(existing,), selected=None
         )
 
     def test_correction_of_changed_record_requires_review(self):
         original = Registration(
-            1, Identity("Synthetic", "其他", "2000-01-01"), "S001", None
+            1,
+            Identity("Synthetic", "其他", "2000-01-01"),
+            "S001",
         )
         current = Registration(
-            1, Identity("Synthetic updated", "其他", "2000-01-01"), "S001", None
+            1,
+            Identity("Synthetic updated", "其他", "2000-01-01"),
+            "S001",
         )
         corrected = Identity("Synthetic corrected", "其他", "2000-01-01")
 
@@ -364,11 +342,13 @@ class RegistrationDialogTests(unittest.TestCase):
         ):
             self.assertEqual(self.run_dialog(interact), ("S001", False))
         self.assertEqual(correct.call_count, 2)
-        self.assertEqual(correct.call_args.args[2:4], (current, corrected))
+        self.assertEqual(correct.call_args.args[1:3], (current, corrected))
 
     def test_cancel_correction_restores_original_details(self):
         record = Registration(
-            1, Identity("Synthetic", "其他", "2000-01-01"), "S001", None
+            1,
+            Identity("Synthetic", "其他", "2000-01-01"),
+            "S001",
         )
         for route in ("details", "code", "identity"):
             with self.subTest(route=route):
@@ -434,7 +414,7 @@ class RegistrationDialogTests(unittest.TestCase):
         ):
             self.assertIsNone(
                 registration_ui.request_registration(
-                    None, self.root, "formal", current_code="S001"
+                    None, self.root, current_code="S001"
                 )
             )
         self.assertIn("找不到", warning.call_args.args[2])
