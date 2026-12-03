@@ -82,13 +82,17 @@ class ResilienceTests(unittest.TestCase):
             registration.get_registration(self.root, 1)
 
         identity = registration.Identity("Synthetic", "其他", "2000-01-01")
-        selected = registration.Registration(1, identity, "S001", None)
+        selected = registration.Registration(
+            1,
+            identity,
+            "S001",
+        )
         with self.assertRaisesRegex(ValueError, "选择并核对"):
             registration.register_participant(
-                self.root, "formal", identity, reviewed=(), selected=selected
+                self.root, identity, reviewed=(), selected=selected
             )
-        with self.assertRaisesRegex(ValueError, "正式采集或预实验"):
-            registration.get_registration_by_code(self.root, "quick", "S001")
+        with self.assertRaisesRegex(ValueError, "编码须"):
+            registration.get_registration_by_code(self.root, "../S001")
 
     def test_registry_creation_handles_another_window_creating_the_file(self):
         identity = registration.Identity("Synthetic", "其他", "2000-01-01")
@@ -100,12 +104,10 @@ class ResilienceTests(unittest.TestCase):
             raise FileExistsError("another window created the registry")
 
         with patch.object(registration.os, "open", side_effect=concurrent_open):
-            code = registration.register_participant(
-                self.root, "formal", identity, reviewed=()
-            )
+            code = registration.register_participant(self.root, identity, reviewed=())
         self.assertEqual(code, "S001")
         self.assertEqual(
-            registration.get_registration_by_code(self.root, "formal", code).identity,
+            registration.get_registration_by_code(self.root, code).identity,
             identity,
         )
 
@@ -114,14 +116,10 @@ class ResilienceTests(unittest.TestCase):
         with self.assertRaisesRegex(registration.RegistrationError, "实际路径"):
             registration._require_private(link)
         self.assertIsNone(registration.get_registration(self.root, 1))
-        self.assertIsNone(
-            registration.get_registration_by_code(self.root, "formal", "S001")
-        )
+        self.assertIsNone(registration.get_registration_by_code(self.root, "S001"))
         empty = self.root / "formal" / "S001"
         empty.mkdir(parents=True)
-        self.assertFalse(
-            registration._check_archive_owner(empty, "formal", empty / "marker")
-        )
+        self.assertFalse(registration._check_archive_owner(empty, empty / "marker"))
 
     def test_first_registration_rejects_symlinked_archive_root_entry(self):
         target = self.root.parent / f"{self.root.name}-archive-target"
@@ -137,9 +135,7 @@ class ResilienceTests(unittest.TestCase):
 
         identity = registration.Identity("Synthetic", "其他", "2000-01-01")
         with self.assertRaisesRegex(registration.RegistrationError, "已有归档"):
-            registration.register_participant(
-                self.root, "formal", identity, reviewed=()
-            )
+            registration.register_participant(self.root, identity, reviewed=())
         self.assertTrue(target.is_file())
 
     def test_posix_registry_permissions_must_be_private_and_owned(self):
@@ -226,32 +222,23 @@ class ResilienceTests(unittest.TestCase):
         with self.assertRaisesRegex(registration.RegistrationError, "归属标记"):
             registration._check_archive_owner(
                 directory,
-                "formal",
                 directory / (archive.ARCHIVE_OWNER_PREFIX + "a" * 32),
             )
 
     def test_registered_archive_rejects_malformed_owner_marker(self):
         identity = registration.Identity("Synthetic", "其他", "2000-01-01")
-        code = registration.register_participant(
-            self.root, "formal", identity, reviewed=()
-        )
-        registration.require_registered_code(
-            self.root, "formal", code, prepare_archive=True
-        )
+        code = registration.register_participant(self.root, identity, reviewed=())
+        registration.require_registered_code(self.root, code, prepare_archive=True)
         directory = self.root / "formal" / code
         marker = next(directory.glob(f"{archive.ARCHIVE_OWNER_PREFIX}*"))
         marker.rename(directory / f"{archive.ARCHIVE_OWNER_PREFIX}not-a-token")
         with self.assertRaisesRegex(registration.RegistrationError, "归属标记无法校验"):
-            registration.require_registered_code(self.root, "formal", code)
+            registration.require_registered_code(self.root, code)
 
     def test_registered_archive_rejects_symlink_owner_marker(self):
         identity = registration.Identity("Synthetic", "其他", "2000-01-01")
-        code = registration.register_participant(
-            self.root, "formal", identity, reviewed=()
-        )
-        registration.require_registered_code(
-            self.root, "formal", code, prepare_archive=True
-        )
+        code = registration.register_participant(self.root, identity, reviewed=())
+        registration.require_registered_code(self.root, code, prepare_archive=True)
         directory = self.root / "formal" / code
         marker = next(directory.glob(f"{archive.ARCHIVE_OWNER_PREFIX}*"))
         target = self.root / "synthetic-marker-target"
@@ -264,7 +251,7 @@ class ResilienceTests(unittest.TestCase):
                 self.skipTest(f"Symlink privilege unavailable: {exc}")
             raise
         with self.assertRaisesRegex(registration.RegistrationError, "归属标记无法校验"):
-            registration.require_registered_code(self.root, "formal", code)
+            registration.require_registered_code(self.root, code)
         self.assertTrue(target.is_file())
 
     def test_summary_excludes_invalid_rts_without_changing_accuracy(self):

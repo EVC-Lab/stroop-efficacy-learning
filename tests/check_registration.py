@@ -13,10 +13,10 @@ from stroop_efficacy.formal_progress import formal_progress
 from stroop_efficacy.session_data import TABLE_FIELDS, write_snapshot
 
 
-def issue_code(root, mode, name):
+def issue_code(root, name):
     identity = registry.Identity(name, "其他", "2001-02-03")
     return registry.register_participant(
-        root, mode, identity, reviewed=registry.find_registrations(root, identity)
+        root, identity, reviewed=registry.find_registrations(root, identity)
     )
 
 
@@ -32,14 +32,12 @@ def expect_registration_error(action, message):
 def verify_archive_ownership(root):
     source = root / "collected"
     foreign = root / "foreign"
-    assert issue_code(source, "formal", "归档甲") == "S001"
-    assert issue_code(foreign, "formal", "归档乙") == "S001"
+    assert issue_code(source, "归档甲") == "S001"
+    assert issue_code(foreign, "归档乙") == "S001"
     subject = source / "formal" / "S001"
-    registry.require_registered_code(source, "formal", "S001")
+    registry.require_registered_code(source, "S001")
     assert not subject.exists()
-    owner = registry.require_registered_code(
-        source, "formal", "S001", prepare_archive=True
-    )
+    owner = registry.require_registered_code(source, "S001", prepare_archive=True)
     run = subject / archive.new_session_id(1)
     run.mkdir()
     tables = [(csv_name, []) for csv_name in TABLE_FIELDS]
@@ -59,32 +57,30 @@ def verify_archive_ownership(root):
 
     restored = root / "restored"
     copytree(source, restored)
-    registry.require_registered_code(restored, "formal", "S001")
-    original = registry.get_registration_by_code(restored, "formal", "S001")
+    registry.require_registered_code(restored, "S001")
+    original = registry.get_registration_by_code(restored, "S001")
     corrected = registry.Identity("更正档案甲", "女", "2000-01-02")
     assert (
-        registry.correct_registration(
-            restored, "formal", original, corrected, reviewed=()
-        )
+        registry.correct_registration(restored, original, corrected, reviewed=())
         == "S001"
     )
-    registry.require_registered_code(restored, "formal", "S001")
+    registry.require_registered_code(restored, "S001")
     assert formal_progress(restored, "S001", 1).completed["prac1"] == 1
     (restored_entry,) = archive.list_sessions(
         restored,
         "S001",
-        registered_owner_for=lambda mode, code: registry.require_registered_code(
-            restored, mode, code
+        registered_owner_for=lambda code: registry.require_registered_code(
+            restored, code
         ),
     )
     assert restored_entry.snapshot == "current" and restored_entry.status == "completed"
 
     duplicate = root / "copied-session"
-    assert issue_code(duplicate, "formal", "归档丙") == "S001"
-    registry.require_registered_code(duplicate, "formal", "S001", prepare_archive=True)
+    assert issue_code(duplicate, "归档丙") == "S001"
+    registry.require_registered_code(duplicate, "S001", prepare_archive=True)
     copied = duplicate / "formal" / "S001" / run.name
     copytree(run, copied)
-    registry.require_registered_code(duplicate, "formal", "S001")
+    registry.require_registered_code(duplicate, "S001")
     progress = formal_progress(duplicate, "S001", 1)
     assert not progress.completed["prac1"] and progress.unreadable_plan
     (copied / "trials.csv").write_text("damaged", encoding="utf-8")
@@ -98,15 +94,15 @@ def verify_archive_ownership(root):
     assert formal_progress(duplicate, "S001", 2).unreadable_plan
 
     mixed = foreign / "formal" / "S001"
-    expected_owner = registry.require_registered_code(foreign, "formal", "S001")
+    expected_owner = registry.require_registered_code(foreign, "S001")
     copytree(subject, mixed)
     expect_registration_error(
-        lambda: registry.require_registered_code(foreign, "formal", "S001"), "归属不符"
+        lambda: registry.require_registered_code(foreign, "S001"), "归属不符"
     )
     (folder_entry,) = archive.list_sessions(foreign, "S001")
     assert folder_entry.snapshot == "current"
     (mixed_entry,) = archive.list_sessions(
-        foreign, "S001", registered_owner_for=lambda _mode, _code: expected_owner
+        foreign, "S001", registered_owner_for=lambda _code: expected_owner
     )
     assert mixed_entry.path == mixed / run.name
     assert mixed_entry.snapshot == "owner_unverified"
@@ -114,9 +110,7 @@ def verify_archive_ownership(root):
     (marker,) = mixed.glob(f"{registry.ARCHIVE_OWNER_PREFIX}*")
     marker.unlink()
     expect_registration_error(
-        lambda: registry.require_registered_code(
-            foreign, "formal", "S001", prepare_archive=True
-        ),
+        lambda: registry.require_registered_code(foreign, "S001", prepare_archive=True),
         "缺少归属标记",
     )
     assert not list(mixed.glob(f"{registry.ARCHIVE_OWNER_PREFIX}*"))
@@ -140,92 +134,73 @@ def verify_registration(root):
             continue
         raise AssertionError("Invalid registration accepted.")
 
-    assert registry.register_participant(root, "formal", first, reviewed=()) == "S001"
+    assert registry.register_participant(root, first, reviewed=()) == "S001"
     matches = registry.find_registrations(root, first)
     assert len(matches) == 1 and matches[0].identity.name == "合成一号"
     assert (
         registry.register_participant(
-            root, "pilot", first, reviewed=matches, selected=matches[0]
+            root, first, reviewed=matches, selected=matches[0]
         )
-        == "P001"
+        == "S001"
     )
-    assert registry.register_participant(root, "formal", second, reviewed=()) == "S002"
-    matches = registry.find_registrations(root, second)
-    assert (
-        registry.register_participant(
-            root, "pilot", second, reviewed=matches, selected=matches[0]
-        )
-        == "P002"
-    )
+    assert registry.register_participant(root, second, reviewed=()) == "S002"
 
-    registry.require_registered_code(root, "formal", "S001")
-    for code in ("P001", "QA-UNKNOWN"):
+    registry.require_registered_code(root, "S001")
+    for code in ("S999", "QA-UNKNOWN"):
         expect_registration_error(
-            lambda: registry.require_registered_code(root, "formal", code), "未登记"
+            lambda: registry.require_registered_code(root, code), "未登记"
         )
     assert not (root / "formal").exists()
     original = registry.find_registrations(root, first)[0]
     corrected = registry.Identity("Élodie", "其他", "2000-02-28")
     assert registry.find_registrations(root, corrected) == ()
     assert (
-        registry.correct_registration(root, "formal", original, corrected, reviewed=())
-        == "S001"
+        registry.correct_registration(root, original, corrected, reviewed=()) == "S001"
     )
     expect_registration_error(
-        lambda: registry.correct_registration(
-            root, "formal", original, first, reviewed=()
-        ),
+        lambda: registry.correct_registration(root, original, first, reviewed=()),
         "重新核对",
     )
     same_name = registry.Identity("E\u0301LODIE", "男", "2000-05-02")
     assert registry.find_registrations(root, same_name)[0].identity == corrected
     matches = registry.find_registrations(root, corrected)
-    assert matches[0].identity == corrected and matches[0].pilot_code == "P001"
-    assert (
-        registry.register_participant(root, "formal", corrected, reviewed=matches)
-        == "S003"
-    )
+    assert matches[0].identity == corrected and matches[0].code == "S001"
+    assert registry.register_participant(root, corrected, reviewed=matches) == "S003"
     assert len(registry.find_registrations(root, corrected)) == 2
 
     updated = registry.get_registration(root, original.person_id)
     reviewed = registry.find_correction_matches(root, updated, second)
-    assert [record.formal_code for record in reviewed] == ["S002"]
+    assert [record.code for record in reviewed] == ["S002"]
     expect_registration_error(
-        lambda: registry.correct_registration(
-            root, "formal", updated, second, reviewed=()
-        ),
+        lambda: registry.correct_registration(root, updated, second, reviewed=()),
         "再次核对",
     )
     assert registry.get_registration(root, original.person_id) == updated
     assert (
-        registry.correct_registration(
-            root, "formal", updated, second, reviewed=reviewed
-        )
+        registry.correct_registration(root, updated, second, reviewed=reviewed)
         == "S001"
     )
-    assert {
-        record.formal_code for record in registry.find_registrations(root, second)
-    } == {"S001", "S002"}
+    assert {record.code for record in registry.find_registrations(root, second)} == {
+        "S001",
+        "S002",
+    }
 
     existing = root / "formal" / "S004"
     existing.mkdir(parents=True)
     expect_registration_error(
-        lambda: registry.require_registered_code(root, "formal", "S004"), "未登记"
+        lambda: registry.require_registered_code(root, "S004"), "未登记"
     )
-    expect_registration_error(
-        lambda: issue_code(root, "formal", "合成三号"), "同一份备份"
-    )
+    expect_registration_error(lambda: issue_code(root, "合成三号"), "同一份备份")
     existing.rmdir()
-    assert issue_code(root, "formal", "合成三号") == "S004"
-    assert issue_code(root, "pilot", "合成四号") == "P003"
+    assert issue_code(root, "合成三号") == "S004"
 
     orphan_root = root / "orphan"
-    (orphan_root / "pilot" / "P001").mkdir(parents=True)
+    (orphan_root / "formal" / "S001").mkdir(parents=True)
     expect_registration_error(
         lambda: registry.find_registrations(orphan_root, first), "缺少对应的登记表"
     )
     expect_registration_error(
-        lambda: registry.register_participant(orphan_root, "pilot", first, reviewed=()),
+        lambda: registry.register_participant(orphan_root, first, reviewed=()),
         "缺少对应的登记表",
     )
 
@@ -236,7 +211,7 @@ def verify_registration(root):
         lambda: registry.find_registrations(orphan_root, first), "登记表为空"
     )
     expect_registration_error(
-        lambda: registry.register_participant(orphan_root, "pilot", first, reviewed=()),
+        lambda: registry.register_participant(orphan_root, first, reviewed=()),
         "登记表为空",
     )
     assert blank_path.stat().st_size == 0
@@ -245,9 +220,7 @@ def verify_registration(root):
         with connection:
             connection.execute(registry.SCHEMA)
         expect_registration_error(
-            lambda: registry.register_participant(
-                orphan_root, "pilot", first, reviewed=()
-            ),
+            lambda: registry.register_participant(orphan_root, first, reviewed=()),
             "登记表为空",
         )
         assert connection.execute("SELECT COUNT(*) FROM participants").fetchone() == (
@@ -272,9 +245,7 @@ def verify_registration(root):
             reviewed = registry.find_registrations(root, identity)
             ready.wait(timeout=5)
             try:
-                return registry.register_participant(
-                    root, "formal", identity, reviewed=reviewed
-                )
+                return registry.register_participant(root, identity, reviewed=reviewed)
             except registry.RegistrationError as exc:
                 return str(exc)
 
@@ -294,17 +265,14 @@ def verify_registration(root):
     retry_root = root / "retry"
     with patch.object(registry, "_next_code", side_effect=sqlite3.OperationalError):
         try:
-            registry.register_participant(
-                retry_root, "formal", retry_identity, reviewed=()
-            )
+            registry.register_participant(retry_root, retry_identity, reviewed=())
         except registry.RegistrationError:
             pass
         else:
             raise AssertionError("A failed save returned a participant code.")
     assert registry.find_registrations(retry_root, retry_identity) == ()
     assert (
-        registry.register_participant(retry_root, "formal", retry_identity, reviewed=())
-        == "S001"
+        registry.register_participant(retry_root, retry_identity, reviewed=()) == "S001"
     )
 
     verify_archive_ownership(root / "ownership")
@@ -313,7 +281,7 @@ def verify_registration(root):
     unrelated.mkdir(parents=True)
     (unrelated / "meta.json").write_text("{}", encoding="utf-8")
     expect_registration_error(
-        lambda: registry.register_participant(occupied, "formal", first, reviewed=()),
+        lambda: registry.register_participant(occupied, first, reviewed=()),
         "空数据目录",
     )
     assert not (occupied / registry.REGISTRY_DIRECTORY).exists()
@@ -322,9 +290,7 @@ def verify_registration(root):
     loose_archive.mkdir()
     (loose_archive / "META.JSON").write_text("{}", encoding="utf-8")
     expect_registration_error(
-        lambda: registry.register_participant(
-            loose_archive, "formal", first, reviewed=()
-        ),
+        lambda: registry.register_participant(loose_archive, first, reviewed=()),
         "已有归档",
     )
     assert not (loose_archive / registry.REGISTRY_DIRECTORY).exists()
@@ -339,9 +305,7 @@ def verify_registration(root):
         "OS folder metadata", encoding="utf-8"
     )
     assert (
-        registry.register_participant(
-            clean_for_registration, "formal", first, reviewed=()
-        )
+        registry.register_participant(clean_for_registration, first, reviewed=())
         == "S001"
     )
     assert note.read_text(encoding="utf-8") == "OS folder metadata"

@@ -12,6 +12,7 @@ from uuid import NAMESPACE_OID, uuid4, uuid5
 
 from .archive import (
     ARCHIVE_OWNER_PREFIX,
+    COLLECTION_MODE,
     REHEARSAL_MODE,
     archive_owner,
     is_session_directory,
@@ -23,7 +24,6 @@ from .session_data import RECOVERY_FILE, TABLE_FIELDS
 REGISTRY_DIRECTORY = ".participant-registry"
 REGISTRY_FILENAME = "participants.sqlite3"
 _ARCHIVE_FILES = {REGISTRY_FILENAME, "meta.json", RECOVERY_FILE, *TABLE_FIELDS}
-PREFIXES = {"formal": "S", "pilot": "P"}
 SEX_OPTIONS = ("女", "男", "其他")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS participants (
@@ -33,14 +33,10 @@ CREATE TABLE IF NOT EXISTS participants (
     name_key TEXT NOT NULL,
     sex TEXT NOT NULL,
     birthday TEXT NOT NULL,
-    formal_code TEXT UNIQUE,
-    pilot_code TEXT UNIQUE,
-    CHECK (formal_code IS NOT NULL OR pilot_code IS NOT NULL)
+    code TEXT NOT NULL UNIQUE
 )
 """
-SELECT_REGISTRATION = (
-    "SELECT person_id, name, sex, birthday, formal_code, pilot_code FROM participants"
-)
+SELECT_REGISTRATION = "SELECT person_id, name, sex, birthday, code FROM participants"
 STALE_REGISTRATION = "登记已被其他窗口更新。请重新核对后再提交。"
 STAGED_REGISTRY_ERROR = (
     "采集目录有场次数据，但缺少对应的登记表或登记表为空。请核对保存位置与备份。"
@@ -93,17 +89,7 @@ class Identity:
 class Registration:
     person_id: int
     identity: Identity
-    formal_code: str | None
-    pilot_code: str | None
-
-    def code_for(self, mode):
-        return self.formal_code if mode == "formal" else self.pilot_code
-
-
-def _column(mode):
-    if mode not in PREFIXES:
-        raise ValueError("请选择正式采集或预实验。")
-    return f"{mode}_code"
+    code: str
 
 
 def _require_private(path):
@@ -124,13 +110,13 @@ def _is_auxiliary_file(entry):
 
 
 def _has_staged_data(root):
-    for mode in PREFIXES:
-        try:
-            if any(not _is_auxiliary_file(entry) for entry in (root / mode).iterdir()):
-                return True
-        except FileNotFoundError:
-            continue
-    return False
+    try:
+        return any(
+            not _is_auxiliary_file(entry)
+            for entry in (root / COLLECTION_MODE).iterdir()
+        )
+    except FileNotFoundError:
+        return False
 
 
 def _check_registration_root(root):
@@ -139,7 +125,7 @@ def _check_registration_root(root):
         "quick",
         REHEARSAL_MODE,
         f".{REHEARSAL_MODE}-locks",
-        *PREFIXES,
+        COLLECTION_MODE,
     }
     try:
         entries = tuple(root.iterdir())
@@ -197,7 +183,7 @@ def _registry(root, *, write=False):
                     for column in db.execute("PRAGMA table_info(participants)")
                 }
                 has_table = bool(columns)
-                if has_table and "owner_key" not in columns:
+                if has_table and not {"owner_key", "code"} <= columns:
                     raise RegistrationError(
                         "登记表格式与本版不一致。首次使用本版请选择空数据目录。"
                     )
@@ -226,8 +212,8 @@ def _registry(root, *, write=False):
 
 
 def _registration(row):
-    person_id, name, sex, birthday, formal, pilot = row
-    return Registration(person_id, Identity(name, sex, birthday), formal, pilot)
+    person_id, name, sex, birthday, code = row
+    return Registration(person_id, Identity(name, sex, birthday), code)
 
 
 def _find(db, identity):
@@ -246,7 +232,7 @@ def _find(db, identity):
 
 
 def find_registrations(root, identity):
-    """Read possible matches across both collection modes."""
+    """Read possible matches within the current batch."""
     with _registry(root) as db:
         return _find(db, identity)
 
@@ -265,20 +251,17 @@ def get_registration(root, person_id):
         return _get_registration(db, person_id)
 
 
-def get_registration_by_code(root, mode, value):
-    """Look up a participant by an existing code in the selected mode."""
-    column = _column(mode)
+def get_registration_by_code(root, value):
+    """Look up a participant by code in the current batch."""
     code = participant_code(value)
     with _registry(root) as db:
         if db is None:
             return None
-        row = db.execute(
-            SELECT_REGISTRATION + f" WHERE {column} = ?", (code,)
-        ).fetchone()
+        row = db.execute(SELECT_REGISTRATION + " WHERE code = ?", (code,)).fetchone()
     return _registration(row) if row is not None else None
 
 
-def _check_archive_owner(directory, mode, marker):
+def _check_archive_owner(directory, marker):
     try:
         entries = tuple(directory.iterdir())
     except FileNotFoundError:
@@ -291,75 +274,61 @@ def _check_archive_owner(directory, mode, marker):
         if f"{ARCHIVE_OWNER_PREFIX}{actual}" == marker.name:
             return True
         raise RegistrationError("登记表与此编号的场次归属不符。请核对配套备份。")
-    if any(is_session_directory(entry, mode) for entry in entries):
+    if any(is_session_directory(entry, COLLECTION_MODE) for entry in entries):
         raise RegistrationError("此编号的场次缺少归属标记。请核对配套备份。")
     return False
 
 
-def require_registered_code(root, mode, code, *, prepare_archive=False):
+def require_registered_code(root, code, *, prepare_archive=False):
     """Verify the code and its archive before preview, or bind it before saving."""
-    column = _column(mode)
     with _registry(root) as db:
         row = (
             db.execute(
-                f"SELECT owner_key FROM participants WHERE {column} = ?", (code,)
+                "SELECT owner_key FROM participants WHERE code = ?", (code,)
             ).fetchone()
             if db is not None
             else None
         )
     if row is None:
         raise RegistrationError(
-            "此编号在当前模式未登记。请核对编号，或使用「登记参与者」。"
+            "此编号在本批次未登记。请核对编号，或使用「登记参与者」。"
         )
-    directory = Path(root) / mode / code
-    token = uuid5(NAMESPACE_OID, f"{row[0]}:{mode}").hex
+    directory = Path(root) / COLLECTION_MODE / code
+    token = uuid5(NAMESPACE_OID, row[0]).hex
     marker = directory / f"{ARCHIVE_OWNER_PREFIX}{token}"
-    bound = _check_archive_owner(directory, mode, marker)
+    bound = _check_archive_owner(directory, marker)
     if prepare_archive and not bound:
         directory.mkdir(parents=True, exist_ok=True)
         marker.touch(mode=0o600, exist_ok=True)
-        _check_archive_owner(directory, mode, marker)
+        _check_archive_owner(directory, marker)
     return token
 
 
-def _next_code(db, root, mode, column):
+def _next_code(db, root):
     issued = db.execute(
-        f"SELECT {column} FROM participants WHERE {column} IS NOT NULL "
-        f"ORDER BY LENGTH({column}) DESC, {column} DESC LIMIT 1"
+        "SELECT code FROM participants ORDER BY LENGTH(code) DESC, code DESC LIMIT 1"
     ).fetchone()
     highest = int(issued[0][1:]) if issued else 0
-    code = f"{PREFIXES[mode]}{highest + 1:03d}"
-    if os.path.lexists(Path(root) / mode / code):
+    code = f"S{highest + 1:03d}"
+    if os.path.lexists(Path(root) / COLLECTION_MODE / code):
         raise RegistrationError(
             "待发编号已有归档目录。请核对登记表与场次数据是否来自同一份备份。"
         )
     return code
 
 
-def _use_registration(db, root, mode, column, selected):
-    code = selected.code_for(mode)
-    if code is None:
-        code = _next_code(db, root, mode, column)
-        db.execute(
-            f"UPDATE participants SET {column} = ? WHERE person_id = ?",
-            (code, selected.person_id),
-        )
-    return code
-
-
-def register_participant(root, mode, identity, *, reviewed, selected=None):
+def register_participant(root, identity, *, reviewed, selected=None):
     """Recheck the reviewed matches and save the chosen registration atomically."""
-    column = _column(mode)
     if selected is not None and selected not in reviewed:
         raise ValueError("请先选择并核对已有登记。")
     with _registry(root, write=True) as db:
         if _find(db, identity) != reviewed:
             raise RegistrationError(STALE_REGISTRATION)
         if selected is not None:
-            return _use_registration(db, root, mode, column, selected)
-        code = _next_code(db, root, mode, column)
+            return selected.code
+        code = _next_code(db, root)
         db.execute(
-            f"INSERT INTO participants (owner_key, name, name_key, sex, birthday, {column}) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO participants (owner_key, name, name_key, sex, birthday, code) VALUES (?, ?, ?, ?, ?, ?)",
             (
                 uuid4().hex,
                 identity.name,
@@ -380,9 +349,8 @@ def find_correction_matches(root, original, identity):
     return _other_registrations(find_registrations(root, identity), original.person_id)
 
 
-def correct_registration(root, mode, original, identity, *, reviewed):
+def correct_registration(root, original, identity, *, reviewed):
     """Save the reviewed correction only while both registry snapshots still match."""
-    column = _column(mode)
     with _registry(root, write=True) as db:
         if _get_registration(db, original.person_id) != original:
             raise RegistrationChanged(STALE_REGISTRATION)
@@ -398,4 +366,4 @@ def correct_registration(root, mode, original, identity, *, reviewed):
                 original.person_id,
             ),
         )
-        return _use_registration(db, root, mode, column, original)
+    return original.code

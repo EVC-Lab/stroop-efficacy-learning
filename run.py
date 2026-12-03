@@ -111,7 +111,7 @@ def start_session(
                 )
             owner = require_rehearsal_owner(archive_root, code)
         else:
-            owner = require_registered_code(archive_root, mode, code)
+            owner = require_registered_code(archive_root, code)
         with lock_formal_run(archive_root, code, request.plan, mode=mode):
             participant = participant_progress(archive_root, code, mode=mode)
             if new_plan and (
@@ -138,7 +138,7 @@ def start_session(
                 )
             if mode != REHEARSAL_MODE:
                 owner = require_registered_code(
-                    archive_root, mode, code, prepare_archive=True
+                    archive_root, code, prepare_archive=True
                 )
             return _start_registered(
                 info,

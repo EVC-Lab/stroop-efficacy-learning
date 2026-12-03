@@ -290,7 +290,6 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         result = request_registration(
             dialog,
             root,
-            "formal",
             current_code=selected_code if view_current else None,
         )
         if result is None:
@@ -320,7 +319,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             summary = "点击「登记参与者」，选择已有参与者或登记新人。"
         else:
             try:
-                require_registered_code(root, mode, code)
+                require_registered_code(root, code)
                 participant = participant_progress(root, code, mode=mode)
             except RegistrationError as exc:
                 summary = str(exc)

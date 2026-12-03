@@ -99,9 +99,9 @@ def browse_sessions(root, initial_code, parent, *, initial_mode=""):
             f"保存位置  {entry.path}"
         )
 
-    def registered_owner(mode, code):
+    def registered_owner(code):
         try:
-            return require_registered_code(root, mode, code)
+            return require_registered_code(root, code)
         except RegistrationError:
             return None
 

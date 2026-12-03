@@ -12,14 +12,13 @@ from uuid import uuid4
 from .session_data import read_verified_snapshot
 from .session_summary import SessionSummary, summarize_session
 
+COLLECTION_MODE = "formal"
 REHEARSAL_MODE = "rehearsal"
-REGISTERED_MODES = ("formal", "pilot")
-STAGED_MODES = (*REGISTERED_MODES, REHEARSAL_MODE)
+STAGED_MODES = (COLLECTION_MODE, REHEARSAL_MODE)
 MODES = {
-    "formal": "参与者采集",
+    COLLECTION_MODE: "参与者采集",
     REHEARSAL_MODE: "内部演练",
     "quick": "快跑",
-    "pilot": "旧版预实验",
 }
 PRACTICE_STAGES = ("prac1", "prac2", "prac3")
 FORMAL_RUN_STAGES = (*PRACTICE_STAGES, "main")
@@ -289,8 +288,8 @@ def list_sessions(root, code="", *, registered_owner_for=None):
                 if not paths:
                     continue
                 registered_owner = (
-                    registered_owner_for(mode, subject.name)
-                    if registered_owner_for is not None and mode in REGISTERED_MODES
+                    registered_owner_for(subject.name)
+                    if registered_owner_for is not None and mode == COLLECTION_MODE
                     else _UNCHECKED_OWNER
                 )
                 entries.extend(
