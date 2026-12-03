@@ -123,6 +123,25 @@ class ResilienceTests(unittest.TestCase):
             registration._check_archive_owner(empty, "formal", empty / "marker")
         )
 
+    def test_first_registration_rejects_symlinked_archive_root_entry(self):
+        target = self.root.parent / f"{self.root.name}-archive-target"
+        target.write_text("synthetic archive", encoding="utf-8")
+        self.addCleanup(target.unlink)
+        link = self.root / "old-archive"
+        try:
+            link.symlink_to(target)
+        except OSError as exc:
+            if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest(f"Symlink privilege unavailable: {exc}")
+            raise
+
+        identity = registration.Identity("Synthetic", "其他", "2000-01-01")
+        with self.assertRaisesRegex(registration.RegistrationError, "已有归档"):
+            registration.register_participant(
+                self.root, "formal", identity, reviewed=()
+            )
+        self.assertTrue(target.is_file())
+
     def test_posix_registry_permissions_must_be_private_and_owned(self):
         path = SimpleNamespace(
             is_symlink=lambda: False,
@@ -260,6 +279,7 @@ class ResilienceTests(unittest.TestCase):
             "main,responded,0,0.3\n"
             "main,timeout,0,\n"
             "main,interrupted,,\n"
+            "legacy,responded,1,0.2\n"
         )
         intervals = "阶段,区段得分\nmain,10\nmain,20\nmain,\nprac3,10\n"
         result = session_summary.summarize_session(
@@ -275,6 +295,40 @@ class ResilienceTests(unittest.TestCase):
         )
         self.assertAlmostEqual(stats.median_correct_rt_ms, 300.0)
         self.assertEqual((result.points, result.settled_intervals), (30.0, 2))
+        self.assertEqual(set(result.trials), {"main"})
+
+    def test_archive_orders_timezone_aware_session_timestamps(self):
+        subject = self.root / "quick" / "S001"
+        paths = [
+            subject / ("p1-" + "a" * 32),
+            subject / ("p1-" + "b" * 32),
+            subject / ("p1-" + "c" * 32),
+        ]
+        for path in paths:
+            path.mkdir(parents=True)
+        records = {
+            paths[0]: SimpleNamespace(
+                started_at="2025-02-01T10:00:00+02:00", session_id="offset"
+            ),
+            paths[1]: SimpleNamespace(
+                started_at="2025-02-01T07:30:00+00:00", session_id="utc"
+            ),
+            paths[2]: SimpleNamespace(
+                started_at="2025-02-01T08:00:00", session_id="naive"
+            ),
+        }
+        with (
+            patch.object(archive, "is_session_directory", return_value=True),
+            patch.object(
+                archive,
+                "describe_session",
+                side_effect=lambda path, *_args, **_kwargs: records[path],
+            ),
+        ):
+            entries = archive.list_sessions(self.root, "S001")
+        self.assertEqual(
+            [entry.session_id for entry in entries], ["offset", "utc", "naive"]
+        )
 
     def test_third_practice_rejects_invalid_interval_records(self):
         meta = {"运行参数": {"N_PRAC3": 2}, "第三轮练习完成": False}
@@ -325,6 +379,47 @@ class ResilienceTests(unittest.TestCase):
         self.assertIn("prac3", progress.attempted)
         self.assertNotIn("main", progress.attempted)
         self.assertEqual(progress.completed["prac3"], 0)
+
+    def test_progress_tracks_confirmed_main_and_ignores_unknown_stage(self):
+        directory = self.root / "formal" / "S001"
+        directory.mkdir(parents=True)
+        for index in range(3):
+            (directory / f"session-{index}").mkdir()
+        common = {
+            "planned_session": 1,
+            "snapshot": "current",
+            "verified_status": "interrupted",
+            "third_completed": False,
+            "main_confirmed": False,
+            "sequence": "",
+        }
+        records = [
+            SimpleNamespace(**{**common, "stage": "legacy"}),
+            SimpleNamespace(**{**common, "stage": "main", "main_confirmed": True}),
+            SimpleNamespace(
+                **{
+                    **common,
+                    "stage": "main",
+                    "verified_status": "completed",
+                    "third_completed": True,
+                    "main_confirmed": True,
+                    "sequence": "A",
+                }
+            ),
+        ]
+        with (
+            patch.object(formal_progress, "is_session_directory", return_value=True),
+            patch.object(
+                formal_progress,
+                "describe_session",
+                side_effect=records,
+            ),
+        ):
+            progress = formal_progress.formal_progress(self.root, "S001", 1)
+        self.assertIn("main", progress.attempted)
+        self.assertEqual(progress.confirmed_sequences, {"A"})
+        self.assertEqual(progress.completed["main"], 1)
+        self.assertEqual(progress.completed["prac3"], 1)
 
     def test_unexpected_lock_error_is_not_treated_as_contention(self):
         if sys.platform != "win32":

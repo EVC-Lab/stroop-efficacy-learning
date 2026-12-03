@@ -173,6 +173,9 @@ class StudioBuildTests(unittest.TestCase):
         payload = self.root / "payload"
         payload.mkdir()
         (payload / "run.py").write_text("fixture", encoding="utf-8")
+        assets = payload / "assets"
+        assets.mkdir()
+        (assets / "fixture.txt").write_text("asset", encoding="utf-8")
         work = self.root / "work"
         work.mkdir()
         artifact = self.root / "artifact"
@@ -183,6 +186,7 @@ class StudioBuildTests(unittest.TestCase):
             studio.build_windows(payload, artifact, work)
             with zipfile.ZipFile(work / "payload.zip") as archive:
                 self.assertEqual(archive.read("run.py"), b"fixture")
+                self.assertEqual(archive.read("assets/fixture.txt"), b"asset")
             self.assertIn(f"/out:{artifact}", command.call_args.args[0])
 
             studio.build_macos(payload, artifact, work, "1.2.3-rc.1")

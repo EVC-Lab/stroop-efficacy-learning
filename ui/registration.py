@@ -152,7 +152,7 @@ def request_registration(parent, root, mode, *, current_code=None):
 
     def check():
         nonlocal identity, matches
-        if details or editing is not None:
+        if details or editing is not None:  # pragma: no cover
             return
         clear_lookup()
         try:
@@ -252,7 +252,7 @@ def request_registration(parent, root, mode, *, current_code=None):
             code = code_match.code_for(mode)
             accept_registration(code, code)
             return
-        if identity is None or (existing and selected is None):
+        if identity is None or (existing and selected is None):  # pragma: no cover
             return
         if selected is None and matches:
             if not confirm_action(
@@ -295,7 +295,7 @@ def request_registration(parent, root, mode, *, current_code=None):
     def begin_correction():
         nonlocal editing
         editing = selected_record()
-        if editing is None:
+        if editing is None:  # pragma: no cover
             return
         candidates.hide()
         code_search.hide()

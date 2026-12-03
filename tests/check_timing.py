@@ -547,6 +547,20 @@ def check_interval_interruptions(exp):
                     assert saved["反馈翻屏时刻s"] == f"{row['反馈翻屏时刻s']:.6f}"
                 else:
                     assert saved["反馈翻屏时刻s"] == ""
+
+    finish_calls = []
+    finished = SimpleNamespace(
+        session_status="completed",
+        finish=lambda *_args: finish_calls.append(True),
+    )
+    try:
+        task.StroopEfficacyExp.abort(finished)
+    except task.SessionInterrupted:
+        pass
+    else:
+        raise AssertionError("Escape did not interrupt after the terminal state.")
+    assert not finish_calls, "Abort overwrote a terminal session state."
+
     print(
         "UI input, both mouse APIs, and seven abort scenarios including the feedback flip boundary passed."
     )

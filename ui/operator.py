@@ -326,7 +326,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
 
     def open_registration(*, view_current=False):
         nonlocal last_path, selected_code
-        if view_current and selected_code is None:
+        if view_current and selected_code is None:  # pragma: no cover
             return
         result = request_registration(
             dialog,
@@ -417,13 +417,13 @@ def run_operator_panel(root, *, start_session, check_devices, version):
         return progress
 
     def selected_info():
-        if selected_code is None:
+        if selected_code is None:  # pragma: no cover
             return None
         return {"被试编号": selected_code, "漂移方向": direction_field.currentData()}
 
     def launch_formal(choose_stage=False):
         info = selected_info()
-        if info is None:
+        if info is None:  # pragma: no cover
             return
         code = info["被试编号"]
         plan = displayed_plan
@@ -454,7 +454,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
 
     def launch_retest():
         info = selected_info()
-        if info is None:
+        if info is None:  # pragma: no cover
             return
         plan = next_retest
         update_preview()

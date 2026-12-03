@@ -197,6 +197,8 @@ def check_smoke_test(root):
     with patches[0], patches[1], patches[2], patch.dict(os.environ, env, clear=False):
         result = runtime.standalone_smoke_test()
         builder.validate_smoke_report(result, info, expected)
+        with patch.dict(os.environ, {runtime.SMOKE_REPORT_ENV: ""}):
+            reportless = runtime.standalone_smoke_test()
         executable.write_bytes(payload + b"modified")
         tampered = runtime.standalone_smoke_test(
             report_path=report.parent / "tampered.json"
@@ -211,6 +213,7 @@ def check_smoke_test(root):
     assert result["bundle_version"] == "2.0.0-rc.1"
     assert Path(result["archive_root"]) == data.resolve()
     assert json.loads(report.read_text(encoding="utf-8")) == result
+    assert reportless["status"] == "ok"
     assert data.is_dir()
 
 

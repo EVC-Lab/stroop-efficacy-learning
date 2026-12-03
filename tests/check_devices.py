@@ -63,6 +63,10 @@ class DeviceCheckTests(unittest.TestCase):
     def test_cancel_and_timeout(self):
         result, _, _ = self.run_check([["escape"]])
         self.assertIn("已取消", result)
+        result, message, polls = self.run_check([[], ["escape"]])
+        self.assertIn("已取消", result)
+        self.assertEqual(polls.call_count, 2)
+        self.assertEqual(message.draw.call_count, 2)
         result, _, _ = self.run_check([[]], advance=60)
         self.assertIn("已超时", result)
 

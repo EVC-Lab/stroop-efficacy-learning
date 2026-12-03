@@ -249,6 +249,52 @@ class OperatorResilienceTests(unittest.TestCase):
             self.run_panel(interact, start_session=start)
         start.assert_not_called()
 
+    def test_stage_blocked_while_practice_choice_is_open_is_rejected(self):
+        state = {"blocked": False}
+
+        def blocked_reason(stage, **_kwargs):
+            return "练习进度已更新" if state["blocked"] and stage == "prac1" else ""
+
+        progress = SimpleNamespace(
+            blocked_reason=blocked_reason,
+            summary=lambda **_kwargs: "可开始",
+        )
+        participant = SimpleNamespace(
+            plan_candidates=lambda: [1],
+            next_retest_plan=lambda: None,
+            for_plan=lambda _plan: progress,
+        )
+        start = Mock()
+
+        def choose_practice(*_args):
+            state["blocked"] = True
+            return "prac1"
+
+        def interact(dialog):
+            self.button(dialog, "登记参与者").click()
+            self.button(dialog, "练习").click()
+
+        with (
+            patch.object(
+                operator, "request_registration", return_value=("S001", False)
+            ),
+            patch.object(operator, "require_registered_code"),
+            patch.object(operator, "participant_progress", return_value=participant),
+            patch.object(operator, "choose_practice", side_effect=choose_practice),
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+        ):
+            self.run_panel(interact, start_session=start)
+        warning.assert_called_once()
+        self.assertIn("练习进度已更新", warning.call_args.args[2])
+        start.assert_not_called()
+
+    def test_panel_uses_size_hint_when_layout_has_no_width_height(self):
+        with patch.object(
+            QtWidgets.QVBoxLayout, "totalHeightForWidth", return_value=-1
+        ) as height:
+            self.run_panel(lambda _dialog: None)
+        self.assertGreater(height.call_count, 0)
+
     def test_retry_requires_explicit_confirmation(self):
         progress = SimpleNamespace(
             blocked_reason=lambda *_args, **_kwargs: "",
@@ -303,7 +349,7 @@ class OperatorResilienceTests(unittest.TestCase):
         ):
             self.run_panel(interact, start_session=Mock(return_value=result))
 
-    def test_open_folder_failure_warns_operator(self):
+    def test_open_folder_reports_failure_and_accepts_success(self):
         with (
             patch.object(common.QtGui.QDesktopServices, "openUrl", return_value=False),
             patch.object(common.QtWidgets.QMessageBox, "warning") as warning,
@@ -311,6 +357,12 @@ class OperatorResilienceTests(unittest.TestCase):
             common.open_folder(self.root, None)
         warning.assert_called_once()
         self.assertEqual(warning.call_args.args[1], "无法打开目录")
+        with (
+            patch.object(common.QtGui.QDesktopServices, "openUrl", return_value=True),
+            patch.object(common.QtWidgets.QMessageBox, "warning") as warning,
+        ):
+            common.open_folder(self.root, None)
+        warning.assert_not_called()
 
     def test_browser_reports_directory_read_failure(self):
         errors = []
@@ -344,6 +396,17 @@ class OperatorResilienceTests(unittest.TestCase):
             session_result.performance_lines(entry, "main", completed=False),
             ["任务作答  暂无可评估作答"],
         )
+        stats = SimpleNamespace(
+            assessed=2,
+            correct=1,
+            incorrect=1,
+            unanswered=0,
+            median_correct_rt_ms=None,
+        )
+        summary.trials = {"main": stats}
+        line = session_result.performance_lines(entry, "main", completed=False)[0]
+        self.assertIn("正确率 50.0%", line)
+        self.assertNotIn("正确反应时中位数", line)
 
 
 if __name__ == "__main__":
