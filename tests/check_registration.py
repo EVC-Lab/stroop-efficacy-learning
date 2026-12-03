@@ -219,6 +219,7 @@ def verify_registration(root):
     try:
         with connection:
             connection.execute(registry.SCHEMA)
+            connection.execute(registry.ENROLLMENTS)
         expect_registration_error(
             lambda: registry.register_participant(orphan_root, first, reviewed=()),
             "登记表为空",

@@ -80,6 +80,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m coverage run --append tests/check_registration_ui.py
 
+      - name: Verify collection projects and batch isolation
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m coverage run --append tests/check_collection.py
+
       - name: Verify operator failure handling
         env:
           QT_QPA_PLATFORM: offscreen

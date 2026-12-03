@@ -23,7 +23,11 @@ def _describe_identity(identity):
 
 
 def _describe_registration(record):
-    return f"{_describe_identity(record.identity)} · {record.code}"
+    label = record.code if record.code is not None else "本批未登记"
+    other = "、".join(f"{name}（{code}）" for name, code in record.other_batches)
+    return f"{_describe_identity(record.identity)} · {label}" + (
+        f" · 其他批次 {other}" if other else ""
+    )
 
 
 def request_registration(parent, root, *, current_code=None):
@@ -139,9 +143,14 @@ def request_registration(parent, root, *, current_code=None):
         return matches[row] if 0 <= row < len(matches) else None
 
     def update_selection():
-        selected = selected_record() is not None
-        use.setEnabled(selected)
-        correct.setEnabled(selected)
+        selected = selected_record()
+        use.setEnabled(selected is not None)
+        use.setText(
+            "加入当前批次"
+            if selected is not None and selected.code is None
+            else "使用所选登记"
+        )
+        correct.setEnabled(selected is not None)
 
     def check():
         nonlocal identity, matches
@@ -252,6 +261,19 @@ def request_registration(parent, root, *, current_code=None):
                 back_label="返回核对",
             ):
                 return
+        if (
+            selected is not None
+            and selected.code is None
+            and not confirm_action(
+                dialog,
+                "确认加入本批次",
+                _describe_registration(selected),
+                "请按招募方案核对既往登记。加入本批后会另发编号，并从第一轮练习开始。",
+                "确认加入本批",
+                back_label="返回核对",
+            )
+        ):
+            return
         try:
             code = register_participant(
                 root,
@@ -263,7 +285,9 @@ def request_registration(parent, root, *, current_code=None):
             clear_lookup()
             status.setText(str(exc))
             return
-        accept_registration(code, newly_issued=selected is None)
+        accept_registration(
+            code, newly_issued=selected is None or selected.code is None
+        )
 
     def begin_correction():
         nonlocal editing
@@ -282,7 +306,8 @@ def request_registration(parent, root, *, current_code=None):
         sex.setEnabled(True)
         birthday.setReadOnly(False)
         show_identity(editing.identity)
-        status.setText(f"正在更正 {editing.code} 的登记资料。已有编号会保留。")
+        caption = f"{editing.code} 的登记资料" if editing.code else "项目登记资料"
+        status.setText(f"正在更正 {caption}。已有批次和编号会保留。")
         name.setFocus()
 
     def cancel_correction():
@@ -323,6 +348,7 @@ def request_registration(parent, root, *, current_code=None):
             status.setText("已重新核对原登记。请检查草稿并保存更正。")
 
     def commit_correction():
+        nonlocal editing
         try:
             corrected = entered_identity()
             reviewed = find_correction_matches(root, editing, corrected)
@@ -371,7 +397,12 @@ def request_registration(parent, root, *, current_code=None):
         except (RegistrationError, ValueError) as exc:
             status.setText(str(exc))
             return
-        accept_registration(code)
+        if code is None:
+            editing = None
+            check()
+            status.setText("身份资料已更正。请核对是否加入当前批次。")
+        else:
+            accept_registration(code)
 
     if details:
         show_details(record)

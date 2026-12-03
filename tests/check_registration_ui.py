@@ -9,11 +9,14 @@ from unittest.mock import patch
 from PyQt6 import QtCore, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from stroop_efficacy.collection import Batch, Project  # noqa: E402
 from stroop_efficacy.registration import (  # noqa: E402
     Identity,
     Registration,
     RegistrationChanged,
     RegistrationError,
+    get_registration_by_code,
+    register_participant,
 )
 from ui import registration as registration_ui  # noqa: E402
 
@@ -28,7 +31,7 @@ class RegistrationDialogTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 
-    def run_dialog(self, action, *, current_code=None):
+    def run_dialog(self, action, *, current_code=None, batch=None):
         errors = []
 
         def drive():
@@ -43,7 +46,7 @@ class RegistrationDialogTests(unittest.TestCase):
 
         QtCore.QTimer.singleShot(0, drive)
         result = registration_ui.request_registration(
-            None, self.root, current_code=current_code
+            None, self.root if batch is None else batch, current_code=current_code
         )
         if errors:
             raise errors[0]
@@ -65,6 +68,45 @@ class RegistrationDialogTests(unittest.TestCase):
         dialog.findChild(QtWidgets.QLineEdit, "registration_birthday").setText(
             identity.birthday
         )
+
+    def test_cross_batch_correction_returns_to_review_before_issuing_number(self):
+        project = Project.create(self.root / "project")
+        first, second = Batch.create(project), Batch.create(project)
+        original = Identity("Synthetic first", "其他", "2000-01-01")
+        corrected = Identity("Synthetic corrected", original.sex, original.birthday)
+        other = Identity("Synthetic second", "女", "2000-02-02")
+        self.assertEqual(register_participant(first, original, reviewed=()), "S001")
+        self.assertEqual(register_participant(second, other, reviewed=()), "S001")
+
+        def interact(dialog):
+            self.fill_identity(dialog, original)
+            self.button(dialog, "核对登记").click()
+            candidates = dialog.findChild(
+                QtWidgets.QListWidget, "registration_candidates"
+            )
+            self.assertIn("第 1 批（S001）", candidates.item(0).text())
+            candidates.setCurrentRow(0)
+            self.button(dialog, "更正资料").click()
+            self.fill_identity(dialog, corrected)
+            self.button(dialog, "保存更正").click()
+            status = dialog.findChild(QtWidgets.QLabel, "registration_status")
+            self.assertIn("身份资料已更正", status.text())
+            self.assertTrue(dialog.isVisible())
+            candidates.setCurrentRow(0)
+
+            join = self.button(dialog, "加入当前批次")
+            join.click()
+            self.assertTrue(dialog.isVisible())
+            self.assertIsNone(get_registration_by_code(second, "S002"))
+            join.click()
+
+        with patch.object(registration_ui, "confirm_action", side_effect=[False, True]):
+            self.assertEqual(self.run_dialog(interact, batch=second), ("S002", True))
+        prior = get_registration_by_code(first, "S001")
+        joined = get_registration_by_code(second, "S002")
+        self.assertEqual(prior.person_id, joined.person_id)
+        self.assertEqual(prior.identity, corrected)
+        self.assertEqual(joined.identity, corrected)
 
     def test_existing_code_changed_after_lookup_requires_reconfirmation(self):
         original = Registration(
