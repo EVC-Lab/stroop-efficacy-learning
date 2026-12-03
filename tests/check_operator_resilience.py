@@ -55,6 +55,24 @@ class OperatorResilienceTests(unittest.TestCase):
         if errors:
             raise errors[0]
 
+    def test_creating_first_rehearsal_expands_to_show_all_progress(self):
+        def interact(dialog):
+            toggle = dialog.findChild(QtWidgets.QToolButton, "rehearsal_toggle")
+            toggle.click()
+            dialog.resize(dialog.minimumWidth(), dialog.minimumHeight())
+            self.app.processEvents()
+            empty_height = dialog.height()
+            self.button(dialog, "新建演练").click()
+            self.app.processEvents()
+            status = dialog.findChild(QtWidgets.QLabel, "rehearsal_progress")
+            self.assertIn("下一步", status.text())
+            self.assertGreater(dialog.height(), empty_height)
+            self.assertGreaterEqual(
+                status.height(), status.heightForWidth(status.width())
+            )
+
+        self.run_panel(interact)
+
     def test_rehearsal_record_errors_are_visible_and_do_not_start_a_run(self):
         launch = Mock()
         controls = rehearsal.RehearsalControls(self.root, launch)

@@ -458,6 +458,7 @@ def run_operator_panel(root, *, start_session, check_devices, version):
             result = run_in_task_window(start_session, info, "quick")
             show_result(result, code, "quick")
 
+    rehearsal.status_changed.connect(fit_content)
     new_code.clicked.connect(lambda: open_registration())
     view_profile.clicked.connect(lambda: open_registration(view_current=True))
     plan_choice.currentIndexChanged.connect(update_preview)

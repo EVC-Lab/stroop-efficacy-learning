@@ -14,6 +14,8 @@ from .common import plain_label
 
 
 class RehearsalControls(QtWidgets.QWidget):
+    status_changed = QtCore.pyqtSignal()
+
     def __init__(self, root, run_stage):
         super().__init__()
         self.root = root
@@ -70,14 +72,20 @@ class RehearsalControls(QtWidgets.QWidget):
         try:
             code = create_rehearsal(self.root)
         except OSError:
-            self.status.setText("无法新建演练。请检查保存目录后重试。")
+            self.set_status("无法新建演练。请检查保存目录后重试。")
             return
         self.reload(select=code)
+
+    def set_status(self, text):
+        self.status.setText(text)
+        self.layout().invalidate()
+        self.updateGeometry()
+        self.status_changed.emit()
 
     def show_unavailable(self, message):
         self.practice.setEnabled(False)
         self.start.setEnabled(False)
-        self.status.setText(message)
+        self.set_status(message)
 
     def update_progress(self):
         code = self.records.currentData()
@@ -91,7 +99,7 @@ class RehearsalControls(QtWidgets.QWidget):
             self.show_unavailable("无法核对演练记录。请检查保存目录。")
             return None
         sequence = "B" if performance_first(code) else "A"
-        self.status.setText(
+        self.set_status(
             f"效能序列 {sequence}\n"
             + progress.summary(
                 sequence=sequence,
