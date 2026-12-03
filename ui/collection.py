@@ -12,6 +12,9 @@ from stroop_efficacy.runtime import DATA_DIR_ENV, default_archive_root
 from .common import plain_label
 
 
+_PENDING_FIRST_BATCH = "new-project-first-batch"
+
+
 class CollectionSettings:
     def __init__(self, *, settings=None):
         self.settings = (
@@ -103,7 +106,7 @@ def request_collection(parent, settings, project, batch):
         batches.clear()
         batches.addItem("未选择批次", None)
         apply.setEnabled(project is not None or pending_path is not None)
-        new_batch.setEnabled(project is not None)
+        new_batch.setEnabled(project is not None or pending_path is not None)
         if project is None:
             return
         try:
@@ -146,6 +149,13 @@ def request_collection(parent, settings, project, batch):
         refresh(batch if batch is not None and batch.project == candidate else None)
 
     def create_batch():
+        if pending_path is not None:
+            index = batches.findData(_PENDING_FIRST_BATCH)
+            if index < 0:
+                batches.addItem("第 1 批（将创建）", _PENDING_FIRST_BATCH)
+                index = batches.count() - 1
+            batches.setCurrentIndex(index)
+            return
         try:
             created = Batch.create(project)
         except CollectionError as exc:
@@ -202,7 +212,11 @@ def request_collection(parent, settings, project, batch):
                 project = Project.create(pending_path)
                 pending_path = None
                 refresh()
-            current = Batch.open(project, batch_id) if batch_id else None
+            if batch_id == _PENDING_FIRST_BATCH:
+                current = Batch.create(project)
+                refresh(current)
+            else:
+                current = Batch.open(project, batch_id) if batch_id else None
             if current is None:
                 project.verify()
             else:

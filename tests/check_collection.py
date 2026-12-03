@@ -43,27 +43,44 @@ def verify_picker(root, settings):
     root.mkdir()
     marker = root / "project.json"
 
-    def select_empty_folder(dialog):
+    def stage_project_and_batch(dialog):
         button(dialog, "选择项目文件夹…").click()
+        create = button(dialog, "新建批次")
+        assert create.isEnabled()
+        create.click()
+        create.click()
+        choice = dialog.findChild(QtWidgets.QComboBox, "collection_batch_choice")
+        assert choice.currentText() == "第 1 批（将创建）" and choice.count() == 2
         assert not marker.exists()
+
+    def cancel(dialog):
+        stage_project_and_batch(dialog)
+        button(dialog, "取消").click()
+
+    def apply(dialog):
+        stage_project_and_batch(dialog)
         button(dialog, "应用").click()
 
-    def reopen_and_make_batch(dialog):
+    def reopen(dialog):
         button(dialog, "选择项目文件夹…").click()
-        button(dialog, "新建批次").click()
+        choice = dialog.findChild(QtWidgets.QComboBox, "collection_batch_choice")
+        choice.setCurrentIndex(1)
         button(dialog, "应用").click()
 
     assert settings.restore() == (None, None, "")
     with patch.object(
         QtWidgets.QFileDialog, "getExistingDirectory", return_value=str(root)
     ):
-        with patch.object(QtWidgets.QDialog, "exec", select_empty_folder):
-            project, batch = request_collection(None, settings, None, None)
-        assert batch is None and marker.is_file()
-        with patch.object(QtWidgets.QDialog, "exec", reopen_and_make_batch):
-            opened, first = request_collection(None, settings, None, None)
-    assert project == opened and opened.root == root.resolve()
-    assert first.label == "第 1 批"
+        with patch.object(QtWidgets.QDialog, "exec", cancel):
+            assert request_collection(None, settings, None, None) is None
+        assert not marker.exists() and settings.restore() == (None, None, "")
+        with patch.object(QtWidgets.QDialog, "exec", apply):
+            project, first = request_collection(None, settings, None, None)
+        assert first.label == "第 1 批"
+        assert project.batches() == (first,)
+        with patch.object(QtWidgets.QDialog, "exec", reopen):
+            opened, existing = request_collection(None, settings, None, None)
+    assert project == opened and opened.root == root.resolve() and first == existing
     assert settings.restore() == (project, first, "")
     return project, first
 
