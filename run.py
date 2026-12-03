@@ -7,7 +7,12 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryFile
 
-from stroop_efficacy.archive import MODES, participant_code, performance_first
+from stroop_efficacy.archive import (
+    MODES,
+    REHEARSAL_MODE,
+    participant_code,
+    performance_first,
+)
 from stroop_efficacy.device_check import check_devices
 from stroop_efficacy.experiment import SessionInterrupted, StroopEfficacyExp
 from stroop_efficacy.formal_progress import (
@@ -16,6 +21,7 @@ from stroop_efficacy.formal_progress import (
     participant_progress,
 )
 from stroop_efficacy.registration import require_registered_code
+from stroop_efficacy.rehearsal import require_rehearsal_owner
 from stroop_efficacy.timing import open_timed_keyboard
 from ui.operator import run_operator_panel
 
@@ -98,7 +104,14 @@ def start_session(
         if mode == "quick":
             return _start_registered(info, mode, archive_root)
         request = FormalRun(plan, stage)
-        require_registered_code(archive_root, mode, code)
+        if mode == REHEARSAL_MODE:
+            if request.plan != 1 or new_plan:
+                raise ValueError(
+                    "每次内部演练只有一个计划场次。请通过「新建演练」另开。"
+                )
+            owner = require_rehearsal_owner(archive_root, code)
+        else:
+            owner = require_registered_code(archive_root, mode, code)
         with lock_formal_run(archive_root, code, request.plan, mode=mode):
             participant = participant_progress(archive_root, code, mode=mode)
             if new_plan and (
@@ -123,9 +136,10 @@ def start_session(
                     "startup_failed",
                     detail="该任务已有中断记录，请核对进度并确认重跑后再启动。",
                 )
-            owner = require_registered_code(
-                archive_root, mode, code, prepare_archive=True
-            )
+            if mode != REHEARSAL_MODE:
+                owner = require_registered_code(
+                    archive_root, mode, code, prepare_archive=True
+                )
             return _start_registered(
                 info,
                 mode,

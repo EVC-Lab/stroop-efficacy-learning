@@ -409,8 +409,9 @@ class StroopEfficacyExp:
                 )
                 == self.settings["N_PRAC3"]
             )
+            if self.mode == "pilot":
+                meta["预实验"] = True
             meta.update(
-                预实验=self.mode == "pilot",
                 计划采集场次=self.formal_run.plan,
                 采集阶段=stage,
                 第三轮练习完成=third_completed,

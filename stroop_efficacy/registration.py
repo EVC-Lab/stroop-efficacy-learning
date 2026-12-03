@@ -12,6 +12,7 @@ from uuid import NAMESPACE_OID, uuid4, uuid5
 
 from .archive import (
     ARCHIVE_OWNER_PREFIX,
+    REHEARSAL_MODE,
     archive_owner,
     is_session_directory,
     participant_code,
@@ -133,7 +134,13 @@ def _has_staged_data(root):
 
 
 def _check_registration_root(root):
-    managed = {REGISTRY_DIRECTORY, "quick", *PREFIXES}
+    managed = {
+        REGISTRY_DIRECTORY,
+        "quick",
+        REHEARSAL_MODE,
+        f".{REHEARSAL_MODE}-locks",
+        *PREFIXES,
+    }
     try:
         entries = tuple(root.iterdir())
     except FileNotFoundError:

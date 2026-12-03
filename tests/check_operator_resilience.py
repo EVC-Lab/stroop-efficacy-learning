@@ -12,7 +12,7 @@ from PyQt6 import QtCore, QtWidgets
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from stroop_efficacy.archive import ArchiveEntry  # noqa: E402
 from stroop_efficacy.registration import RegistrationError  # noqa: E402
-from ui import common, operator, session_browser, session_result  # noqa: E402
+from ui import common, operator, rehearsal, session_browser, session_result  # noqa: E402
 
 
 class OperatorResilienceTests(unittest.TestCase):
@@ -55,6 +55,39 @@ class OperatorResilienceTests(unittest.TestCase):
         if errors:
             raise errors[0]
 
+    def test_rehearsal_record_errors_are_visible_and_do_not_start_a_run(self):
+        launch = Mock()
+        controls = rehearsal.RehearsalControls(self.root, launch)
+        with patch.object(
+            rehearsal, "list_rehearsals", side_effect=OSError("read failed")
+        ):
+            controls.reload()
+        self.assertIn("无法读取演练记录", controls.status.text())
+        self.assertFalse(controls.practice.isEnabled())
+        self.assertFalse(controls.start.isEnabled())
+
+        with patch.object(
+            rehearsal, "create_rehearsal", side_effect=OSError("write failed")
+        ):
+            controls.new_record()
+        self.assertIn("无法新建演练", controls.status.text())
+
+        controls.new_record()
+        self.assertTrue(controls.practice.isEnabled())
+        reopened = rehearsal.RehearsalControls(self.root, launch)
+        reopened.reload()
+        self.assertEqual(reopened.records.currentData(), controls.records.currentData())
+        self.assertTrue(reopened.practice.isEnabled())
+        with patch.object(
+            rehearsal,
+            "require_rehearsal_owner",
+            side_effect=ValueError("missing owner"),
+        ):
+            controls.launch(choose_stage=True)
+        self.assertIn("无法核对演练记录", controls.status.text())
+        self.assertFalse(controls.practice.isEnabled())
+        launch.assert_not_called()
+
     def test_device_failure_is_visible_after_window_restoration(self):
         def interact(dialog):
             self.button(dialog, "设备检查").click()
@@ -81,7 +114,7 @@ class OperatorResilienceTests(unittest.TestCase):
                     for label in dialog.findChildren(QtWidgets.QLabel)
                 )
             )
-            self.assertFalse(self.button(dialog, "开始正式任务").isEnabled())
+            self.assertFalse(self.button(dialog, "开始任务").isEnabled())
 
         with (
             patch.object(
@@ -101,11 +134,11 @@ class OperatorResilienceTests(unittest.TestCase):
             self.button(dialog, "登记参与者").click()
             self.assertTrue(
                 any(
-                    "无法读取正式采集进度" in label.text()
+                    "无法读取参与者采集进度" in label.text()
                     for label in dialog.findChildren(QtWidgets.QLabel)
                 )
             )
-            self.assertFalse(self.button(dialog, "开始正式任务").isEnabled())
+            self.assertFalse(self.button(dialog, "开始任务").isEnabled())
 
         with (
             patch.object(
@@ -201,7 +234,7 @@ class OperatorResilienceTests(unittest.TestCase):
 
         def interact(dialog):
             self.button(dialog, "登记参与者").click()
-            self.button(dialog, "开始正式任务").click()
+            self.button(dialog, "开始任务").click()
             self.assertTrue(
                 any(
                     "场次进度已更新" in label.text()
@@ -314,9 +347,9 @@ class OperatorResilienceTests(unittest.TestCase):
 
         def interact(dialog):
             self.button(dialog, "登记参与者").click()
-            self.button(dialog, "开始正式任务").click()
+            self.button(dialog, "开始任务").click()
             start.assert_not_called()
-            self.button(dialog, "开始正式任务").click()
+            self.button(dialog, "开始任务").click()
 
         with (
             patch.object(

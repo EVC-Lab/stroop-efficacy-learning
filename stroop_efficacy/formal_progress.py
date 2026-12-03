@@ -98,7 +98,9 @@ class FormalProgress:
     def has_unfinished_attempt(self, stage):
         return stage in self.attempted and not self.completed[stage]
 
-    def summary(self, *, sequence=None, start_label="开始正式任务"):
+    def summary(
+        self, *, sequence=None, start_label="开始正式任务", practice_label="练习"
+    ):
         lines = []
         for stage, label in STAGE_LABELS.items():
             count = self.completed[stage]
@@ -123,9 +125,7 @@ class FormalProgress:
         elif "main" in self.attempted:
             next_step = f"{start_prompt}，核对并确认重跑。"
         elif next_practice:
-            next_step = (
-                f"下一步：在「练习」中选择「{PRACTICE_BUTTON_LABELS[next_practice]}」。"
-            )
+            next_step = f"下一步：在「{practice_label}」中选择「{PRACTICE_BUTTON_LABELS[next_practice]}」。"
         else:
             next_step = f"{start_prompt}，进入正式任务确认页。"
         conflict = self.sequence_conflict(None if self.completed["main"] else sequence)
