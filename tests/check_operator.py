@@ -110,8 +110,9 @@ def verify_archive(root):
             assert when - opened_at < 2400, "Synthetic operator run did not exit"
             if probe:
                 probe = False
-                keyboard.queue("right", clock.getTime() + 0.04)
-                keyboard.queue("space", clock.getTime() + 0.06)
+                keyboard.queue("right", when + 0.04)
+                keyboard.queue("left", when + 0.08)
+                keyboard.queue("space", when + 0.12)
             return when
 
         return SimpleNamespace(
@@ -793,7 +794,18 @@ def verify_rehearsal_protocol(root, keyboard):
                 "抽取",
             }
         with (complete.path / "probes.csv").open(encoding="utf-8-sig") as stream:
-            assert len({row["探针类型"] for row in csv.DictReader(stream)}) == 2
+            probes = list(csv.DictReader(stream))
+        assert {row["探针类型"] for row in probes} == {"efficacy", "reward"}
+        assert [int(row["插入位置"]) for row in probes] == [
+            probe["区段"] for probe in meta["正式调度"]["探测题"]
+        ]
+        assert [row["探针类型"] for row in probes] == [
+            probe["类型"] for probe in meta["正式调度"]["探测题"]
+        ]
+        assert all(
+            0 <= int(row["滑块起点"]) <= 100 and 0 <= float(row["评价值"]) <= 100
+            for row in probes
+        )
 
         fresh = create_rehearsal(pilot_batch)
         assert fresh != code and set(list_rehearsals(pilot_batch)) == {code, fresh}

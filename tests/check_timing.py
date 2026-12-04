@@ -361,13 +361,19 @@ def check_interface_keys(exp):
     with on_flip(("space", 0.020)):
         exp.wait_space("用空格继续")
 
+    start = random.Random(f"{exp.session_id}:probe-start").randrange(101)
+    direction = "left" if start == 100 else "right"
+    stimulus_state, score_state = exp.rng.getstate(), exp.score_rng.getstate()
     mouse = SimpleNamespace(getPressed=lambda: [False])
     with (
         patch.object(task, "MouseClass", lambda **_: mouse),
-        on_flip(("right", 0.010), ("space", 0.030)),
+        on_flip((direction, 0.010), ("space", 0.030)),
     ):
         exp.run_probe("efficacy", after_interval=0)
-    assert exp.rows_probes[-1]["评价值"] > 50
+    assert exp.rows_probes[-1]["滑块起点"] == start
+    assert exp.rows_probes[-1]["评价值"] != start
+    assert exp.rng.getstate() == stimulus_state
+    assert exp.score_rng.getstate() == score_state
 
     for pressed in (False, True):
         assert (
