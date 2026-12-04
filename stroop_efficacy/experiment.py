@@ -148,6 +148,7 @@ class StroopEfficacyExp:
         self.formal_run = formal_run
         self.main_confirmed = False
         self.session_id = new_session_id(formal_run.plan if formal_run else None)
+        self.probe_start_rng = random.Random(f"{self.session_id}:probe-start")
         self.mode = mode
         self.settings = run_settings(mode)
         entrypoint = Path(entrypoint).resolve()
@@ -728,7 +729,7 @@ class StroopEfficacyExp:
             q = "你认为你当前的得分在多大程度上取决于你的表现？"
             lab_l, lab_r = "完全不由表现决定", "完全由表现决定"
         else:
-            q = "你认为你当前获得的分数有多高？"
+            q = "你预计接下来的区段得分会有多高？"
             lab_l, lab_r = "很低", "很高"
 
         self.probe_q.text = q
@@ -737,36 +738,13 @@ class StroopEfficacyExp:
         self.win.setMouseVisible(True)
         mouse = MouseClass(win=self.win)
         x_lo, x_hi = -0.30, 0.30
-        x = 0.0
+        start_rating = self.probe_start_rng.randrange(101)
+        x = x_lo + (x_hi - x_lo) * (start_rating / 100)
         moved = False
         self._clear_response_buffer()
         t0 = core.getTime()
 
         while True:
-            if mouse_left_pressed(mouse):
-                mx, my = mouse.getPos()
-                if abs(my - (-0.04)) < 0.14:  # 只在量表条附近才算有效拖动
-                    nx = min(max(mx, x_lo), x_hi)
-                    if abs(nx - x) > 1e-4:
-                        moved = True
-                    x = nx
-            keys = {
-                key.name
-                for key in self.timed_input.poll_keys(
-                    ["space", "escape", "left", "right"]
-                )
-            }
-            if "left" in keys:  # 键盘兜底：鼠标失灵也能作答
-                x = max(x_lo, x - 0.02)
-                moved = True
-            if "right" in keys:
-                x = min(x_hi, x + 0.02)
-                moved = True
-            if "escape" in keys:
-                self.abort()
-            if "space" in keys and moved:
-                break
-
             self.probe_q.draw()
             self.probe_line.draw()
             self.probe_lab_l.draw()
@@ -778,6 +756,27 @@ class StroopEfficacyExp:
                 self.probe_num.text = "%d" % round((x - x_lo) / (x_hi - x_lo) * 100)
                 self.probe_num.draw()
             self.win.flip()
+
+            previous_x = x
+            if mouse_left_pressed(mouse):
+                mx, my = mouse.getPos()
+                if abs(my - (-0.04)) < 0.14:  # 只在量表条附近才算有效拖动
+                    x = min(max(mx, x_lo), x_hi)
+            keys = {
+                key.name
+                for key in self.timed_input.poll_keys(
+                    ["space", "escape", "left", "right"]
+                )
+            }
+            if "left" in keys:  # 键盘兜底：鼠标失灵也能作答
+                x = max(x_lo, x - 0.02)
+            if "right" in keys:
+                x = min(x_hi, x + 0.02)
+            moved = moved or abs(x - previous_x) > 1e-4
+            if "escape" in keys:
+                self.abort()
+            if "space" in keys and moved:
+                break
 
         value = (x - x_lo) / (x_hi - x_lo) * 100.0
         self.win.setMouseVisible(False)
@@ -793,6 +792,7 @@ class StroopEfficacyExp:
                 区段=interval_number,
                 探测编号=len(self.rows_probes) + 1,
                 插入位置=interval_number,
+                滑块起点=start_rating,
                 评价值=round(value, 2),
                 用时s=round(core.getTime() - t0, 3),
                 累计得分=round(self.total_score, 2),

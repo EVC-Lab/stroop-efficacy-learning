@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import random
 from collections import Counter, defaultdict
 from contextlib import ExitStack
 from datetime import datetime
@@ -38,7 +39,7 @@ def read_snapshot(directory):
         raw = (path / name).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == spec["SHA256"]
         reader = csv.DictReader(StringIO(raw.decode("utf-8-sig"), newline=""))
-        assert "会话编号" in reader.fieldnames
+        assert reader.fieldnames == list(session_data.TABLE_FIELDS[name])
         rows = list(reader)
         assert len(rows) == spec["行数"]
         assert all(row["会话编号"] == meta["会话编号"] for row in rows)
@@ -76,10 +77,13 @@ def check_joins(meta, tables):
         assert sum(row["正确"] == "1" for row in trials) == int(interval["正确数"])
         assert statuses["responded"] == int(interval["作答数"])
         assert statuses["timeout"] == int(interval["截止未答数"])
+    starts = random.Random(f"{meta['会话编号']}:probe-start")
     for i, probe in enumerate(tables["probes.csv"], start=1):
         interval = intervals[interval_key(probe)]
         assert probe["区段"] == probe["插入位置"] and probe["组块"] == interval["组块"]
         assert int(probe["探测编号"]) == i
+        assert int(probe["滑块起点"]) == starts.randrange(101)
+        assert 0 <= float(probe["评价值"]) <= 100
     assert meta["参数SHA256"] == session_data.parameter_hash(meta["运行参数"])
 
 
@@ -152,7 +156,7 @@ def verify_export(tmpdir):
             exp.outdir != rerun.outdir
             and first_meta["会话编号"] != rerun_meta["会话编号"]
         )
-        assert first_meta["导出版本"] == 3 and first_meta["RT单位"] == "s"
+        assert first_meta["导出版本"] == 4 and first_meta["RT单位"] == "s"
         assert first_meta["批次ID"] == batch_id
         assert "批次用途" not in first_meta and "person_id" not in first_meta
         assert first_meta["会话开始时间"] == rerun_meta["会话开始时间"]
@@ -215,13 +219,14 @@ def verify_export(tmpdir):
             ),
         ):
             exp.run_interval(0, 2.0, "performance")
+        probe_start = random.Random(f"{exp.session_id}:probe-start").randrange(101)
         played_probe = False
 
         def flip_probe():
             nonlocal played_probe
             onset = clock.flip()
             if not played_probe:
-                keyboard.queue("right", onset + 0.01)
+                keyboard.queue("left" if probe_start == 100 else "right", onset + 0.01)
                 keyboard.queue("space", onset + 0.03)
                 played_probe = True
             return onset
@@ -303,7 +308,9 @@ def verify_export(tmpdir):
         )
         assert tables["intervals.csv"][1]["作答数"] == "2"
         assert tables["intervals.csv"][1]["截止未答数"] == "1"
-        assert tables["probes.csv"][0]["探针类型"] == "efficacy"
+        probe = tables["probes.csv"][0]
+        assert probe["探针类型"] == "efficacy"
+        assert float(probe["评价值"]) != int(probe["滑块起点"])
 
 
 def verify_snapshot_retries(directory):

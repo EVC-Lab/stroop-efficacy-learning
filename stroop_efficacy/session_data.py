@@ -13,7 +13,7 @@ from time import sleep
 from zipfile import BadZipFile, ZipFile
 
 
-EXPORT_VERSION = 3
+EXPORT_VERSION = 4
 RECOVERY_FILE = ".previous.zip"
 
 TABLE_FIELDS = {
@@ -80,6 +80,7 @@ TABLE_FIELDS = {
         "组别",
         "探针类型",
         "插入位置",
+        "滑块起点",
         "评价值",
         "用时s",
         "累计得分",

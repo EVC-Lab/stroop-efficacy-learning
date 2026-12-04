@@ -255,10 +255,15 @@ class ExperimentInteractionTests(unittest.TestCase):
         self.assertEqual(trial.rows_trials[0]["条件"], "mapping")
         trial.fb_acc.draw.assert_not_called()
 
-    def probe(self, polls, mouse):
-        stim = lambda: SimpleNamespace(text="", draw=Mock(), pos=None)
+    def probe(self, polls, mouse, *, start=50):
+        def stim():
+            return SimpleNamespace(text="", draw=Mock(), pos=None)
+
+        probe_start_rng = Mock()
+        probe_start_rng.randrange.return_value = start
         trial = SimpleNamespace(
             main_schedule=SimpleNamespace(block_number=lambda _: 1),
+            probe_start_rng=probe_start_rng,
             probe_q=stim(),
             probe_lab_l=stim(),
             probe_lab_r=stim(),
@@ -295,11 +300,40 @@ class ExperimentInteractionTests(unittest.TestCase):
         with patches[0], patches[1], patches[2]:
             experiment.StroopEfficacyExp.run_probe(trial, "efficacy", 0)
         self.assertEqual(trial.timed_input.poll_keys.call_count, 3)
+        trial.probe_start_rng.randrange.assert_called_once_with(101)
+        self.assertEqual(trial.rows_probes[0]["滑块起点"], 50)
         self.assertEqual(trial.rows_probes[0]["评价值"], 46.67)
         self.assertEqual(trial.rows_probes[0]["区段"], 1)
         self.assertEqual(trial.rows_probes[0]["用时s"], 1.0)
         self.assertEqual(trial.probe_num.text, "47")
         trial.win.setMouseVisible.assert_any_call(False)
+
+    def test_probe_endpoint_requires_movement_and_can_return_to_start(self):
+        mouse = SimpleNamespace(getPressed=lambda: [False])
+        for start, position, outward, inward in (
+            (0, -0.30, "left", "right"),
+            (100, 0.30, "right", "left"),
+        ):
+            with self.subTest(start=start):
+                trial, patches = self.probe(
+                    [[outward, "space"], [inward], [outward], ["space"]],
+                    mouse,
+                    start=start,
+                )
+                positions = []
+                trial.win.flip.side_effect = lambda: positions.append(
+                    trial.probe_mark.pos[0]
+                )
+                with patches[0], patches[1], patches[2]:
+                    experiment.StroopEfficacyExp.run_probe(trial, "reward", 3)
+                self.assertEqual(positions[0], position)
+                self.assertEqual(trial.timed_input.poll_keys.call_count, 4)
+                self.assertEqual(trial.rows_probes[0]["滑块起点"], start)
+                self.assertEqual(trial.rows_probes[0]["评价值"], start)
+                self.assertEqual(trial.probe_q.text, "你预计接下来的区段得分会有多高？")
+                self.assertEqual(
+                    (trial.probe_lab_l.text, trial.probe_lab_r.text), ("很低", "很高")
+                )
 
     def test_probe_ignores_outside_and_unchanged_mouse_clicks(self):
         mouse = SimpleNamespace(
