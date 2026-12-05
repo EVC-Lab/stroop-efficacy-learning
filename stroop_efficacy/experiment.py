@@ -952,35 +952,36 @@ class StroopEfficacyExp:
             )
 
         # 预览沿用实际题干和端点，只用示意圆点表示滑块的位置。
-        for kind, y, marker in (("efficacy", 0.21, -0.073), ("reward", -0.02, 0.078)):
+        half_track = 0.24
+        for kind, y, marker in (("efficacy", 0.235, -0.062), ("reward", 0.04, 0.067)):
             question, left, right = PROBE_QUESTIONS[kind]
-            add_text(question, (0, y + 0.069), height=0.038)
+            add_text(question, (0, y + 0.052), height=0.036)
             stimuli.extend(
                 (
                     visual.Line(
                         self.win,
-                        start=(-0.28, y),
-                        end=(0.28, y),
+                        start=(-half_track, y),
+                        end=(half_track, y),
                         lineColor=(1, 1, 1),
                         lineWidth=3,
                     ),
                     visual.Circle(
                         self.win,
-                        radius=0.014,
+                        radius=0.012,
                         pos=(marker, y),
                         fillColor=(1, 1, 1),
                         lineColor=None,
                     ),
                 )
             )
-            for text, x in ((left, -0.28), (right, 0.28)):
-                add_text(text, (x, y - 0.045), height=0.030, color=(0.85, 0.85, 0.85))
+            for text, x in ((left, -half_track), (right, half_track)):
+                add_text(text, (x, y - 0.037), height=0.030, color=(0.85, 0.85, 0.85))
 
         stimuli.append(
             visual.Line(
                 self.win,
-                start=(-0.45, 0.107),
-                end=(0.45, 0.107),
+                start=(-0.41, 0.145),
+                end=(0.41, 0.145),
                 lineColor=(-0.32, -0.32, -0.32),
                 lineWidth=1,
             )
@@ -990,9 +991,9 @@ class StroopEfficacyExp:
             "用鼠标拖动圆点，也可以按 ← 或 → 调整位置。\n"
             "选好位置后，按空格确认。\n"
             "若圆点正好在你想选的位置，先移开再移回。",
-            (0, -0.249),
+            (0, -0.218),
         )
-        add_text("按 ← 查看上一页指导语　　按空格开始练习", (0, -0.415))
+        add_text("按 ← 查看上一页指导语　　按空格开始练习", (0, -0.385))
 
         def draw():
             for stimulus in stimuli:
