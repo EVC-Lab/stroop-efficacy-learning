@@ -30,6 +30,10 @@ PROBE_QUESTIONS = {
 }
 
 
+# 练习滑块的题型顺序：先问效能，再问获奖频率。正式任务按调度交替，不依此顺序。
+PRAC_PROBE_ORDER = ("efficacy", "reward")
+
+
 def rgb255(r, g, b, alpha=None):
     """按 0–255 的直觉填色，内部换算成 PsychoPy 的 rgb（-1…1）。"""
 
@@ -112,18 +116,22 @@ def practice_probes(settings=CFG):
     """返回第三轮练习各段反馈之后计划呈现的滑块，格式为 (区段号, 类型)。
 
     存档的 ``运行参数`` 经 JSON 往返后是列表，所以同时接受 list 和 tuple。
-    读不到这项参数时返回空元组，用于核对未含练习滑块的旧存档。计划本身
-    须按区段顺序在练习范围内各含两类题一次，否则视为无法识别。
+    读不到这项参数时返回空元组，用于核对未含练习滑块的旧存档；参数存在但
+    格式不对时报错，免得把损坏的计划当成旧存档放过。计划须在练习区段内按
+    顺序先效能后奖赏各一次。
     """
     plan = settings.get("PRAC_PROBES")
-    if not isinstance(plan, (list, tuple)):
+    if plan is None:
         return ()
+    if not isinstance(plan, (list, tuple)):
+        raise ValueError("练习滑块的计划格式无法识别。")
     probes = []
     for item in plan:
         if (
             not isinstance(item, (list, tuple))
             or len(item) != 2
             or type(item[0]) is not int
+            or not isinstance(item[1], str)
             or item[1] not in PROBE_QUESTIONS
         ):
             raise ValueError("练习滑块的计划格式无法识别。")
@@ -137,9 +145,9 @@ def practice_probes(settings=CFG):
         or positions != sorted(set(positions))
         or positions[0] < 1
         or positions[-1] > intervals
-        or sorted(kind for _, kind in probes) != sorted(PROBE_QUESTIONS)
+        or tuple(kind for _, kind in probes) != PRAC_PROBE_ORDER
     ):
-        raise ValueError("练习滑块须在练习区段内按顺序各练一次两类题。")
+        raise ValueError("练习滑块须在练习区段内按顺序先效能后奖赏各练一次。")
     return tuple(probes)
 
 

@@ -945,6 +945,7 @@ class StroopEfficacyExp:
             "也可能问你目前获得积分的频率有多高。请按当下的判断，用鼠标拖动滑块或按左右方向键调整位置，"
             "再按空格确认。" % self.settings["POINT_PER_CORRECT"],
             show_legend=True,
+            pos=(0, 0.30),
         )
         probes = dict(practice_probes(self.settings))
         history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])

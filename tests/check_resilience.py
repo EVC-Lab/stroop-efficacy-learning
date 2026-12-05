@@ -459,12 +459,20 @@ class ResilienceTests(unittest.TestCase):
         self.assertEqual(design.practice_probes({"N_PRAC3": 4}), ())
         for plan in (
             ((4, "efficacy"), (2, "reward")),  # 区段顺序与计划不符
+            ((2, "reward"), (4, "efficacy")),  # 题型顺序反了
             ((2, "efficacy"), (2, "reward")),  # 同一区段两次
             ((2, "efficacy"),),  # 缺一类题
             (),
             ((2, "efficacy"), (6, "reward")),  # 超出练习区段
             (("2", "efficacy"), (4, "reward")),  # 区段号不是整数
+            ((2, ["efficacy"]), (4, "reward")),  # 题型不是字符串
+            ((2, "unknown"), (4, "reward")),  # 无法识别的题型
         ):
+            with self.subTest(plan=plan):
+                with self.assertRaises(ValueError):
+                    design.practice_probes({"N_PRAC3": 4, "PRAC_PROBES": plan})
+        # 参数存在但整体格式不对时同样报错，不能当成没有练习滑块的旧存档。
+        for plan in ("efficacy", {"a": 1}, 2):
             with self.subTest(plan=plan):
                 with self.assertRaises(ValueError):
                     design.practice_probes({"N_PRAC3": 4, "PRAC_PROBES": plan})
@@ -490,7 +498,7 @@ class ResilienceTests(unittest.TestCase):
             "prac3,1,1,efficacy\n",
             "prac3,1,1,efficacy\nprac3,2,2,efficacy\n",  # 类型顺序不符
             "prac3,2,2,efficacy\nprac3,1,1,reward\n",  # 位置顺序不符
-            "main,1,1,efficacy\n",  # 正式探测不计入练习
+            "main,1,1,efficacy\n",  # 只有正式探测，练习滑块缺失
         ):
             with self.subTest(probes=probes):
                 self.assertIsNone(
@@ -502,6 +510,18 @@ class ResilienceTests(unittest.TestCase):
                         else probe_header.encode("utf-8"),
                     )
                 )
+        # 正式探测行不参与练习核对：混在练习行之前的 main 行不影响计数。
+        self.assertEqual(
+            archive._third_practice_interval_count(
+                meta,
+                intervals,
+                (
+                    probe_header
+                    + "main,1,1,efficacy\nprac3,1,1,efficacy\nprac3,2,2,reward\n"
+                ).encode("utf-8"),
+            ),
+            2,
+        )
         partial = {**meta, "第三轮练习完成": False}
         self.assertEqual(
             archive._third_practice_interval_count(
