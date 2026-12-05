@@ -431,8 +431,9 @@ class ResilienceTests(unittest.TestCase):
         header = "阶段,区段,区段状态\n"
         valid = (header + "prac3,1,completed\nprac3,2,interrupted\n").encode("utf-8")
         no_probes = b""
+        first_probe = "阶段,区段,插入位置,探针类型\nprac3,1,1,efficacy\n".encode()
         self.assertEqual(
-            archive._third_practice_interval_count(meta, valid, no_probes), 1
+            archive._third_practice_interval_count(meta, valid, first_probe), 1
         )
         for rows in (
             "prac3,2,completed\n",
@@ -531,6 +532,19 @@ class ResilienceTests(unittest.TestCase):
                 (probe_header + "prac3,1,1,efficacy\n").encode("utf-8"),
             ),
             2,
+        )
+        # 已开始第二段时，第一段反馈后的滑块必须已确认。
+        self.assertIsNone(
+            archive._third_practice_interval_count(
+                partial, intervals, probe_header.encode("utf-8")
+            )
+        )
+        # 第二段中断时，第二道题不应出现。
+        interrupted = intervals.replace(b"prac3,2,completed", b"prac3,2,interrupted")
+        self.assertIsNone(
+            archive._third_practice_interval_count(
+                partial, interrupted, complete.encode("utf-8")
+            )
         )
         self.assertIsNone(
             archive._third_practice_interval_count(

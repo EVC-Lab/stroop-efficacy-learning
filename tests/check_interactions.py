@@ -139,8 +139,11 @@ class ExperimentInteractionTests(unittest.TestCase):
             icons.draw.assert_not_called()
             draw()
         self.assertEqual(
-            [call.args[0] for call in icons.draw.call_args_list],
-            ["performance", "random"],
+            icons.draw.call_args_list,
+            [
+                unittest.mock.call("performance", center=(-0.28, -0.045)),
+                unittest.mock.call("random", center=(0.28, -0.045)),
+            ],
         )
         self.assertEqual(
             [call.args[1] for call in text.call_args_list],

@@ -234,7 +234,8 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
         clock = task.psylog.defaultClock
 
         def read_screen(text, *, keys=("space",), draw_extra=None, **_):
-            assert prepare_preview.call_count == 1
+            prepare_legend.assert_called_once()
+            prepare_preview.assert_called_once()
             screens.append((text, keys, draw_extra))
             key = next(navigation, "space")
             assert key in keys
@@ -249,10 +250,13 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
 
         with TemporaryDirectory() as outdir, ExitStack() as patches:
             patches.enter_context(patch.object(exp, "outdir", outdir))
+            draw_legend = exp._prepare_feedback_legend()
+            draw_preview = exp._prepare_slider_guide()
+            prepare_legend = patches.enter_context(
+                patch.object(exp, "_prepare_feedback_legend", return_value=draw_legend)
+            )
             prepare_preview = patches.enter_context(
-                patch.object(
-                    exp, "_prepare_slider_guide", wraps=exp._prepare_slider_guide
-                )
+                patch.object(exp, "_prepare_slider_guide", return_value=draw_preview)
             )
             patches.enter_context(
                 patch.object(
@@ -320,8 +324,8 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 back,
                 forward,
             ) = screens
-            assert "得分下方的图标" in scoring and callable(legend)
-            assert "下图中的一道滑块题" in slider and callable(preview)
+            assert "得分下方的图标" in scoring and legend is draw_legend
+            assert "下图中的一道滑块题" in slider and preview is draw_preview
             assert next_keys == ("space", "right") and last_keys == ("space", "left")
             assert back == screens[0] and forward == screens[1]
 
