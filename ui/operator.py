@@ -32,6 +32,51 @@ from .session_result import performance_lines
 
 
 class OperatorDialog(QtWidgets.QDialog):
+    def __init__(self):
+        super().__init__()
+        content = QtWidgets.QWidget()
+        self.content_layout = QtWidgets.QVBoxLayout(content)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(content)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(scroll)
+        self.setMinimumWidth(520)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # 窗口显示后，Qt 才能提供标题栏和边框的实际尺寸。
+        QtCore.QTimer.singleShot(0, self.fit_content)
+
+    def work_area(self):
+        return self.screen().availableGeometry().adjusted(8, 8, -8, -8)
+
+    def content_height(self):
+        self.content_layout.activate()
+        height = self.content_layout.totalHeightForWidth(self.width())
+        return height if height >= 0 else self.content_layout.sizeHint().height()
+
+    def fit_content(self, *, height=None):
+        area = self.work_area()
+        borders = self.frameGeometry().size() - self.size()
+        limit = area.size() - borders
+        self.setMaximumSize(limit)
+        self.setMinimumSize(
+            min(520, limit.width()), min(self.content_height(), limit.height())
+        )
+        if height is not None:
+            self.resize(self.width(), height)
+
+        if not self.isVisible() or self.isMinimized():
+            return
+        frame = self.frameGeometry()
+        x = max(area.left(), min(frame.x(), area.right() + 1 - frame.width()))
+        y = max(area.top(), min(frame.y(), area.bottom() + 1 - frame.height()))
+        if frame.topLeft() != QtCore.QPoint(x, y):
+            self.move(x, y)
+
     def keyPressEvent(self, event):
         if event.key() == QtCore.Qt.Key.Key_Escape:
             event.accept()
@@ -84,8 +129,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
 
     dialog = OperatorDialog()
     dialog.setWindowTitle("色词 Stroop · 实验员登记")
-    dialog.setMinimumWidth(520)
-    layout = QtWidgets.QVBoxLayout(dialog)
+    layout = dialog.content_layout
 
     form = QtWidgets.QGridLayout()
     form.setColumnStretch(1, 1)
@@ -181,8 +225,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         contents.hide()
 
         def show_contents(visible):
-            previous_height = fit_content()
-            previous_size = dialog.size()
+            extra_height = dialog.height() - dialog.content_height()
             if visible and on_open is not None:
                 on_open()
             toggle.setArrowType(
@@ -191,10 +234,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                 else QtCore.Qt.ArrowType.RightArrow
             )
             contents.setVisible(visible)
-            height = fit_content()
-            dialog.resize(
-                previous_size.width(), previous_size.height() + height - previous_height
-            )
+            dialog.fit_content(height=dialog.content_height() + max(0, extra_height))
 
         toggle.toggled.connect(show_contents)
 
@@ -317,15 +357,6 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         browse_sessions(root, selected_code or "", dialog, **scope)
         update_preview()
 
-    def fit_content():
-        # The default Qt minimum can clip labels after the dialog grows.
-        layout.activate()
-        height = layout.totalHeightForWidth(dialog.width())
-        if height < 0:
-            height = layout.sizeHint().height()
-        dialog.setMinimumHeight(height)
-        return height
-
     def show_collection():
         nonlocal project, batch, root, formal_root, quick_root, selected_code, last_path
         selected = request_collection(dialog, collection, project, batch)
@@ -447,7 +478,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         # Apply row visibility before the disclosure uses the dialog's size hint.
         progress_layout.activate()
         progress_widget.updateGeometry()
-        fit_content()
+        dialog.fit_content()
         return progress
 
     def selected_info():
@@ -537,7 +568,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             if result is not None:
                 show_result(result, code, "quick")
 
-    rehearsal.status_changed.connect(fit_content)
+    rehearsal.status_changed.connect(dialog.fit_content)
     new_code.clicked.connect(lambda: open_registration())
     view_profile.clicked.connect(lambda: open_registration(view_current=True))
     plan_choice.currentIndexChanged.connect(update_preview)

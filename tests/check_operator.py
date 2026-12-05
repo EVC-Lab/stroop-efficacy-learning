@@ -1612,6 +1612,25 @@ def verify_studio_dialogs(root, first_code):
                     elif action == "rehearsal_resume":
                         assert "内部演练 · 已完成" in result.text()
                         assert "颜色与按键 · 已完成 1 次" in progress.text()
+                        area = widget.work_area()
+                        area.setHeight(350)
+                        folder = button(widget, "打开场次目录")
+                        scroller = widget.findChild(QtWidgets.QScrollArea)
+                        with patch.object(widget, "work_area", return_value=area):
+                            widget.fit_content()
+                            app.processEvents()
+                            assert area.contains(widget.frameGeometry())
+                            assert scroller.verticalScrollBar().maximum() > 0
+                            scroller.ensureWidgetVisible(folder)
+                            viewport = scroller.viewport()
+                            assert viewport.rect().contains(
+                                QtCore.QRect(
+                                    folder.mapTo(viewport, QtCore.QPoint()),
+                                    folder.size(),
+                                )
+                            )
+                        widget.fit_content()
+                        app.processEvents()
                         button(controls, "新建演练").click()
                         assert records.currentData() != rehearsal_code
                         assert "颜色与按键 · 尚未完成" in progress.text()
