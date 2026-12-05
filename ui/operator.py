@@ -1,6 +1,8 @@
 """常驻实验员登记与场次结果界面。"""
 
 from math import ceil
+from pathlib import Path
+from tempfile import gettempdir
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 from psychopy.gui.qtgui import ensureQtApp
@@ -159,6 +161,8 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         root = project.root if project else None
     rehearsal_root = app_data_root() if collection is not None else root
     formal_root = batch.root if batch else root
+    quick_archive_root = Path(gettempdir()) / f"stroop-efficacy-{new_session_id()}"
+    quick_root = quick_archive_root / "quick"
 
     dialog = OperatorDialog()
     dialog.setWindowTitle("色词 Stroop · 实验员登记")
@@ -285,13 +289,12 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     dev_layout.setFieldGrowthPolicy(
         QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
     )
-    quick_root = root / "quick" if root is not None else None
-    dev_path = WrappingText(str(quick_root) if quick_root is not None else "")
+    dev_path = WrappingText(str(quick_root))
     dev_path.setObjectName("development_archive_path")
     dev_start = QtWidgets.QPushButton("启动快跑")
     dev_start.setAutoDefault(False)
     dev_layout.addRow("测试编号", plain_label("自动生成"))
-    dev_layout.addRow("保存位置", dev_path)
+    dev_layout.addRow("临时保存位置", dev_path)
     dev_layout.addRow(dev_start)
     add_disclosure("开发与验证", "development", development)
 
@@ -332,8 +335,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                     notice.setText(str(exc))
                     return None
                 kwargs["archive_root"] = root
-                if mode == "formal":
-                    kwargs["batch"] = batch
+                kwargs["batch"] = batch
         return run_in_task_window(start_session, info, mode, **kwargs)
 
     def show_device_check():
@@ -381,16 +383,14 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             new_code.setFocus()
 
     def show_history():
-        scope = (
-            {"batch": batch, "rehearsal_root": rehearsal_root}
-            if collection is not None
-            else {}
-        )
+        scope = {"quick_root": quick_archive_root}
+        if collection is not None:
+            scope.update(batch=batch, rehearsal_root=rehearsal_root)
         browse_sessions(root, selected_code or "", dialog, **scope)
         update_preview()
 
     def show_collection():
-        nonlocal project, batch, root, formal_root, quick_root, selected_code, last_path
+        nonlocal project, batch, root, formal_root, selected_code, last_path
         selected = request_collection(dialog, collection, project, batch)
         if selected is None:
             return
@@ -398,7 +398,6 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             project, batch = selected
             root = project.root
             formal_root = batch.root if batch else root
-            quick_root = root / "quick"
             selected_code = last_path = None
             code_field.clear()
             with QtCore.QSignalBlocker(direction_field):
@@ -419,8 +418,6 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         path.setPlainText(caption)
         open_archive.setEnabled(root is not None)
         new_code.setEnabled(batch is not None)
-        dev_start.setEnabled(root is not None)
-        dev_path.setPlainText(str(quick_root) if quick_root else "请先选择项目")
 
     def open_registration(*, view_current=False):
         nonlocal last_path, selected_code
@@ -593,12 +590,13 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             dialog,
             "确认启动",
             f"{code} · {MODES['quick']} · 效能序列 {sequence}",
-            f"窗口模式，12 个区段，仅供检查流程。\n保存位置  {quick_root / code}",
+            f"窗口模式，12 个区段，仅供检查流程。\n临时保存位置  {quick_root / code}",
             "确认启动",
         ):
-            result = start_current(info, "quick")
-            if result is not None:
-                show_result(result, code, "quick")
+            result = run_in_task_window(
+                start_session, info, "quick", archive_root=quick_archive_root
+            )
+            show_result(result, code, "quick")
 
     rehearsal.status_changed.connect(dialog.fit_content)
     new_code.clicked.connect(lambda: open_registration())

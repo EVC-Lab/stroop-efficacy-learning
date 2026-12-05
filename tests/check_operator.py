@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from shutil import copytree
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1240,13 +1241,14 @@ def verify_studio_dialogs(root, first_code):
 
     def start_session(info, mode, **kwargs):
         if mode == "quick":
-            assert not kwargs
+            quick_archive = kwargs["archive_root"]
+            assert quick_archive.parent == root / "temp"
             launches.append((info, mode))
             status = next(cases)
             if status == "startup_failed":
                 return launcher.SessionResult(status, detail="PTB unavailable")
             code = info["被试编号"]
-            path = root / "quick" / code / archive.new_session_id()
+            path = quick_archive / "quick" / code / archive.new_session_id()
             path.mkdir(parents=True)
             write_snapshot(
                 path,
@@ -1684,7 +1686,12 @@ def verify_studio_dialogs(root, first_code):
                     path = widget.findChild(
                         QtWidgets.QTextEdit, "development_archive_path"
                     )
-                    assert path.toPlainText() == str(root / "quick")
+                    quick_root = Path(path.toPlainText())
+                    assert (
+                        quick_root.name == "quick"
+                        and quick_root.parent.parent == root / "temp"
+                    )
+                    copytree(root / "quick" / CODE, quick_root / CODE)
                     action = "查找场次"
                 elif action == "quick_cancel":
                     assert field.text() == first_code
@@ -1909,7 +1916,12 @@ def verify_studio_dialogs(root, first_code):
                     "B" if archive.performance_first(quick_code, direction) else "A"
                 )
                 assert f"效能序列 {sequence}" in widget.text()
-                assert str(root / "quick" / quick_code) in widget.informativeText()
+                temporary_path = panel.findChild(
+                    QtWidgets.QTextEdit, "development_archive_path"
+                )
+                assert str(Path(temporary_path.toPlainText()) / quick_code) in (
+                    widget.informativeText()
+                )
                 assert "快跑" in widget.text()
                 assert "12 个区段，仅供检查流程" in widget.informativeText()
             pending = next(actions, None)
@@ -1934,6 +1946,7 @@ def verify_studio_dialogs(root, first_code):
     QtCore.QTimer.singleShot(40, tick)
     with (
         patch.object(operator_ui, "open_folder") as open_folder,
+        patch.object(operator_ui, "gettempdir", return_value=str(root / "temp")),
         patch.object(launcher, "check_devices", return_value="设备检查通过。") as check,
     ):
         operator_ui.run_operator_panel(
@@ -1944,7 +1957,7 @@ def verify_studio_dialogs(root, first_code):
             raise errors[0]
         assert pending is None
         assert len(quick_confirmations) == len(set(quick_confirmations)) == 5
-        assert not (root / "quick" / quick_confirmations[0]).exists()
+        assert not (quick_paths[0].parents[1] / quick_confirmations[0]).exists()
         assert launches == [
             ({"被试编号": code, "漂移方向": direction}, "quick")
             for code, direction in zip(

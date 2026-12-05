@@ -17,7 +17,14 @@ from .common import open_folder, plain_label
 
 
 def browse_sessions(
-    root, initial_code, parent, *, initial_mode="", batch=None, rehearsal_root=None
+    root,
+    initial_code,
+    parent,
+    *,
+    initial_mode="",
+    batch=None,
+    rehearsal_root=None,
+    quick_root=None,
 ):
     mode_roots = dict.fromkeys(MODES, root) if root is not None else {}
     if rehearsal_root is not None:
@@ -26,6 +33,8 @@ def browse_sessions(
             mode_roots.pop(COLLECTION_MODE, None)
         else:
             mode_roots[COLLECTION_MODE] = batch.root
+    if quick_root is not None:
+        mode_roots["quick"] = quick_root
     dialog = QtWidgets.QDialog(parent)
     dialog.setWindowTitle("查找场次")
     dialog.resize(860, 420)
