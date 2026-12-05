@@ -1350,7 +1350,7 @@ def verify_studio_dialogs(root, first_code):
                     widget.findChild(QtWidgets.QTabBar, "collection_mode_tabs") is None
                 )
                 quick_start = button(widget, "启动快跑")
-                result = widget.findChild(QtWidgets.QLabel, "session_result")
+                result = widget.findChild(QtWidgets.QTextEdit, "session_result")
                 if action in {
                     "new_registration",
                     "registration_created",
@@ -1421,8 +1421,8 @@ def verify_studio_dialogs(root, first_code):
                             for record in updated_records
                         )
                         assert widget.findChild(
-                            QtWidgets.QLabel, "archive_path"
-                        ).text() == str(root)
+                            QtWidgets.QTextEdit, "archive_path"
+                        ).toPlainText() == str(root)
                         toggle = widget.findChild(
                             QtWidgets.QToolButton, "development_toggle"
                         )
@@ -1488,9 +1488,9 @@ def verify_studio_dialogs(root, first_code):
                         assert "颜色与按键 · 已完成 1 次" in progress_text()
                         assert (
                             "颜色与按键  正确率 50.0%（2/4） · 错答 1 · 超时未答 1"
-                            " · 正确反应时中位数 400 ms" in result.text()
+                            " · 正确反应时中位数 400 ms" in result.toPlainText()
                         )
-                        assert "完整区段数" not in result.text()
+                        assert "完整区段数" not in result.toPlainText()
                         assert (
                             not formal_start.isEnabled() and not plan_choice.isVisible()
                         )
@@ -1505,15 +1505,19 @@ def verify_studio_dialogs(root, first_code):
                     elif action == "formal_third_interrupted":
                         assert not formal_start.isEnabled()
                         assert "连续作答与来源反馈 · 有未完成记录" in progress_text()
-                        assert "连续作答与来源反馈  暂无可评估作答" in result.text()
+                        assert (
+                            "连续作答与来源反馈  暂无可评估作答" in result.toPlainText()
+                        )
                         action = "练习"
                     elif action == "formal_third_complete":
                         assert formal_start.isEnabled()
                         assert "连续作答与来源反馈 · 已完成" in progress_text()
-                        assert "连续作答与来源反馈  正确率 50.0%" in result.text()
+                        assert (
+                            "连续作答与来源反馈  正确率 50.0%" in result.toPlainText()
+                        )
                         action = "练习"
                     elif action == "formal_ready":
-                        assert "已中断" in result.text()
+                        assert "已中断" in result.toPlainText()
                         assert "连续作答与来源反馈 · 已完成" in progress_text()
                         assert formal_start.isEnabled()
                         action = "开始任务"
@@ -1612,7 +1616,7 @@ def verify_studio_dialogs(root, first_code):
                         assert practice_check.isEnabled() and not task_check.isEnabled()
                         action = "练习检测"
                     elif action == "rehearsal_resume":
-                        assert "内部演练 · 已完成" in result.text()
+                        assert "内部演练 · 已完成" in result.toPlainText()
                         assert "颜色与按键 · 已完成 1 次" in progress.text()
                         area = widget.work_area()
                         area.setHeight(350)
@@ -1623,6 +1627,7 @@ def verify_studio_dialogs(root, first_code):
                             app.processEvents()
                             assert area.contains(widget.frameGeometry())
                             assert scroller.verticalScrollBar().maximum() > 0
+                            assert scroller.horizontalScrollBar().maximum() == 0
                             scroller.ensureWidgetVisible(folder)
                             viewport = scroller.viewport()
                             assert viewport.rect().contains(
@@ -1658,7 +1663,7 @@ def verify_studio_dialogs(root, first_code):
                         assert task_check.isEnabled()
                         action = "任务检测"
                     else:
-                        assert "内部演练 · 已中断" in result.text()
+                        assert "内部演练 · 已中断" in result.toPlainText()
                         disclosure.click()
                         assert not controls.isVisible()
                         action = "查找场次"
@@ -1677,17 +1682,17 @@ def verify_studio_dialogs(root, first_code):
                     action = "设备检查"
                 elif action == "history":
                     path = widget.findChild(
-                        QtWidgets.QLabel, "development_archive_path"
+                        QtWidgets.QTextEdit, "development_archive_path"
                     )
-                    assert path.text() == str(root / "quick")
+                    assert path.toPlainText() == str(root / "quick")
                     action = "查找场次"
                 elif action == "quick_cancel":
                     assert field.text() == first_code
                     action = "启动快跑"
                 elif action == "failed":
                     assert (
-                        "启动失败" in result.text()
-                        and "PTB unavailable" in result.text()
+                        "启动失败" in result.toPlainText()
+                        and "PTB unavailable" in result.toPlainText()
                     )
                     assert field.text() == first_code
                     select_registered_code(widget, formal_code)
@@ -1697,18 +1702,21 @@ def verify_studio_dialogs(root, first_code):
                     direction.setCurrentIndex(direction.findData("正向"))
                     action = "启动快跑"
                 elif action == "interrupted":
-                    assert "已中断" in result.text() and field.text() == formal_code
-                    assert "当前快照已校验" in result.text()
+                    assert (
+                        "已中断" in result.toPlainText() and field.text() == formal_code
+                    )
+                    assert "当前快照已校验" in result.toPlainText()
                     action = "启动快跑"
                 elif action in {"next", "close"}:
                     assert (
-                        "已完成" in result.text() and "当前快照已校验" in result.text()
+                        "已完成" in result.toPlainText()
+                        and "当前快照已校验" in result.toPlainText()
                     )
                     assert (
-                        "完整区段数  12" in result.text()
+                        "完整区段数  12" in result.toPlainText()
                         and field.text() == formal_code
                     )
-                    assert str(quick_paths[-1]) in result.text()
+                    assert str(quick_paths[-1]) in result.toPlainText()
                     direction = widget.findChild(
                         QtWidgets.QComboBox, "sequence_assignment"
                     )

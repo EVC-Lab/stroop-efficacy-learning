@@ -1,6 +1,8 @@
 """常驻实验员登记与场次结果界面。"""
 
-from PyQt6 import QtCore, QtWidgets
+from math import ceil
+
+from PyQt6 import QtCore, QtGui, QtWidgets
 from psychopy.gui.qtgui import ensureQtApp
 
 from stroop_efficacy.archive import (
@@ -29,6 +31,37 @@ from .registration import request_registration
 from .rehearsal import RehearsalControls
 from .session_browser import browse_sessions
 from .session_result import performance_lines
+
+
+class WrappingText(QtWidgets.QTextEdit):
+    """按窗口宽度折行，保留可复制的完整路径和会话编号。"""
+
+    def __init__(self, text=""):
+        super().__init__()
+        self.setReadOnly(True)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
+        self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.setStyleSheet("background: transparent;")
+        self.setWordWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.document().setDocumentMargin(0)
+        policy = self.sizePolicy()
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        self.setPlainText(text)
+        self.textChanged.connect(self.updateGeometry)
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(0, self.fontMetrics().height())
+
+    def sizeHint(self):
+        return self.minimumSizeHint()
+
+    def heightForWidth(self, width):
+        document = self.document().clone()
+        document.setTextWidth(width)
+        return ceil(document.size().height())
 
 
 class OperatorDialog(QtWidgets.QDialog):
@@ -148,7 +181,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     direction_field.addItem("自动（按编号最后一个数字）", "自动")
     direction_field.addItem("手动指定 A", "正向")
     direction_field.addItem("手动指定 B", "反向")
-    path = plain_label(str(root) if root is not None else "尚未选择项目")
+    path = WrappingText(str(root) if root is not None else "尚未选择项目")
     path.setObjectName("archive_path")
     for row, (caption, field) in enumerate(
         (
@@ -191,7 +224,6 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     progress_layout.setSpacing(2)
     progress_lines = [plain_label("") for _ in range(len(STAGE_LABELS) + 5)]
     for line in progress_lines:
-        line.setWordWrap(False)
         progress_layout.addWidget(line)
     formal_layout.addWidget(progress_widget)
     formal_buttons = QtWidgets.QHBoxLayout()
@@ -250,8 +282,11 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     development.setObjectName("development_controls")
     dev_layout = QtWidgets.QFormLayout(development)
     dev_layout.setContentsMargins(16, 0, 0, 0)
+    dev_layout.setFieldGrowthPolicy(
+        QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+    )
     quick_root = root / "quick" if root is not None else None
-    dev_path = plain_label(str(quick_root) if quick_root is not None else "")
+    dev_path = WrappingText(str(quick_root) if quick_root is not None else "")
     dev_path.setObjectName("development_archive_path")
     dev_start = QtWidgets.QPushButton("启动快跑")
     dev_start.setAutoDefault(False)
@@ -264,12 +299,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     layout.addWidget(notice)
     latest = QtWidgets.QGroupBox("最近一场")
     latest_layout = QtWidgets.QVBoxLayout(latest)
-    result_label = plain_label("")
-    result_label.setObjectName("session_result")
-    result_label.setTextInteractionFlags(
-        QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
-    )
-    latest_layout.addWidget(result_label)
+    result_text = WrappingText()
+    result_text.setObjectName("session_result")
+    latest_layout.addWidget(result_text)
     folder = QtWidgets.QPushButton("打开场次目录")
     latest_layout.addWidget(folder, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
     layout.addWidget(latest)
@@ -341,7 +373,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                 lines.append("结束时的保存失败。上方状态仅反映当前可读取的记录。")
         if result.detail:
             lines.append(result.detail)
-        result_label.setText("\n".join(lines))
+        result_text.setPlainText("\n".join(lines))
         folder.setVisible(last_path is not None)
         latest.show()
         update_preview()
@@ -384,11 +416,11 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         caption = str(shown_root) if shown_root else "尚未选择项目"
         if collection.override:
             caption += " · 环境变量指定项目"
-        path.setText(caption)
+        path.setPlainText(caption)
         open_archive.setEnabled(root is not None)
         new_code.setEnabled(batch is not None)
         dev_start.setEnabled(root is not None)
-        dev_path.setText(str(quick_root) if quick_root else "请先选择项目")
+        dev_path.setPlainText(str(quick_root) if quick_root else "请先选择项目")
 
     def open_registration(*, view_current=False):
         nonlocal last_path, selected_code
