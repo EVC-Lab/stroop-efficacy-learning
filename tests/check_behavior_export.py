@@ -47,7 +47,7 @@ def read_snapshot(directory):
     return meta, tables
 
 
-def check_joins(meta, tables):
+def check_joins(meta, tables, expected_starts=None):
     def interval_key(row):
         return row["会话编号"], row["阶段"], row["区段"]
 
@@ -82,7 +82,13 @@ def check_joins(meta, tables):
         interval = intervals[interval_key(probe)]
         assert probe["区段"] == probe["插入位置"] and probe["组块"] == interval["组块"]
         assert int(probe["探测编号"]) == i
-        assert int(probe["滑块起点"]) == starts.randrange(101)
+        # 测试固定了滑块起点时按给定序列核对，否则沿用会话随机流。
+        expected = (
+            expected_starts[i - 1]
+            if expected_starts is not None
+            else starts.randrange(101)
+        )
+        assert int(probe["滑块起点"]) == expected
         assert 0 <= float(probe["评价值"]) <= 100
     assert meta["参数SHA256"] == session_data.parameter_hash(meta["运行参数"])
 
@@ -341,6 +347,20 @@ def verify_third_practice(tmpdir):
         )
         mouse = SimpleNamespace(getPressed=lambda: [False])
         mocks.enter_context(patch.object(task, "MouseClass", return_value=mouse))
+        # 第一道滑块固定从上界 100 起，覆盖「右移无效仍须完成确认」的路径；
+        # 第二道沿用会话随机流。
+        forced_starts = [
+            100,
+            random.Random(f"{exp.session_id}:probe-start").randrange(101),
+        ]
+        starts = iter(forced_starts)
+        mocks.enter_context(
+            patch.object(
+                exp,
+                "probe_start_rng",
+                SimpleNamespace(randrange=lambda _n: next(starts)),
+            )
+        )
         mocks.enter_context(patch.object(exp, "_show_practice_instructions"))
         original_clear = exp._clear_response_buffer
 
@@ -367,7 +387,10 @@ def verify_third_practice(tmpdir):
             timestamp = clock.flip()
             if armed:
                 armed.clear()
-                keyboard.queue("right", timestamp + 0.01)
+                # 起点在上界时右移无效，而 run_probe 只在位置变化后才接受确认，
+                # 所以按滑块当前位置选方向，免得起点为 100 时一直等不到确认。
+                at_upper_bound = exp.probe_mark.pos[0] >= 0.30 - 1e-6
+                keyboard.queue("left" if at_upper_bound else "right", timestamp + 0.01)
                 keyboard.queue("space", timestamp + 0.03)
             return timestamp
 
@@ -376,7 +399,7 @@ def verify_third_practice(tmpdir):
         exp.finish("completed")
 
         meta, tables = read_snapshot(exp.outdir)
-        check_joins(meta, tables)
+        check_joins(meta, tables, expected_starts=forced_starts)
         assert meta["采集阶段"] == "prac3" and meta["会话状态"] == "completed"
         assert meta["第三轮练习完成"] is True
         assert len(tables["intervals.csv"]) == CFG["N_PRAC3"]
@@ -384,6 +407,9 @@ def verify_third_practice(tmpdir):
             (row["阶段"], row["区段"], row["插入位置"], row["探针类型"])
             for row in tables["probes.csv"]
         ] == [("prac3", "2", "2", "efficacy"), ("prac3", "4", "4", "reward")]
+        first_probe = tables["probes.csv"][0]
+        assert int(first_probe["滑块起点"]) == 100
+        assert float(first_probe["评价值"]) != 100
 
         (exp.outdir.parent / f".registration-owner-{owner}").write_text(
             "", encoding="utf-8"
