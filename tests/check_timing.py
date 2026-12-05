@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run import ENTRYPOINT
 from stroop_efficacy import experiment as task
 from stroop_efficacy import session_data
-from stroop_efficacy.design import CFG, run_settings
+from stroop_efficacy.design import CFG, PROBE_QUESTIONS, run_settings
 from stroop_efficacy.formal_progress import FormalRun
 
 
@@ -230,7 +230,14 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
         exp.yoke = task.YokeWindow()
         probe_events, breaks = [], []
         screens = []
+        navigation = iter(("right", "left", "space", "space"))
         clock = task.psylog.defaultClock
+
+        def read_screen(text, *, keys=("space",), **_):
+            screens.append((text, keys))
+            key = next(navigation, "space")
+            assert key in keys
+            return key
 
         def respond(_keys, onset, deadline):
             press = onset + response_time
@@ -245,7 +252,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 patch.object(
                     exp,
                     "wait_space",
-                    side_effect=lambda text, **_: screens.append(text),
+                    side_effect=read_screen,
                 )
             )
             drawn_icons = patches.enter_context(
@@ -301,18 +308,21 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 (after, kind) for after, kind, phase in probe_events if phase == "prac3"
             ]
             assert practice_events == [(1, "efficacy"), (3, "reward")]
-            scoring, slider = screens
-            assert "连续作答" in scoring and "计分来源图标" in scoring
-            assert "滑块题" in slider and "取决于自己的表现" in slider
-            assert "获得积分的频率有多高" in slider
-            assert "得 0 分" in slider and "按空格开始练习" in slider
+            (scoring, next_keys), (slider, last_keys), back, forward = screens
+            assert scoring.startswith("连续作答\n") and "计分来源图标" in scoring
+            assert slider.startswith("滑块题\n")
+            assert all(question in slider for question, *_ in PROBE_QUESTIONS.values())
+            assert "回答频率时，得 0 分" in slider
+            assert "按左方向键返回" in slider and "按空格开始练习" in slider
+            assert next_keys == ("space", "right") and last_keys == ("space", "left")
+            assert back == screens[0] and forward == screens[1]
             # 中文没有空格，PsychoPy 不会自动折行，单行过长会顶出屏幕。
             assert all(
-                len(line) <= 30 for page in screens for line in page.splitlines()
+                len(line) <= 30 for page, _ in screens for line in page.splitlines()
             )
 
             exp.run_main()
-            assert max(len(line) for line in screens[2].splitlines()) <= 30
+            assert max(len(line) for line in screens[-1][0].splitlines()) <= 30
             main_events = [
                 (after, kind) for after, kind, phase in probe_events if phase == "main"
             ]

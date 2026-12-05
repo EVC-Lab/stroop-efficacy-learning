@@ -363,7 +363,7 @@ def verify_third_practice(tmpdir, *, interrupt_at=None):
                 SimpleNamespace(randrange=lambda _n: next(starts)),
             )
         )
-        mocks.enter_context(patch.object(exp, "wait_space"))
+        mocks.enter_context(patch.object(exp, "wait_space", return_value="space"))
         original_clear = exp._clear_response_buffer
 
         def armed_clear():

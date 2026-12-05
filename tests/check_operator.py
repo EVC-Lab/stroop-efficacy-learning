@@ -138,6 +138,7 @@ def verify_archive(root):
     def fail_on_end(_exp, message, **_kwargs):
         if message.startswith("实验结束"):
             raise RuntimeError("final screen failure")
+        return "space"
 
     def fail_in_interval(exp, phase):
         exp.save()
@@ -184,7 +185,7 @@ def verify_archive(root):
                 assert not quick_session.finished_at
             else:
                 raise AssertionError("Terminal save interrupt was swallowed")
-        with patch.object(task.StroopEfficacyExp, "wait_space", return_value=None):
+        with patch.object(task.StroopEfficacyExp, "wait_space", return_value="space"):
             result = launcher.run_registered(INFO, "quick", root, keyboard)
             assert result.status == "completed" and result.path
         with patch.object(task.StroopEfficacyExp, "wait_space", interrupted):
@@ -316,14 +317,14 @@ def verify_formal_protocol(root, keyboard):
 
     def wait_space(exp, text, **kwargs):
         nonlocal practice_three_screens
-        if text.startswith("练习 3"):
+        if text.startswith("连续作答\n"):
             practice_three_screens += 1
             if interrupt_at == "third_intro":
                 exp.abort()
         if interrupt_at == "bad_final_snapshot" and text.startswith("实验结束"):
             (exp.outdir / "meta.json").write_text("{", encoding="utf-8")
             raise RuntimeError("QA end screen failure with invalid completed snapshot")
-        if interrupt_at == "mapping" and text.startswith("练习 1"):
+        if interrupt_at == "mapping" and text.startswith("颜色与按键\n"):
             exp.abort()
         if interrupt_at == "confirmation" and text.startswith("正式任务开始"):
             assert kwargs.get("keys", ("space",)) == ("space",)

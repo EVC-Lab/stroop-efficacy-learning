@@ -875,19 +875,11 @@ class StroopEfficacyExp:
 
         return ok
 
-    def _show_practice_instructions(self, stage, title, body, *, show_legend=False):
-        number = PRACTICE_STAGES.index(stage) + 1
-        text = f"练习 {number} / {len(PRACTICE_STAGES)}：{title}\n\n{body}"
-        if show_legend:
-            self.wait_space(
-                text, height=0.036, pos=(0, 0.22), draw_extra=self._draw_feedback_legend
-            )
-        else:
-            self.wait_space(f"{text}\n\n按空格开始。", height=0.038)
+    def _show_practice_instructions(self, title, body):
+        self.wait_space(f"{title}\n\n{body}\n\n按空格开始。", height=0.038)
 
     def practice_mapping(self):
         self._show_practice_instructions(
-            "prac1",
             "颜色与按键",
             "屏幕中央会出现一个色块，请判断它的颜色并按下对应按键。\n\n"
             "红色 → D    绿色 → F    蓝色 → J    黄色 → K",
@@ -902,7 +894,6 @@ class StroopEfficacyExp:
 
     def practice_color_word(self):
         self._show_practice_instructions(
-            "prac2",
             "判断字色",
             "屏幕中央会出现一个表示颜色的字。请按字的颜色选键，忽略字义。\n\n"
             "例如，用绿色写的“红”应该按 F。",
@@ -934,31 +925,45 @@ class StroopEfficacyExp:
             ).draw()
         visual.TextStim(
             self.win,
-            "按空格继续。",
+            "按空格或右方向键查看滑块说明。",
             font=self.settings["FONT"],
             height=0.036,
             pos=(0, -0.35),
         ).draw()
 
-    def practice_free_window(self):
-        self._show_practice_instructions(
-            "prac3",
-            "连续作答",
+    def _show_continuous_practice_instructions(self):
+        scoring = (
+            "连续作答\n\n"
             "在每段规定的时间内，答完一题就继续做下一题。\n"
-            "每段结束时会显示本段得分和计分来源图标。",
-            show_legend=True,
+            "每段结束时会显示本段得分和计分来源图标。"
         )
-        self.wait_space(
+        efficacy, _, _ = PROBE_QUESTIONS["efficacy"]
+        reward, _, _ = PROBE_QUESTIONS["reward"]
+        slider = (
             "滑块题\n\n"
-            "有些区段看完得分反馈后，会出现一道滑块题。\n"
-            "有时问你的得分在多大程度上取决于自己的表现，\n"
-            "有时问你目前获得积分的频率有多高。\n"
-            "得 0 分表示这一段没有获得积分。\n\n"
-            "请按当下的判断拖动滑块，或用左右方向键调整。\n"
-            "移动后按空格确认。\n\n"
-            "按空格开始练习。",
-            height=0.036,
+            "有些区段显示得分后，会出现下面两种问题中的一道。\n\n"
+            f"{efficacy}\n"
+            f"{reward}\n"
+            "回答频率时，得 0 分的区段算作没有获得积分。\n\n"
+            "看清滑块两端的含义，按你此刻的判断作答。\n"
+            "用鼠标拖动滑块，或按左右方向键调整位置。\n"
+            "移动滑块后，按空格确认。\n\n"
+            "按左方向键返回计分说明　　按空格开始练习"
         )
+        while True:
+            self.wait_space(
+                scoring,
+                height=0.036,
+                pos=(0, 0.22),
+                draw_extra=self._draw_feedback_legend,
+                keys=("space", "right"),
+            )
+            key = self.wait_space(slider, height=0.036, keys=("space", "left"))
+            if key == "space":
+                return
+
+    def practice_free_window(self):
+        self._show_continuous_practice_instructions()
         probes = dict(practice_probes(self.settings))
         history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])
         intervals = self.settings["N_PRAC3"]

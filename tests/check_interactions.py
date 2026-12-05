@@ -147,7 +147,7 @@ class ExperimentInteractionTests(unittest.TestCase):
                 "每答对一题得 15 分",
                 "随机计分",
                 "系统抽分，与本段作答无关",
-                "按空格继续。",
+                "按空格或右方向键查看滑块说明。",
             ],
         )
 
