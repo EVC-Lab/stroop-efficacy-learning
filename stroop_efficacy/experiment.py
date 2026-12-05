@@ -904,84 +904,101 @@ class StroopEfficacyExp:
             ink, word, _ = self.make_trial_content()
             self._practice_trial(ink, word, phase="prac2")
 
-    def _draw_feedback_legend(self):
+    def _prepare_feedback_legend(self):
         points = self.settings["POINT_PER_CORRECT"]
-        for source, label, detail, x in (
+        font = self.settings["FONT"]
+        sides = (
             ("performance", "按表现计分", f"每答对一题得 {points} 分", -0.28),
             ("random", "随机计分", "系统随机给分，与本段作答无关", 0.28),
-        ):
-            self.feedback_icons.draw(source, center=(x, -0.045))
+        )
+        labels = [
+            visual.TextStim(self.win, text, font=font, height=height, pos=(x, y))
+            for _, label, detail, x in sides
+            for text, height, y in ((label, 0.036, -0.15), (detail, 0.031, -0.22))
+        ]
+        labels.append(
             visual.TextStim(
                 self.win,
-                label,
-                font=self.settings["FONT"],
+                "按 → 或空格查看下一页指导语。",
+                font=font,
                 height=0.036,
-                pos=(x, -0.15),
-            ).draw()
-            visual.TextStim(
-                self.win,
-                detail,
-                font=self.settings["FONT"],
-                height=0.031,
-                pos=(x, -0.22),
-            ).draw()
-        visual.TextStim(
-            self.win,
-            "按 → 或空格查看下一页指导语。",
-            font=self.settings["FONT"],
-            height=0.036,
-            pos=(0, -0.35),
-        ).draw()
+                pos=(0, -0.35),
+            )
+        )
 
-    def _draw_slider_guide(self):
-        def draw_text(text, pos, *, height=0.036, color=(1, 1, 1)):
-            visual.TextStim(
-                self.win,
-                text,
-                font=self.settings["FONT"],
-                pos=pos,
-                height=height,
-                color=color,
-                wrapWidth=1.18,
-                alignText="center",
-            ).draw()
+        def draw():
+            for source, _, _, x in sides:
+                self.feedback_icons.draw(source, center=(x, -0.045))
+            for label in labels:
+                label.draw()
+
+        return draw
+
+    def _prepare_slider_guide(self):
+        stimuli = []
+
+        def add_text(text, pos, *, height=0.036, color=(1, 1, 1)):
+            stimuli.append(
+                visual.TextStim(
+                    self.win,
+                    text,
+                    font=self.settings["FONT"],
+                    pos=pos,
+                    height=height,
+                    color=color,
+                    wrapWidth=1.18,
+                    alignText="center",
+                )
+            )
 
         # 预览沿用实际题干和端点，只用示意圆点表示滑块的位置。
         for kind, y, marker in (("efficacy", 0.21, -0.073), ("reward", -0.02, 0.078)):
             question, left, right = PROBE_QUESTIONS[kind]
-            draw_text(question, (0, y + 0.069), height=0.038)
+            add_text(question, (0, y + 0.069), height=0.038)
+            stimuli.extend(
+                (
+                    visual.Line(
+                        self.win,
+                        start=(-0.28, y),
+                        end=(0.28, y),
+                        lineColor=(1, 1, 1),
+                        lineWidth=3,
+                    ),
+                    visual.Circle(
+                        self.win,
+                        radius=0.014,
+                        pos=(marker, y),
+                        fillColor=(1, 1, 1),
+                        lineColor=None,
+                    ),
+                )
+            )
+            for text, x in ((left, -0.28), (right, 0.28)):
+                add_text(text, (x, y - 0.045), height=0.030, color=(0.85, 0.85, 0.85))
+
+        stimuli.append(
             visual.Line(
                 self.win,
-                start=(-0.28, y),
-                end=(0.28, y),
-                lineColor=(1, 1, 1),
-                lineWidth=3,
-            ).draw()
-            visual.Circle(
-                self.win,
-                radius=0.014,
-                pos=(marker, y),
-                fillColor=(1, 1, 1),
-                lineColor=None,
-            ).draw()
-            for text, x in ((left, -0.28), (right, 0.28)):
-                draw_text(text, (x, y - 0.045), height=0.030, color=(0.85, 0.85, 0.85))
-
-        visual.Line(
-            self.win,
-            start=(-0.45, 0.107),
-            end=(0.45, 0.107),
-            lineColor=(-0.32, -0.32, -0.32),
-            lineWidth=1,
-        ).draw()
-        draw_text(
+                start=(-0.45, 0.107),
+                end=(0.45, 0.107),
+                lineColor=(-0.32, -0.32, -0.32),
+                lineWidth=1,
+            )
+        )
+        add_text(
             "请按你此刻的判断选择位置。\n"
             "用鼠标拖动圆点，也可以按 ← 或 → 调整位置。\n"
             "选好位置后，按空格确认。\n"
             "若圆点正好在你想选的位置，先移开再移回。",
             (0, -0.249),
         )
-        draw_text("按 ← 查看上一页指导语　　按空格开始练习", (0, -0.415))
+        add_text("按 ← 查看上一页指导语　　按空格开始练习", (0, -0.415))
+
+        def draw():
+            for stimulus in stimuli:
+                stimulus.draw()
+
+        return draw
 
     def _show_continuous_practice_instructions(self):
         scoring = (
@@ -990,19 +1007,22 @@ class StroopEfficacyExp:
             "区段结束后，屏幕会显示本段得分。\n"
             "得分下方的图标会告诉你这一段是怎么计分的。"
         )
+        # 显示第一页前准备图例和滑块预览，翻页时直接复用。
+        draw_legend = self._prepare_feedback_legend()
+        draw_sliders = self._prepare_slider_guide()
         while True:
             self.wait_space(
                 scoring,
                 height=0.036,
                 pos=(0, 0.22),
-                draw_extra=self._draw_feedback_legend,
+                draw_extra=draw_legend,
                 keys=("space", "right"),
             )
             key = self.wait_space(
                 "有些区段显示积分后，会出现下图中的一道滑块题。",
                 height=0.036,
                 pos=(0, 0.395),
-                draw_extra=self._draw_slider_guide,
+                draw_extra=draw_sliders,
                 keys=("space", "left"),
             )
             if key == "space":

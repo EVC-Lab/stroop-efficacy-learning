@@ -234,6 +234,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
         clock = task.psylog.defaultClock
 
         def read_screen(text, *, keys=("space",), draw_extra=None, **_):
+            assert prepare_preview.call_count == 1
             screens.append((text, keys, draw_extra))
             key = next(navigation, "space")
             assert key in keys
@@ -248,6 +249,11 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
 
         with TemporaryDirectory() as outdir, ExitStack() as patches:
             patches.enter_context(patch.object(exp, "outdir", outdir))
+            prepare_preview = patches.enter_context(
+                patch.object(
+                    exp, "_prepare_slider_guide", wraps=exp._prepare_slider_guide
+                )
+            )
             patches.enter_context(
                 patch.object(
                     exp,
@@ -314,8 +320,8 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 back,
                 forward,
             ) = screens
-            assert "得分下方的图标" in scoring and legend == exp._draw_feedback_legend
-            assert "下图中的一道滑块题" in slider and preview == exp._draw_slider_guide
+            assert "得分下方的图标" in scoring and callable(legend)
+            assert "下图中的一道滑块题" in slider and callable(preview)
             assert next_keys == ("space", "right") and last_keys == ("space", "left")
             assert back == screens[0] and forward == screens[1]
 
@@ -972,7 +978,8 @@ def run_intervals(args):
         check_failed_save(exp)
         if not args.studio:
             check_intertrial_wait_overshoot(exp, task.psylog.defaultClock)
-            check_formal_protocol(exp, color_keys)
+            with patch.object(task, "visual", virtual_visual):
+                check_formal_protocol(exp, color_keys)
     finally:
         window.close()
 

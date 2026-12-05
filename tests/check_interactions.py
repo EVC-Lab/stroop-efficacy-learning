@@ -135,7 +135,9 @@ class ExperimentInteractionTests(unittest.TestCase):
             feedback_icons=icons,
         )
         with patch.object(experiment.visual, "TextStim") as text:
-            experiment.StroopEfficacyExp._draw_feedback_legend(trial)
+            draw = experiment.StroopEfficacyExp._prepare_feedback_legend(trial)
+            icons.draw.assert_not_called()
+            draw()
         self.assertEqual(
             [call.args[0] for call in icons.draw.call_args_list],
             ["performance", "random"],
@@ -158,8 +160,12 @@ class ExperimentInteractionTests(unittest.TestCase):
             patch.object(experiment.visual, "Line") as line,
             patch.object(experiment.visual, "Circle") as circle,
         ):
-            experiment.StroopEfficacyExp._draw_slider_guide(trial)
+            draw = experiment.StroopEfficacyExp._prepare_slider_guide(trial)
+            text.return_value.draw.assert_not_called()
+            draw()
+            draw()
 
+        self.assertEqual(text.call_count, 8)
         labels = [call.args[1] for call in text.call_args_list]
         self.assertEqual(
             labels[:6],
@@ -172,8 +178,10 @@ class ExperimentInteractionTests(unittest.TestCase):
         self.assertIn("用鼠标拖动圆点，也可以按 ← 或 → 调整位置。", labels[6])
         self.assertIn("先移开再移回", labels[6])
         self.assertEqual(labels[7], "按 ← 查看上一页指导语　　按空格开始练习")
-        self.assertEqual(line.return_value.draw.call_count, 3)
-        self.assertEqual(circle.return_value.draw.call_count, 2)
+        self.assertEqual(line.call_count, 3)
+        self.assertEqual(circle.call_count, 2)
+        self.assertEqual(line.return_value.draw.call_count, 6)
+        self.assertEqual(circle.return_value.draw.call_count, 4)
 
     def test_instruction_screen_draws_extra_and_escape_interrupts(self):
         trial = SimpleNamespace(
