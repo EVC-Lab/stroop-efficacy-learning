@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run import ENTRYPOINT
 from stroop_efficacy import experiment as task
 from stroop_efficacy import session_data
-from stroop_efficacy.design import CFG, PROBE_QUESTIONS, run_settings
+from stroop_efficacy.design import CFG, run_settings
 from stroop_efficacy.formal_progress import FormalRun
 
 
@@ -233,8 +233,8 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
         navigation = iter(("right", "left", "space", "space"))
         clock = task.psylog.defaultClock
 
-        def read_screen(text, *, keys=("space",), **_):
-            screens.append((text, keys))
+        def read_screen(text, *, keys=("space",), draw_extra=None, **_):
+            screens.append((text, keys, draw_extra))
             key = next(navigation, "space")
             assert key in keys
             return key
@@ -308,21 +308,25 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 (after, kind) for after, kind, phase in probe_events if phase == "prac3"
             ]
             assert practice_events == [(1, "efficacy"), (3, "reward")]
-            (scoring, next_keys), (slider, last_keys), back, forward = screens
-            assert scoring.startswith("连续作答\n") and "计分来源图标" in scoring
-            assert slider.startswith("滑块题\n")
-            assert all(question in slider for question, *_ in PROBE_QUESTIONS.values())
-            assert "回答频率时，得 0 分" in slider
-            assert "按左方向键返回" in slider and "按空格开始练习" in slider
+            (
+                (scoring, next_keys, legend),
+                (slider, last_keys, preview),
+                back,
+                forward,
+            ) = screens
+            assert "得分下方的图标" in scoring and legend == exp._draw_feedback_legend
+            assert "下图中的一道滑块题" in slider and preview == exp._draw_slider_guide
             assert next_keys == ("space", "right") and last_keys == ("space", "left")
             assert back == screens[0] and forward == screens[1]
-            # 中文没有空格，PsychoPy 不会自动折行，单行过长会顶出屏幕。
-            assert all(
-                len(line) <= 30 for page, _ in screens for line in page.splitlines()
-            )
 
             exp.run_main()
-            assert max(len(line) for line in screens[-1][0].splitlines()) <= 30
+            assert "共 288 个区段，期间会有休息。" in screens[-1][0]
+            # 检查中文长句，按键行的分隔空格不计入文字长度。
+            assert all(
+                len(line.replace("    ", " ")) <= 30
+                for page, *_ in screens
+                for line in page.splitlines()
+            )
             main_events = [
                 (after, kind) for after, kind, phase in probe_events if phase == "main"
             ]

@@ -41,6 +41,9 @@ from .session_data import (
 from .timing import TimedInput, open_timed_keyboard, resolve_frame_timing
 from .window_input import disable_window_ime
 
+
+COLOR_KEY_GUIDE = "红色 → D    绿色 → F    蓝色 → J    黄色 → K"
+
 try:  # 老接口优先：event.Mouse 方法齐全（getPressed / getPos），新版 PsychoPy 仍提供
     MouseClass = event.Mouse
 except AttributeError:  # 极新版本若移除，再退回 hardware.mouse
@@ -201,7 +204,7 @@ class StroopEfficacyExp:
         # PsychoPy 的内置测量提示使用默认字体，这里用任务字体绘制中文提示。
         splash = visual.TextStim(
             self.win,
-            "正在测量显示器刷新率，请稍候",
+            "正在测量屏幕刷新率，请稍候。",
             font=f,
             color=(1, 1, 1),
             height=0.04,
@@ -279,7 +282,7 @@ class StroopEfficacyExp:
         )
         self.probe_hint = visual.TextStim(
             self.win,
-            "拖动滑块或按左右方向键调整位置，再按空格确认。",
+            "选好位置后，按空格确认。",
             font=f,
             color=(0.8, 0.8, 0.8),
             height=0.032,
@@ -860,7 +863,7 @@ class StroopEfficacyExp:
 
         if with_fb:
             if not resp_key:
-                self.fb_acc.text = "太慢"
+                self.fb_acc.text = "超时"
                 self.fb_acc.setColor((0.9, 0.9, 0.9))
             elif ok:
                 self.fb_acc.text = "正确"
@@ -875,14 +878,15 @@ class StroopEfficacyExp:
 
         return ok
 
-    def _show_practice_instructions(self, title, body):
-        self.wait_space(f"{title}\n\n{body}\n\n按空格开始。", height=0.038)
+    def _show_key_practice_instructions(self, instructions):
+        self.wait_space(
+            f"{instructions}\n\n{COLOR_KEY_GUIDE}\n\n按空格开始练习。",
+            height=0.038,
+        )
 
     def practice_mapping(self):
-        self._show_practice_instructions(
-            "颜色与按键",
-            "屏幕中央会出现一个色块，请判断它的颜色并按下对应按键。\n\n"
-            "红色 → D    绿色 → F    蓝色 → J    黄色 → K",
+        self._show_key_practice_instructions(
+            "看到屏幕中央的色块后，请按下对应颜色的键。"
         )
         seq = []
         while len(seq) < self.settings["N_PRAC1"]:
@@ -893,10 +897,8 @@ class StroopEfficacyExp:
             self._practice_trial(ink, "", phase="prac1")
 
     def practice_color_word(self):
-        self._show_practice_instructions(
-            "判断字色",
-            "屏幕中央会出现一个表示颜色的字。请按字的颜色选键，忽略字义。\n\n"
-            "例如，用绿色写的“红”应该按 F。",
+        self._show_key_practice_instructions(
+            "请按字的颜色选键，忽略字的意思。\n例如，看到用绿色显示的「红」，请按 F。"
         )
         for _ in range(self.settings["N_PRAC2"]):
             ink, word, _ = self.make_trial_content()
@@ -906,7 +908,7 @@ class StroopEfficacyExp:
         points = self.settings["POINT_PER_CORRECT"]
         for source, label, detail, x in (
             ("performance", "按表现计分", f"每答对一题得 {points} 分", -0.28),
-            ("random", "随机计分", "系统抽分，与本段作答无关", 0.28),
+            ("random", "随机计分", "系统随机给分，与本段作答无关", 0.28),
         ):
             self.feedback_icons.draw(source, center=(x, -0.045))
             visual.TextStim(
@@ -925,30 +927,68 @@ class StroopEfficacyExp:
             ).draw()
         visual.TextStim(
             self.win,
-            "按空格或右方向键查看滑块说明。",
+            "按 → 或空格查看下一页指导语。",
             font=self.settings["FONT"],
             height=0.036,
             pos=(0, -0.35),
         ).draw()
 
+    def _draw_slider_guide(self):
+        def draw_text(text, pos, *, height=0.036, color=(1, 1, 1)):
+            visual.TextStim(
+                self.win,
+                text,
+                font=self.settings["FONT"],
+                pos=pos,
+                height=height,
+                color=color,
+                wrapWidth=1.18,
+                alignText="center",
+            ).draw()
+
+        # 预览沿用实际题干和端点，只用示意圆点表示滑块的位置。
+        for kind, y, marker in (("efficacy", 0.21, -0.073), ("reward", -0.02, 0.078)):
+            question, left, right = PROBE_QUESTIONS[kind]
+            draw_text(question, (0, y + 0.069), height=0.038)
+            visual.Line(
+                self.win,
+                start=(-0.28, y),
+                end=(0.28, y),
+                lineColor=(1, 1, 1),
+                lineWidth=3,
+            ).draw()
+            visual.Circle(
+                self.win,
+                radius=0.014,
+                pos=(marker, y),
+                fillColor=(1, 1, 1),
+                lineColor=None,
+            ).draw()
+            for text, x in ((left, -0.28), (right, 0.28)):
+                draw_text(text, (x, y - 0.045), height=0.030, color=(0.85, 0.85, 0.85))
+
+        visual.Line(
+            self.win,
+            start=(-0.45, 0.107),
+            end=(0.45, 0.107),
+            lineColor=(-0.32, -0.32, -0.32),
+            lineWidth=1,
+        ).draw()
+        draw_text(
+            "请按你此刻的判断选择位置。\n"
+            "用鼠标拖动圆点，也可以按 ← 或 → 调整位置。\n"
+            "选好位置后，按空格确认。\n"
+            "若圆点正好在你想选的位置，先移开再移回。",
+            (0, -0.249),
+        )
+        draw_text("按 ← 查看上一页指导语　　按空格开始练习", (0, -0.415))
+
     def _show_continuous_practice_instructions(self):
         scoring = (
-            "连续作答\n\n"
-            "在每段规定的时间内，答完一题就继续做下一题。\n"
-            "每段结束时会显示本段得分和计分来源图标。"
-        )
-        efficacy, _, _ = PROBE_QUESTIONS["efficacy"]
-        reward, _, _ = PROBE_QUESTIONS["reward"]
-        slider = (
-            "滑块题\n\n"
-            "有些区段显示得分后，会出现下面两种问题中的一道。\n\n"
-            f"{efficacy}\n"
-            f"{reward}\n"
-            "回答频率时，得 0 分的区段算作没有获得积分。\n\n"
-            "看清滑块两端的含义，按你此刻的判断作答。\n"
-            "用鼠标拖动滑块，或按左右方向键调整位置。\n"
-            "移动滑块后，按空格确认。\n\n"
-            "按左方向键返回计分说明　　按空格开始练习"
+            "请在每个区段的规定时间内连续作答。\n"
+            "答完一题就继续做下一题。\n"
+            "区段结束后，屏幕会显示本段得分。\n"
+            "得分下方的图标会告诉你这一段是怎么计分的。"
         )
         while True:
             self.wait_space(
@@ -958,7 +998,13 @@ class StroopEfficacyExp:
                 draw_extra=self._draw_feedback_legend,
                 keys=("space", "right"),
             )
-            key = self.wait_space(slider, height=0.036, keys=("space", "left"))
+            key = self.wait_space(
+                "有些区段显示积分后，会出现下图中的一道滑块题。",
+                height=0.036,
+                pos=(0, 0.395),
+                draw_extra=self._draw_slider_guide,
+                keys=("space", "left"),
+            )
             if key == "space":
                 return
 
@@ -985,8 +1031,9 @@ class StroopEfficacyExp:
     # ------------------------------------------------------------------ 休息
     def show_break(self, done, total):
         self.wait_space(
-            "休息一下\n\n已完成 %d / %d 个区段\n累计得分：%d 分\n\n"
-            "准备好后按 空格 继续。" % (done, total, int(round(self.total_score))),
+            "现在可以休息，准备好后按空格继续。\n\n"
+            f"已完成 {done} / {total} 个区段\n"
+            f"已累计获得 {round(self.total_score)} 分",
             height=0.042,
         )
 
@@ -994,17 +1041,21 @@ class StroopEfficacyExp:
     def run_main(self):
         schedule = self.main_schedule
         n = len(schedule.windows)
+        points = self.settings["POINT_PER_CORRECT"]
+        break_every = self.settings["BREAK_EVERY"]
+        interval_summary = f"共 {n} 个区段"
+        if break_every and n > break_every:
+            interval_summary += "，期间会有休息"
         instructions = (
-            "正式任务开始\n\n"
-            "请按字的颜色选键，忽略字义。\n"
-            "红 → D，绿 → F，蓝 → J，黄 → K。\n"
-            "请在每段给定的时间内连续作答，\n"
-            "区段结束时会显示本段得分和来源图标。\n\n"
-            "有的区段按表现计分，每答对一题得 %d 分；\n"
-            "有的区段由系统随机给分。\n"
-            "作答时请兼顾速度和准确性。\n"
-            "任务中会偶尔出现滑块问题，请按当下的判断作答。\n\n"
-            "共 %d 个区段。按空格开始。" % (self.settings["POINT_PER_CORRECT"], n)
+            "请按字的颜色选键，尽量又快又准。\n"
+            f"{COLOR_KEY_GUIDE}\n\n"
+            "请在每个区段内连续作答。\n"
+            "每段结束后会显示本段得分，图标会告诉你这一段是怎么计分的。\n"
+            f"按表现计分时，每答对一题得 {points} 分。\n"
+            "随机计分时，积分由系统抽取，与本段作答无关。\n\n"
+            "有时会出现一道滑块题，请按你此刻的判断作答。\n\n"
+            f"{interval_summary}。\n"
+            "按空格开始。"
         )
         self.wait_space(instructions, height=0.036)
         if self.formal_run is not None:
@@ -1016,11 +1067,7 @@ class StroopEfficacyExp:
                 raise
 
         for i, window in enumerate(schedule.windows):
-            if (
-                self.settings["BREAK_EVERY"]
-                and i > 0
-                and i % self.settings["BREAK_EVERY"] == 0
-            ):
+            if break_every and i > 0 and i % break_every == 0:
                 self.show_break(i, n)
             self.run_interval(i, window, eff_type=schedule.sources[i])
             if i in schedule.probes:
@@ -1046,7 +1093,6 @@ class StroopEfficacyExp:
         self.run_main()
         self.finish("completed")
         self.wait_space(
-            "实验结束，谢谢参与！\n\n总得分：%d 分\n\n按 空格 退出。"
-            % int(round(self.total_score)),
+            f"总计获得 {round(self.total_score)} 分\n\n感谢参与！按空格退出。",
             height=0.045,
         )

@@ -91,7 +91,7 @@ def verify_archive(root):
     def measure_frame_rate(*, infoMsg):
         assert infoMsg == ""
         splash = startup_messages[-1]
-        assert splash.text == "正在测量显示器刷新率，请稍候"
+        assert splash.text == "正在测量屏幕刷新率，请稍候。"
         assert splash.font == CFG["FONT"] and splash.autoDraw
         return 1 / clock.frame_period
 
@@ -136,7 +136,7 @@ def verify_archive(root):
         exp.abort()
 
     def fail_on_end(_exp, message, **_kwargs):
-        if message.startswith("实验结束"):
+        if message.endswith("按空格退出。"):
             raise RuntimeError("final screen failure")
         return "space"
 
@@ -317,16 +317,18 @@ def verify_formal_protocol(root, keyboard):
 
     def wait_space(exp, text, **kwargs):
         nonlocal practice_three_screens
-        if text.startswith("连续作答\n"):
+        if text.startswith("请在每个区段的规定时间内连续作答。"):
             practice_three_screens += 1
             if interrupt_at == "third_intro":
                 exp.abort()
-        if interrupt_at == "bad_final_snapshot" and text.startswith("实验结束"):
+        if interrupt_at == "bad_final_snapshot" and text.endswith("按空格退出。"):
             (exp.outdir / "meta.json").write_text("{", encoding="utf-8")
             raise RuntimeError("QA end screen failure with invalid completed snapshot")
-        if interrupt_at == "mapping" and text.startswith("颜色与按键\n"):
+        if interrupt_at == "mapping" and text.startswith("看到屏幕中央的色块后"):
             exp.abort()
-        if interrupt_at == "confirmation" and text.startswith("正式任务开始"):
+        if interrupt_at == "confirmation" and text.startswith(
+            "请按字的颜色选键，尽量又快又准。"
+        ):
             assert kwargs.get("keys", ("space",)) == ("space",)
             assert "练习" not in text
             exp.abort()

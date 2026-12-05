@@ -146,10 +146,34 @@ class ExperimentInteractionTests(unittest.TestCase):
                 "按表现计分",
                 "每答对一题得 15 分",
                 "随机计分",
-                "系统抽分，与本段作答无关",
-                "按空格或右方向键查看滑块说明。",
+                "系统随机给分，与本段作答无关",
+                "按 → 或空格查看下一页指导语。",
             ],
         )
+
+    def test_slider_guide_draws_both_questions_with_their_endpoints(self):
+        trial = SimpleNamespace(win=Mock(), settings={"FONT": "synthetic"})
+        with (
+            patch.object(experiment.visual, "TextStim") as text,
+            patch.object(experiment.visual, "Line") as line,
+            patch.object(experiment.visual, "Circle") as circle,
+        ):
+            experiment.StroopEfficacyExp._draw_slider_guide(trial)
+
+        labels = [call.args[1] for call in text.call_args_list]
+        self.assertEqual(
+            labels[:6],
+            [
+                label
+                for kind in ("efficacy", "reward")
+                for label in design.PROBE_QUESTIONS[kind]
+            ],
+        )
+        self.assertIn("用鼠标拖动圆点，也可以按 ← 或 → 调整位置。", labels[6])
+        self.assertIn("先移开再移回", labels[6])
+        self.assertEqual(labels[7], "按 ← 查看上一页指导语　　按空格开始练习")
+        self.assertEqual(line.return_value.draw.call_count, 3)
+        self.assertEqual(circle.return_value.draw.call_count, 2)
 
     def test_instruction_screen_draws_extra_and_escape_interrupts(self):
         trial = SimpleNamespace(
@@ -238,7 +262,7 @@ class ExperimentInteractionTests(unittest.TestCase):
         for response, text, correct, status in (
             (("d", 10.4, None), "正确", 1, "responded"),
             (("f", 10.4, None), "错误", 0, "responded"),
-            (("", None, None), "太慢", 0, "timeout"),
+            (("", None, None), "超时", 0, "timeout"),
         ):
             with self.subTest(text=text), patch.object(experiment.core, "wait"):
                 trial, run = self.practice(response)
