@@ -472,7 +472,8 @@ class ResilienceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     design.practice_probes({"N_PRAC3": 4, "PRAC_PROBES": plan})
         # 参数存在但整体格式不对时同样报错，不能当成没有练习滑块的旧存档。
-        for plan in ("efficacy", {"a": 1}, 2):
+        # 显式 null 也算格式错误，只有键缺失才兼容旧存档。
+        for plan in ("efficacy", {"a": 1}, 2, None):
             with self.subTest(plan=plan):
                 with self.assertRaises(ValueError):
                     design.practice_probes({"N_PRAC3": 4, "PRAC_PROBES": plan})
@@ -536,6 +537,14 @@ class ResilienceTests(unittest.TestCase):
                 {**meta, "第三轮练习完成": False},
                 intervals,
                 complete.encode("utf-8"),
+            )
+        )
+        # 计划被写成 null 时不能按旧存档放行：四段都完成也没有滑块记录应被拒绝。
+        self.assertIsNone(
+            archive._third_practice_interval_count(
+                {**meta, "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": None}},
+                intervals,
+                probe_header.encode("utf-8"),
             )
         )
 

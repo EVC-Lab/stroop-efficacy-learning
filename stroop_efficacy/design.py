@@ -116,13 +116,13 @@ def practice_probes(settings=CFG):
     """返回第三轮练习各段反馈之后计划呈现的滑块，格式为 (区段号, 类型)。
 
     存档的 ``运行参数`` 经 JSON 往返后是列表，所以同时接受 list 和 tuple。
-    读不到这项参数时返回空元组，用于核对未含练习滑块的旧存档；参数存在但
-    格式不对时报错，免得把损坏的计划当成旧存档放过。计划须在练习区段内按
-    顺序先效能后奖赏各一次。
+    只有缺少 ``PRAC_PROBES`` 这项参数时返回空元组，用于核对未含练习滑块的
+    旧存档；参数存在但为 null 或格式不对时报错，免得把损坏的计划当成旧存档
+    放过。计划须在练习区段内按顺序先效能后奖赏各一次。
     """
-    plan = settings.get("PRAC_PROBES")
-    if plan is None:
+    if "PRAC_PROBES" not in settings:
         return ()
+    plan = settings["PRAC_PROBES"]
     if not isinstance(plan, (list, tuple)):
         raise ValueError("练习滑块的计划格式无法识别。")
     probes = []
