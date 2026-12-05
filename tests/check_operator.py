@@ -899,13 +899,19 @@ def verify_snapshot_states(root):
     assert not performance_lines(unreadable, "main", completed=True)
 
 
-def synthetic_third_intervals(stage, status):
+def synthetic_third_practice_tables(stage, status):
     if stage != "prac3" or status != "completed":
-        return []
-    return [
-        dict(阶段="prac3", 区段=number, 区段状态="completed")
-        for number in range(1, CFG["N_PRAC3"] + 1)
-    ]
+        return {"intervals.csv": [], "probes.csv": []}
+    return {
+        "intervals.csv": [
+            dict(阶段="prac3", 区段=number, 区段状态="completed")
+            for number in range(1, CFG["N_PRAC3"] + 1)
+        ],
+        "probes.csv": [
+            dict(阶段="prac3", 区段=interval, 插入位置=interval, 探针类型=kind)
+            for interval, kind in CFG["PRAC_PROBES"]
+        ],
+    }
 
 
 def verify_formal_archive_warnings(root):
@@ -931,11 +937,14 @@ def verify_formal_archive_warnings(root):
             and status == "completed",
             "正式任务已确认": stage == "main" and confirmed,
             "正式调度": {"来源序列": sequence},
-            "运行参数": {"N_PRAC3": CFG["N_PRAC3"]},
+            "运行参数": {
+                "N_PRAC3": CFG["N_PRAC3"],
+                "PRAC_PROBES": CFG["PRAC_PROBES"],
+            },
             archive.SESSION_OWNER_FIELD: archive.session_owner_tag(owner, path.name),
         }
         saved_tables = dict(tables)
-        saved_tables["intervals.csv"] = synthetic_third_intervals(stage, status)
+        saved_tables.update(synthetic_third_practice_tables(stage, status))
         write_snapshot(path, saved_tables.items(), meta)
         return path, meta
 
@@ -1043,7 +1052,7 @@ def verify_formal_archive_warnings(root):
     (incomplete / "meta.json").write_text("{", encoding="utf-8")
     complete, complete_meta = record(11, "prac3")
     complete_tables = dict(tables)
-    complete_tables["intervals.csv"] = synthetic_third_intervals("prac3", "completed")
+    complete_tables.update(synthetic_third_practice_tables("prac3", "completed"))
     write_snapshot(complete, complete_tables.items(), complete_meta)
     (complete / "meta.json").write_text("{", encoding="utf-8")
     previous_complete = archive.describe_session(complete, code, "formal")
@@ -1191,7 +1200,7 @@ def verify_studio_dialogs(root, first_code):
         path.mkdir(parents=True)
         saved_tables = {name: [] for name in TABLE_FIELDS}
         saved_tables["trials.csv"] = trials
-        saved_tables["intervals.csv"] = synthetic_third_intervals(stage, status)
+        saved_tables.update(synthetic_third_practice_tables(stage, status))
         write_snapshot(
             path,
             saved_tables.items(),
@@ -1209,7 +1218,10 @@ def verify_studio_dialogs(root, first_code):
                 or stage == "prac3"
                 and status == "completed",
                 "正式任务已确认": confirmed,
-                "运行参数": {"N_PRAC3": CFG["N_PRAC3"]},
+                "运行参数": {
+                    "N_PRAC3": CFG["N_PRAC3"],
+                    "PRAC_PROBES": CFG["PRAC_PROBES"],
+                },
                 "正式调度": {
                     "来源序列": "B" if archive.performance_first(code) else "A"
                 },

@@ -246,9 +246,10 @@ class StroopEfficacyExp:
             "",
             font=f,
             color=(1, 1, 1),
-            height=0.048,
-            wrapWidth=0.95,
-            pos=(0, 0.26),
+            height=0.043,
+            wrapWidth=1.18,
+            alignText="center",
+            pos=(0, 0.22),
         )
         self.probe_line = visual.Line(
             self.win,
@@ -278,7 +279,7 @@ class StroopEfficacyExp:
         )
         self.probe_hint = visual.TextStim(
             self.win,
-            "拖动滑块（或按 ← → 键）到你的答案位置，然后按 空格 确认",
+            "拖动滑块或按左右方向键调整位置，再按空格确认。",
             font=f,
             color=(0.8, 0.8, 0.8),
             height=0.032,
@@ -874,15 +875,12 @@ class StroopEfficacyExp:
 
         return ok
 
-    def _show_practice_instructions(
-        self, stage, title, body, *, show_legend=False, pos=(0, 0.30)
-    ):
-        # 中文没有空格，PsychoPy 不会自动折行，长句必须显式换行才能留在屏内。
+    def _show_practice_instructions(self, stage, title, body, *, show_legend=False):
         number = PRACTICE_STAGES.index(stage) + 1
         text = f"练习 {number} / {len(PRACTICE_STAGES)}：{title}\n\n{body}"
         if show_legend:
             self.wait_space(
-                text, height=0.036, pos=pos, draw_extra=self._draw_feedback_legend
+                text, height=0.036, pos=(0, 0.22), draw_extra=self._draw_feedback_legend
             )
         else:
             self.wait_space(f"{text}\n\n按空格开始。", height=0.038)
@@ -914,42 +912,52 @@ class StroopEfficacyExp:
             self._practice_trial(ink, word, phase="prac2")
 
     def _draw_feedback_legend(self):
-        # 图例放在屏幕下半，给上方较长的指导语留出空间。
-        for source, label, x in (
-            ("performance", "按表现计分", -0.24),
-            ("random", "随机计分", 0.24),
+        points = self.settings["POINT_PER_CORRECT"]
+        for source, label, detail, x in (
+            ("performance", "按表现计分", f"每答对一题得 {points} 分", -0.28),
+            ("random", "随机计分", "系统抽分，与本段作答无关", 0.28),
         ):
-            self.feedback_icons.draw(source, center=(x, -0.45))
+            self.feedback_icons.draw(source, center=(x, -0.045))
             visual.TextStim(
                 self.win,
                 label,
                 font=self.settings["FONT"],
                 height=0.036,
-                pos=(x, -0.549),
+                pos=(x, -0.15),
+            ).draw()
+            visual.TextStim(
+                self.win,
+                detail,
+                font=self.settings["FONT"],
+                height=0.031,
+                pos=(x, -0.22),
             ).draw()
         visual.TextStim(
             self.win,
-            "按空格开始。",
+            "按空格继续。",
             font=self.settings["FONT"],
             height=0.036,
-            pos=(0, -0.66),
+            pos=(0, -0.35),
         ).draw()
 
     def practice_free_window(self):
         self._show_practice_instructions(
             "prac3",
-            "在一个区段内连续作答",
-            "在每段规定的时间内，每答完一题就可以继续做下一题。\n"
-            "每段结束时会显示本段得分，图标告诉你分数是怎么来的。\n\n"
-            "按表现计分时，每答对一题得 %d 分。\n"
-            "随机计分时，这一段答对多少题不会改变它的得分。\n\n"
-            "有的区段看完得分反馈后会出现一道滑块题。\n"
-            "题目可能问你的得分在多大程度上取决于自己的表现，\n"
-            "也可能问你目前获得积分的频率有多高。\n"
-            "请按当下的判断，用鼠标拖动滑块或按左右方向键调整位置，\n"
-            "再按空格确认。" % self.settings["POINT_PER_CORRECT"],
+            "连续作答",
+            "在每段规定的时间内，答完一题就继续做下一题。\n"
+            "每段结束时会显示本段得分和计分来源图标。",
             show_legend=True,
-            pos=(0, 0.30),
+        )
+        self.wait_space(
+            "滑块题\n\n"
+            "有些区段看完得分反馈后，会出现一道滑块题。\n"
+            "有时问你的得分在多大程度上取决于自己的表现，\n"
+            "有时问你目前获得积分的频率有多高。\n"
+            "得 0 分表示这一段没有获得积分。\n\n"
+            "请按当下的判断拖动滑块，或用左右方向键调整。\n"
+            "移动后按空格确认。\n\n"
+            "按空格开始练习。",
+            height=0.036,
         )
         probes = dict(practice_probes(self.settings))
         history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])

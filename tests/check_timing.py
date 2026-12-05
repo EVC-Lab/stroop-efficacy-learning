@@ -301,15 +301,18 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 (after, kind) for after, kind, phase in probe_events if phase == "prac3"
             ]
             assert practice_events == [(1, "efficacy"), (3, "reward")]
-            instruction = screens[0]
-            assert "滑块" in instruction and "取决于自己的表现" in instruction
-            assert "得分会有多高" not in instruction
-            assert "获得积分的频率有多高" in instruction
+            scoring, slider = screens
+            assert "连续作答" in scoring and "计分来源图标" in scoring
+            assert "滑块题" in slider and "取决于自己的表现" in slider
+            assert "获得积分的频率有多高" in slider
+            assert "得 0 分" in slider and "按空格开始练习" in slider
             # 中文没有空格，PsychoPy 不会自动折行，单行过长会顶出屏幕。
-            assert max(len(line) for line in instruction.splitlines()) <= 30
+            assert all(
+                len(line) <= 30 for page in screens for line in page.splitlines()
+            )
 
             exp.run_main()
-            assert max(len(line) for line in screens[1].splitlines()) <= 30
+            assert max(len(line) for line in screens[2].splitlines()) <= 30
             main_events = [
                 (after, kind) for after, kind, phase in probe_events if phase == "main"
             ]

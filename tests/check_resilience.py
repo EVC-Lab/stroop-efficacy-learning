@@ -424,7 +424,10 @@ class ResilienceTests(unittest.TestCase):
         )
 
     def test_third_practice_rejects_invalid_interval_records(self):
-        meta = {"运行参数": {"N_PRAC3": 2}, "第三轮练习完成": False}
+        meta = {
+            "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]]},
+            "第三轮练习完成": False,
+        }
         header = "阶段,区段,区段状态\n"
         valid = (header + "prac3,1,completed\nprac3,2,interrupted\n").encode("utf-8")
         no_probes = b""
@@ -435,7 +438,6 @@ class ResilienceTests(unittest.TestCase):
             "prac3,2,completed\n",
             "prac1,1,completed\n",
             "prac3,1,invalid\n",
-            "prac3,1,completed\nprac3,2,completed\n",
             "prac3,1,completed\nprac3,2,completed\nprac3,3,completed\n",
         ):
             with self.subTest(rows=rows):
@@ -455,8 +457,8 @@ class ResilienceTests(unittest.TestCase):
         self.assertEqual(
             design.practice_probes(settings), ((2, "efficacy"), (4, "reward"))
         )
-        # 没有这项参数的旧存档不要求练习滑块。
-        self.assertEqual(design.practice_probes({"N_PRAC3": 4}), ())
+        with self.assertRaises(ValueError):
+            design.practice_probes({"N_PRAC3": 4})
         for plan in (
             ((4, "efficacy"), (2, "reward")),  # 区段顺序与计划不符
             ((2, "reward"), (4, "efficacy")),  # 题型顺序反了
@@ -471,8 +473,6 @@ class ResilienceTests(unittest.TestCase):
             with self.subTest(plan=plan):
                 with self.assertRaises(ValueError):
                     design.practice_probes({"N_PRAC3": 4, "PRAC_PROBES": plan})
-        # 参数存在但整体格式不对时同样报错，不能当成没有练习滑块的旧存档。
-        # 显式 null 也算格式错误，只有键缺失才兼容旧存档。
         for plan in ("efficacy", {"a": 1}, 2, None):
             with self.subTest(plan=plan):
                 with self.assertRaises(ValueError):

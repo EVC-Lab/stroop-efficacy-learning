@@ -325,7 +325,7 @@ def verify_export(tmpdir):
         assert float(probe["评价值"]) != int(probe["滑块起点"])
 
 
-def verify_third_practice(tmpdir):
+def verify_third_practice(tmpdir, *, interrupt_at=None):
     """第三轮练习须完成四段和两道滑块，才在存档里记为完成。"""
     clock = VirtualClock()
     visual, window = virtual_display(clock)
@@ -347,13 +347,15 @@ def verify_third_practice(tmpdir):
         )
         mouse = SimpleNamespace(getPressed=lambda: [False])
         mocks.enter_context(patch.object(task, "MouseClass", return_value=mouse))
-        # 第一道滑块固定从上界 100 起，覆盖「右移无效仍须完成确认」的路径；
-        # 第二道沿用会话随机流。
+        # 第一道滑块从上界 100 起，必须向左移动；第二道沿用会话随机流。
         forced_starts = [
             100,
             random.Random(f"{exp.session_id}:probe-start").randrange(101),
         ]
         starts = iter(forced_starts)
+        planned_intervals = (interval for interval, _ in CFG["PRAC_PROBES"])
+        moves = ("left" if start == 100 else "right" for start in forced_starts)
+        probe_inputs = zip(planned_intervals, moves, strict=True)
         mocks.enter_context(
             patch.object(
                 exp,
@@ -361,11 +363,11 @@ def verify_third_practice(tmpdir):
                 SimpleNamespace(randrange=lambda _n: next(starts)),
             )
         )
-        mocks.enter_context(patch.object(exp, "_show_practice_instructions"))
+        mocks.enter_context(patch.object(exp, "wait_space"))
         original_clear = exp._clear_response_buffer
 
         def armed_clear():
-            # 每次进入滑块先清空缓冲，随后在首个翻屏排队“右移并确认”。
+            # 滑块首帧后再模拟移动和确认。
             original_clear()
             armed.append(True)
 
@@ -387,29 +389,44 @@ def verify_third_practice(tmpdir):
             timestamp = clock.flip()
             if armed:
                 armed.clear()
-                # 起点在上界时右移无效，而 run_probe 只在位置变化后才接受确认，
-                # 所以按滑块当前位置选方向，免得起点为 100 时一直等不到确认。
-                at_upper_bound = exp.probe_mark.pos[0] >= 0.30 - 1e-6
-                keyboard.queue("left" if at_upper_bound else "right", timestamp + 0.01)
-                keyboard.queue("space", timestamp + 0.03)
+                interval, move = next(probe_inputs)
+                if interval == interrupt_at:
+                    keyboard.queue("escape", timestamp + 0.01)
+                else:
+                    keyboard.queue(move, timestamp + 0.01)
+                    keyboard.queue("space", timestamp + 0.03)
             return timestamp
 
         mocks.enter_context(patch.object(window, "flip", flip))
-        exp.practice_free_window()
-        exp.finish("completed")
+        try:
+            exp.practice_free_window()
+        except task.SessionInterrupted:
+            assert interrupt_at is not None
+        else:
+            assert interrupt_at is None
+            exp.finish("completed")
 
+        completed = interrupt_at is None
+        expected_intervals = CFG["N_PRAC3"] if completed else interrupt_at
+        expected_probes = [
+            ("prac3", str(interval), str(interval), kind)
+            for interval, kind in ((2, "efficacy"), (4, "reward"))
+            if completed or interval < interrupt_at
+        ]
         meta, tables = read_snapshot(exp.outdir)
         check_joins(meta, tables, expected_starts=forced_starts)
-        assert meta["采集阶段"] == "prac3" and meta["会话状态"] == "completed"
-        assert meta["第三轮练习完成"] is True
-        assert len(tables["intervals.csv"]) == CFG["N_PRAC3"]
+        assert meta["采集阶段"] == "prac3"
+        assert meta["会话状态"] == ("completed" if completed else "interrupted")
+        assert meta["第三轮练习完成"] is completed
+        assert len(tables["intervals.csv"]) == expected_intervals
         assert [
             (row["阶段"], row["区段"], row["插入位置"], row["探针类型"])
             for row in tables["probes.csv"]
-        ] == [("prac3", "2", "2", "efficacy"), ("prac3", "4", "4", "reward")]
-        first_probe = tables["probes.csv"][0]
-        assert int(first_probe["滑块起点"]) == 100
-        assert float(first_probe["评价值"]) != 100
+        ] == expected_probes
+        if expected_probes:
+            first_probe = tables["probes.csv"][0]
+            assert int(first_probe["滑块起点"]) == 100
+            assert float(first_probe["评价值"]) != 100
 
         (exp.outdir.parent / f".registration-owner-{owner}").write_text(
             "", encoding="utf-8"
@@ -417,8 +434,8 @@ def verify_third_practice(tmpdir):
         entry = archive.describe_session(
             exp.outdir, "QA-EXPORT-03", "formal", registered_owner=owner
         )
-        assert entry.snapshot == "current" and entry.third_completed
-        assert entry.completed == CFG["N_PRAC3"]
+        assert entry.snapshot == "current" and entry.third_completed is completed
+        assert entry.completed == expected_intervals
 
 
 def verify_snapshot_retries(directory):
@@ -474,6 +491,11 @@ if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         verify_export(Path(directory))
         verify_third_practice(Path(directory) / "third-practice")
+        for interval, _ in CFG["PRAC_PROBES"]:
+            verify_third_practice(
+                Path(directory) / f"interrupt-practice-{interval}",
+                interrupt_at=interval,
+            )
         verify_snapshot_retries(Path(directory) / "snapshot-retries")
     print(
         "Behavior exports passed: reruns, joins, third-practice probes, missing responses,"

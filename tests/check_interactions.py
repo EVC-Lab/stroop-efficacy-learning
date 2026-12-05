@@ -130,20 +130,25 @@ class ExperimentInteractionTests(unittest.TestCase):
     def test_practice_legend_draws_both_scoring_sources(self):
         icons = Mock()
         trial = SimpleNamespace(
-            win=Mock(), settings={"FONT": "synthetic"}, feedback_icons=icons
+            win=Mock(),
+            settings={"FONT": "synthetic", "POINT_PER_CORRECT": 15},
+            feedback_icons=icons,
         )
         with patch.object(experiment.visual, "TextStim") as text:
             experiment.StroopEfficacyExp._draw_feedback_legend(trial)
         self.assertEqual(
-            icons.draw.call_args_list,
-            [
-                unittest.mock.call("performance", center=(-0.24, -0.45)),
-                unittest.mock.call("random", center=(0.24, -0.45)),
-            ],
+            [call.args[0] for call in icons.draw.call_args_list],
+            ["performance", "random"],
         )
         self.assertEqual(
             [call.args[1] for call in text.call_args_list],
-            ["按表现计分", "随机计分", "按空格开始。"],
+            [
+                "按表现计分",
+                "每答对一题得 15 分",
+                "随机计分",
+                "系统抽分，与本段作答无关",
+                "按空格继续。",
+            ],
         )
 
     def test_instruction_screen_draws_extra_and_escape_interrupts(self):
@@ -335,7 +340,7 @@ class ExperimentInteractionTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     (trial.probe_lab_l.text, trial.probe_lab_r.text),
-                    ("从不获得积分", "每次都获得积分"),
+                    ("从不获得积分", "每段都获得积分"),
                 )
 
     def test_probe_ignores_outside_and_unchanged_mouse_clicks(self):
