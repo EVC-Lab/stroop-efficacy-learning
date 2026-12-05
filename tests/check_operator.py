@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from shutil import copytree
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -91,7 +92,7 @@ def verify_archive(root):
     def measure_frame_rate(*, infoMsg):
         assert infoMsg == ""
         splash = startup_messages[-1]
-        assert splash.text == "正在测量显示器刷新率，请稍候"
+        assert splash.text == "正在测量屏幕刷新率，请稍候。"
         assert splash.font == CFG["FONT"] and splash.autoDraw
         return 1 / clock.frame_period
 
@@ -136,8 +137,9 @@ def verify_archive(root):
         exp.abort()
 
     def fail_on_end(_exp, message, **_kwargs):
-        if message.startswith("实验结束"):
+        if message.endswith("按空格退出。"):
             raise RuntimeError("final screen failure")
+        return "space"
 
     def fail_in_interval(exp, phase):
         exp.save()
@@ -184,7 +186,7 @@ def verify_archive(root):
                 assert not quick_session.finished_at
             else:
                 raise AssertionError("Terminal save interrupt was swallowed")
-        with patch.object(task.StroopEfficacyExp, "wait_space", return_value=None):
+        with patch.object(task.StroopEfficacyExp, "wait_space", return_value="space"):
             result = launcher.run_registered(INFO, "quick", root, keyboard)
             assert result.status == "completed" and result.path
         with patch.object(task.StroopEfficacyExp, "wait_space", interrupted):
@@ -316,16 +318,18 @@ def verify_formal_protocol(root, keyboard):
 
     def wait_space(exp, text, **kwargs):
         nonlocal practice_three_screens
-        if text.startswith("练习 3"):
+        if text.startswith("请在每个区段的规定时间内连续作答。"):
             practice_three_screens += 1
             if interrupt_at == "third_intro":
                 exp.abort()
-        if interrupt_at == "bad_final_snapshot" and text.startswith("实验结束"):
+        if interrupt_at == "bad_final_snapshot" and text.endswith("按空格退出。"):
             (exp.outdir / "meta.json").write_text("{", encoding="utf-8")
             raise RuntimeError("QA end screen failure with invalid completed snapshot")
-        if interrupt_at == "mapping" and text.startswith("练习 1"):
+        if interrupt_at == "mapping" and text.startswith("看到屏幕中央的色块后"):
             exp.abort()
-        if interrupt_at == "confirmation" and text.startswith("正式任务开始"):
+        if interrupt_at == "confirmation" and text.startswith(
+            "请按字的颜色选键，尽量又快又准。"
+        ):
             assert kwargs.get("keys", ("space",)) == ("space",)
             assert "练习" not in text
             exp.abort()
@@ -899,13 +903,19 @@ def verify_snapshot_states(root):
     assert not performance_lines(unreadable, "main", completed=True)
 
 
-def synthetic_third_intervals(stage, status):
+def synthetic_third_practice_tables(stage, status):
     if stage != "prac3" or status != "completed":
-        return []
-    return [
-        dict(阶段="prac3", 区段=number, 区段状态="completed")
-        for number in range(1, CFG["N_PRAC3"] + 1)
-    ]
+        return {"intervals.csv": [], "probes.csv": []}
+    return {
+        "intervals.csv": [
+            dict(阶段="prac3", 区段=number, 区段状态="completed")
+            for number in range(1, CFG["N_PRAC3"] + 1)
+        ],
+        "probes.csv": [
+            dict(阶段="prac3", 区段=interval, 插入位置=interval, 探针类型=kind)
+            for interval, kind in CFG["PRAC_PROBES"]
+        ],
+    }
 
 
 def verify_formal_archive_warnings(root):
@@ -931,11 +941,14 @@ def verify_formal_archive_warnings(root):
             and status == "completed",
             "正式任务已确认": stage == "main" and confirmed,
             "正式调度": {"来源序列": sequence},
-            "运行参数": {"N_PRAC3": CFG["N_PRAC3"]},
+            "运行参数": {
+                "N_PRAC3": CFG["N_PRAC3"],
+                "PRAC_PROBES": CFG["PRAC_PROBES"],
+            },
             archive.SESSION_OWNER_FIELD: archive.session_owner_tag(owner, path.name),
         }
         saved_tables = dict(tables)
-        saved_tables["intervals.csv"] = synthetic_third_intervals(stage, status)
+        saved_tables.update(synthetic_third_practice_tables(stage, status))
         write_snapshot(path, saved_tables.items(), meta)
         return path, meta
 
@@ -1043,7 +1056,7 @@ def verify_formal_archive_warnings(root):
     (incomplete / "meta.json").write_text("{", encoding="utf-8")
     complete, complete_meta = record(11, "prac3")
     complete_tables = dict(tables)
-    complete_tables["intervals.csv"] = synthetic_third_intervals("prac3", "completed")
+    complete_tables.update(synthetic_third_practice_tables("prac3", "completed"))
     write_snapshot(complete, complete_tables.items(), complete_meta)
     (complete / "meta.json").write_text("{", encoding="utf-8")
     previous_complete = archive.describe_session(complete, code, "formal")
@@ -1191,7 +1204,7 @@ def verify_studio_dialogs(root, first_code):
         path.mkdir(parents=True)
         saved_tables = {name: [] for name in TABLE_FIELDS}
         saved_tables["trials.csv"] = trials
-        saved_tables["intervals.csv"] = synthetic_third_intervals(stage, status)
+        saved_tables.update(synthetic_third_practice_tables(stage, status))
         write_snapshot(
             path,
             saved_tables.items(),
@@ -1209,7 +1222,10 @@ def verify_studio_dialogs(root, first_code):
                 or stage == "prac3"
                 and status == "completed",
                 "正式任务已确认": confirmed,
-                "运行参数": {"N_PRAC3": CFG["N_PRAC3"]},
+                "运行参数": {
+                    "N_PRAC3": CFG["N_PRAC3"],
+                    "PRAC_PROBES": CFG["PRAC_PROBES"],
+                },
                 "正式调度": {
                     "来源序列": "B" if archive.performance_first(code) else "A"
                 },
@@ -1225,13 +1241,14 @@ def verify_studio_dialogs(root, first_code):
 
     def start_session(info, mode, **kwargs):
         if mode == "quick":
-            assert not kwargs
+            quick_archive = kwargs["archive_root"]
+            assert quick_archive.parent == root / "temp"
             launches.append((info, mode))
             status = next(cases)
             if status == "startup_failed":
                 return launcher.SessionResult(status, detail="PTB unavailable")
             code = info["被试编号"]
-            path = root / "quick" / code / archive.new_session_id()
+            path = quick_archive / "quick" / code / archive.new_session_id()
             path.mkdir(parents=True)
             write_snapshot(
                 path,
@@ -1335,7 +1352,7 @@ def verify_studio_dialogs(root, first_code):
                     widget.findChild(QtWidgets.QTabBar, "collection_mode_tabs") is None
                 )
                 quick_start = button(widget, "启动快跑")
-                result = widget.findChild(QtWidgets.QLabel, "session_result")
+                result = widget.findChild(QtWidgets.QTextEdit, "session_result")
                 if action in {
                     "new_registration",
                     "registration_created",
@@ -1406,8 +1423,8 @@ def verify_studio_dialogs(root, first_code):
                             for record in updated_records
                         )
                         assert widget.findChild(
-                            QtWidgets.QLabel, "archive_path"
-                        ).text() == str(root)
+                            QtWidgets.QTextEdit, "archive_path"
+                        ).toPlainText() == str(root)
                         toggle = widget.findChild(
                             QtWidgets.QToolButton, "development_toggle"
                         )
@@ -1473,9 +1490,9 @@ def verify_studio_dialogs(root, first_code):
                         assert "颜色与按键 · 已完成 1 次" in progress_text()
                         assert (
                             "颜色与按键  正确率 50.0%（2/4） · 错答 1 · 超时未答 1"
-                            " · 正确反应时中位数 400 ms" in result.text()
+                            " · 正确反应时中位数 400 ms" in result.toPlainText()
                         )
-                        assert "完整区段数" not in result.text()
+                        assert "完整区段数" not in result.toPlainText()
                         assert (
                             not formal_start.isEnabled() and not plan_choice.isVisible()
                         )
@@ -1490,15 +1507,19 @@ def verify_studio_dialogs(root, first_code):
                     elif action == "formal_third_interrupted":
                         assert not formal_start.isEnabled()
                         assert "连续作答与来源反馈 · 有未完成记录" in progress_text()
-                        assert "连续作答与来源反馈  暂无可评估作答" in result.text()
+                        assert (
+                            "连续作答与来源反馈  暂无可评估作答" in result.toPlainText()
+                        )
                         action = "练习"
                     elif action == "formal_third_complete":
                         assert formal_start.isEnabled()
                         assert "连续作答与来源反馈 · 已完成" in progress_text()
-                        assert "连续作答与来源反馈  正确率 50.0%" in result.text()
+                        assert (
+                            "连续作答与来源反馈  正确率 50.0%" in result.toPlainText()
+                        )
                         action = "练习"
                     elif action == "formal_ready":
-                        assert "已中断" in result.text()
+                        assert "已中断" in result.toPlainText()
                         assert "连续作答与来源反馈 · 已完成" in progress_text()
                         assert formal_start.isEnabled()
                         action = "开始任务"
@@ -1597,8 +1618,28 @@ def verify_studio_dialogs(root, first_code):
                         assert practice_check.isEnabled() and not task_check.isEnabled()
                         action = "练习检测"
                     elif action == "rehearsal_resume":
-                        assert "内部演练 · 已完成" in result.text()
+                        assert "内部演练 · 已完成" in result.toPlainText()
                         assert "颜色与按键 · 已完成 1 次" in progress.text()
+                        area = widget.work_area()
+                        area.setHeight(350)
+                        folder = button(widget, "打开场次目录")
+                        scroller = widget.findChild(QtWidgets.QScrollArea)
+                        with patch.object(widget, "work_area", return_value=area):
+                            widget.fit_content()
+                            app.processEvents()
+                            assert area.contains(widget.frameGeometry())
+                            assert scroller.verticalScrollBar().maximum() > 0
+                            assert scroller.horizontalScrollBar().maximum() == 0
+                            scroller.ensureWidgetVisible(folder)
+                            viewport = scroller.viewport()
+                            assert viewport.rect().contains(
+                                QtCore.QRect(
+                                    folder.mapTo(viewport, QtCore.QPoint()),
+                                    folder.size(),
+                                )
+                            )
+                        widget.fit_content()
+                        app.processEvents()
                         button(controls, "新建演练").click()
                         assert records.currentData() != rehearsal_code
                         assert "颜色与按键 · 尚未完成" in progress.text()
@@ -1624,7 +1665,7 @@ def verify_studio_dialogs(root, first_code):
                         assert task_check.isEnabled()
                         action = "任务检测"
                     else:
-                        assert "内部演练 · 已中断" in result.text()
+                        assert "内部演练 · 已中断" in result.toPlainText()
                         disclosure.click()
                         assert not controls.isVisible()
                         action = "查找场次"
@@ -1643,17 +1684,22 @@ def verify_studio_dialogs(root, first_code):
                     action = "设备检查"
                 elif action == "history":
                     path = widget.findChild(
-                        QtWidgets.QLabel, "development_archive_path"
+                        QtWidgets.QTextEdit, "development_archive_path"
                     )
-                    assert path.text() == str(root / "quick")
+                    quick_root = Path(path.toPlainText())
+                    assert (
+                        quick_root.name == "quick"
+                        and quick_root.parent.parent == root / "temp"
+                    )
+                    copytree(root / "quick" / CODE, quick_root / CODE)
                     action = "查找场次"
                 elif action == "quick_cancel":
                     assert field.text() == first_code
                     action = "启动快跑"
                 elif action == "failed":
                     assert (
-                        "启动失败" in result.text()
-                        and "PTB unavailable" in result.text()
+                        "启动失败" in result.toPlainText()
+                        and "PTB unavailable" in result.toPlainText()
                     )
                     assert field.text() == first_code
                     select_registered_code(widget, formal_code)
@@ -1663,18 +1709,21 @@ def verify_studio_dialogs(root, first_code):
                     direction.setCurrentIndex(direction.findData("正向"))
                     action = "启动快跑"
                 elif action == "interrupted":
-                    assert "已中断" in result.text() and field.text() == formal_code
-                    assert "当前快照已校验" in result.text()
+                    assert (
+                        "已中断" in result.toPlainText() and field.text() == formal_code
+                    )
+                    assert "当前快照已校验" in result.toPlainText()
                     action = "启动快跑"
                 elif action in {"next", "close"}:
                     assert (
-                        "已完成" in result.text() and "当前快照已校验" in result.text()
+                        "已完成" in result.toPlainText()
+                        and "当前快照已校验" in result.toPlainText()
                     )
                     assert (
-                        "完整区段数  12" in result.text()
+                        "完整区段数  12" in result.toPlainText()
                         and field.text() == formal_code
                     )
-                    assert str(quick_paths[-1]) in result.text()
+                    assert str(quick_paths[-1]) in result.toPlainText()
                     direction = widget.findChild(
                         QtWidgets.QComboBox, "sequence_assignment"
                     )
@@ -1867,7 +1916,12 @@ def verify_studio_dialogs(root, first_code):
                     "B" if archive.performance_first(quick_code, direction) else "A"
                 )
                 assert f"效能序列 {sequence}" in widget.text()
-                assert str(root / "quick" / quick_code) in widget.informativeText()
+                temporary_path = panel.findChild(
+                    QtWidgets.QTextEdit, "development_archive_path"
+                )
+                assert str(Path(temporary_path.toPlainText()) / quick_code) in (
+                    widget.informativeText()
+                )
                 assert "快跑" in widget.text()
                 assert "12 个区段，仅供检查流程" in widget.informativeText()
             pending = next(actions, None)
@@ -1892,6 +1946,7 @@ def verify_studio_dialogs(root, first_code):
     QtCore.QTimer.singleShot(40, tick)
     with (
         patch.object(operator_ui, "open_folder") as open_folder,
+        patch.object(operator_ui, "gettempdir", return_value=str(root / "temp")),
         patch.object(launcher, "check_devices", return_value="设备检查通过。") as check,
     ):
         operator_ui.run_operator_panel(
@@ -1902,7 +1957,7 @@ def verify_studio_dialogs(root, first_code):
             raise errors[0]
         assert pending is None
         assert len(quick_confirmations) == len(set(quick_confirmations)) == 5
-        assert not (root / "quick" / quick_confirmations[0]).exists()
+        assert not (quick_paths[0].parents[1] / quick_confirmations[0]).exists()
         assert launches == [
             ({"被试编号": code, "漂移方向": direction}, "quick")
             for code, direction in zip(
