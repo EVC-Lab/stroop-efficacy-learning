@@ -24,7 +24,7 @@ from check_timing import (
     task,
 )
 from run import ENTRYPOINT
-from stroop_efficacy import session_data
+from stroop_efficacy import archive, session_data
 from stroop_efficacy.archive import SESSION_OWNER_FIELD
 from stroop_efficacy.design import CFG
 from stroop_efficacy.formal_progress import FormalRun
@@ -87,8 +87,8 @@ def check_joins(meta, tables):
     assert meta["参数SHA256"] == session_data.parameter_hash(meta["运行参数"])
 
 
-def verify_export(tmpdir):
-    clock = VirtualClock()
+def virtual_display(clock):
+    """Return a window namespace and the visual module that builds it."""
     window = SimpleNamespace(
         flip=clock.flip,
         monitorFramePeriod=clock.frame_period,
@@ -103,6 +103,12 @@ def verify_export(tmpdir):
         Line=VirtualStim,
         Circle=VirtualStim,
     )
+    return visual, window
+
+
+def verify_export(tmpdir):
+    clock = VirtualClock()
+    visual, window = virtual_display(clock)
     keyboard = ScriptedKeyboard(clock.getTime)
     info = {"被试编号": "QA-EXPORT-01", "姓名": "合成"}
     with ExitStack() as mocks:
@@ -313,6 +319,82 @@ def verify_export(tmpdir):
         assert float(probe["评价值"]) != int(probe["滑块起点"])
 
 
+def verify_third_practice(tmpdir):
+    """第三轮练习须完成四段和两道滑块，才在存档里记为完成。"""
+    clock = VirtualClock()
+    visual, window = virtual_display(clock)
+    keyboard = ScriptedKeyboard(clock.getTime)
+    info = {"被试编号": "QA-EXPORT-03", "姓名": "合成"}
+    color_keys = {CFG["COLOR_RGB"][ink]: key for ink, key in CFG["KEYS"].items()}
+    with ExitStack() as mocks:
+        mocks.enter_context(patch.object(task, "visual", visual))
+        mocks.enter_context(patch.object(task.psylog, "defaultClock", clock))
+        mocks.enter_context(patch.object(task.core, "wait", clock.wait))
+        owner = SYNTHETIC_ARCHIVE_OWNER
+        exp = task.StroopEfficacyExp(
+            info,
+            keyboard=keyboard,
+            entrypoint=ENTRYPOINT,
+            mode="formal",
+            archive_root=tmpdir / "data",
+            formal_run=FormalRun(1, "prac3", archive_owner=owner),
+        )
+        mouse = SimpleNamespace(getPressed=lambda: [False])
+        mocks.enter_context(patch.object(task, "MouseClass", return_value=mouse))
+        mocks.enter_context(patch.object(exp, "_show_practice_instructions"))
+        original_clear = exp._clear_response_buffer
+
+        def armed_clear():
+            # 每次进入滑块先清空缓冲，随后在首个翻屏排队“右移并确认”。
+            original_clear()
+            armed.append(True)
+
+        armed = []
+        mocks.enter_context(
+            patch.object(exp, "_clear_response_buffer", side_effect=armed_clear)
+        )
+
+        def respond(_keys, onset, _deadline):
+            press = onset + 0.3
+            clock.wait(press - clock.getTime())
+            return color_keys[tuple(exp.word.color)], press, None
+
+        mocks.enter_context(
+            patch.object(exp.timed_input, "wait_for_response", side_effect=respond)
+        )
+
+        def flip():
+            timestamp = clock.flip()
+            if armed:
+                armed.clear()
+                keyboard.queue("right", timestamp + 0.01)
+                keyboard.queue("space", timestamp + 0.03)
+            return timestamp
+
+        mocks.enter_context(patch.object(window, "flip", flip))
+        exp.practice_free_window()
+        exp.finish("completed")
+
+        meta, tables = read_snapshot(exp.outdir)
+        check_joins(meta, tables)
+        assert meta["采集阶段"] == "prac3" and meta["会话状态"] == "completed"
+        assert meta["第三轮练习完成"] is True
+        assert len(tables["intervals.csv"]) == CFG["N_PRAC3"]
+        assert [
+            (row["阶段"], row["区段"], row["插入位置"], row["探针类型"])
+            for row in tables["probes.csv"]
+        ] == [("prac3", "2", "2", "efficacy"), ("prac3", "4", "4", "reward")]
+
+        (exp.outdir.parent / f".registration-owner-{owner}").write_text(
+            "", encoding="utf-8"
+        )
+        entry = archive.describe_session(
+            exp.outdir, "QA-EXPORT-03", "formal", registered_owner=owner
+        )
+        assert entry.snapshot == "current" and entry.third_completed
+        assert entry.completed == CFG["N_PRAC3"]
+
+
 def verify_snapshot_retries(directory):
     directory.mkdir()
     tables = [(name, []) for name in session_data.TABLE_FIELDS]
@@ -365,7 +447,9 @@ if __name__ == "__main__":
         )
     with TemporaryDirectory() as directory:
         verify_export(Path(directory))
+        verify_third_practice(Path(directory) / "third-practice")
         verify_snapshot_retries(Path(directory) / "snapshot-retries")
     print(
-        "Behavior exports passed: reruns, joins, missing responses, interrupted publication, and bounded retries."
+        "Behavior exports passed: reruns, joins, third-practice probes, missing responses,"
+        " interrupted publication, and bounded retries."
     )

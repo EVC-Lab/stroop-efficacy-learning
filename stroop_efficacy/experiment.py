@@ -23,7 +23,13 @@ from .archive import (
     participant_code,
     performance_first,
 )
-from .design import YokeWindow, make_main_schedule, run_settings
+from .design import (
+    PROBE_QUESTIONS,
+    YokeWindow,
+    make_main_schedule,
+    practice_probes,
+    run_settings,
+)
 from .session_data import (
     EXPORT_VERSION,
     code_version,
@@ -411,6 +417,8 @@ class StroopEfficacyExp:
                     for row in self.rows_intervals
                 )
                 == self.settings["N_PRAC3"]
+                and sum(row["阶段"] == "prac3" for row in self.rows_probes)
+                == len(practice_probes(self.settings))
             )
             meta.update(
                 计划采集场次=self.formal_run.plan,
@@ -718,20 +726,18 @@ class StroopEfficacyExp:
         return row
 
     # ------------------------------------------------------------------ 主观探针
-    def run_probe(self, kind, after_interval):
+    def run_probe(self, kind, after_interval, *, phase="main"):
+        """呈现一道 0–100 滑块。练习与正式任务共用题干、端点和作答操作。"""
+        try:
+            q, lab_l, lab_r = PROBE_QUESTIONS[kind]
+        except KeyError:
+            raise ValueError("无法识别滑块类型。") from None
         interval_number = "" if after_interval is None else after_interval + 1
         block = (
             self.main_schedule.block_number(after_interval)
-            if after_interval is not None
+            if phase == "main" and after_interval is not None
             else ""
         )
-        if kind == "efficacy":
-            q = "你认为你当前的得分在多大程度上取决于你的表现？"
-            lab_l, lab_r = "完全不由表现决定", "完全由表现决定"
-        else:
-            q = "你预计接下来的区段得分会有多高？"
-            lab_l, lab_r = "很低", "很高"
-
         self.probe_q.text = q
         self.probe_lab_l.text = lab_l
         self.probe_lab_r.text = lab_r
@@ -787,7 +793,7 @@ class StroopEfficacyExp:
                 组别=self.group,
                 探针类型=kind,
                 会话编号=self.session_id,
-                阶段="main",
+                阶段=phase,
                 组块=block,
                 区段=interval_number,
                 探测编号=len(self.rows_probes) + 1,
@@ -868,12 +874,14 @@ class StroopEfficacyExp:
 
         return ok
 
-    def _show_practice_instructions(self, stage, title, body, *, show_legend=False):
+    def _show_practice_instructions(
+        self, stage, title, body, *, show_legend=False, pos=(0, 0.18)
+    ):
         number = PRACTICE_STAGES.index(stage) + 1
         text = f"练习 {number} / {len(PRACTICE_STAGES)}：{title}\n\n{body}"
         if show_legend:
             self.wait_space(
-                text, height=0.036, pos=(0, 0.18), draw_extra=self._draw_feedback_legend
+                text, height=0.036, pos=pos, draw_extra=self._draw_feedback_legend
             )
         else:
             self.wait_space(f"{text}\n\n按空格开始。", height=0.038)
@@ -932,10 +940,13 @@ class StroopEfficacyExp:
             "在每段规定的时间内，每答完一题就可以继续做下一题。\n"
             "每段结束时会显示本段得分，图标告诉你分数是怎么来的。\n\n"
             "按表现计分时，每答对一题得 %d 分。\n"
-            "随机计分时，这一段答对多少题不会改变它的得分。"
-            % self.settings["POINT_PER_CORRECT"],
+            "随机计分时，这一段答对多少题不会改变它的得分。\n\n"
+            "有的区段看完得分反馈后会出现一道滑块题。题目可能问你的得分在多大程度上取决于自己的表现，"
+            "也可能问你目前获得积分的频率有多高。请按当下的判断，用鼠标拖动滑块或按左右方向键调整位置，"
+            "再按空格确认。" % self.settings["POINT_PER_CORRECT"],
             show_legend=True,
         )
+        probes = dict(practice_probes(self.settings))
         history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])
         intervals = self.settings["N_PRAC3"]
         for i in range(intervals):
@@ -947,7 +958,9 @@ class StroopEfficacyExp:
                 phase="prac3",
                 practice_yoke=history,
             )
-            # 最后一个区段由调用方随完成状态一起保存。
+            if i + 1 in probes:
+                self.run_probe(probes[i + 1], after_interval=i, phase="prac3")
+            # 最后一个区段及其滑块由调用方随完成状态一起保存。
             if self.formal_run is not None and i + 1 < intervals:
                 self.save()
 

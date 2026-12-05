@@ -330,9 +330,12 @@ class ExperimentInteractionTests(unittest.TestCase):
                 self.assertEqual(trial.timed_input.poll_keys.call_count, 4)
                 self.assertEqual(trial.rows_probes[0]["滑块起点"], start)
                 self.assertEqual(trial.rows_probes[0]["评价值"], start)
-                self.assertEqual(trial.probe_q.text, "你预计接下来的区段得分会有多高？")
                 self.assertEqual(
-                    (trial.probe_lab_l.text, trial.probe_lab_r.text), ("很低", "很高")
+                    trial.probe_q.text, "你觉得自己目前获得积分的频率有多高？"
+                )
+                self.assertEqual(
+                    (trial.probe_lab_l.text, trial.probe_lab_r.text),
+                    ("从不获得积分", "每次都获得积分"),
                 )
 
     def test_probe_ignores_outside_and_unchanged_mouse_clicks(self):
@@ -347,13 +350,39 @@ class ExperimentInteractionTests(unittest.TestCase):
         self.assertEqual(mouse.getPos.call_count, 2)
         self.assertEqual(trial.rows_probes[0]["评价值"], 53.33)
 
+    def test_practice_probe_uses_shared_wording_and_own_stage(self):
+        mouse = SimpleNamespace(getPressed=lambda: [False])
+        trial, patches = self.probe([["right"], ["space"]], mouse)
+        with patches[0], patches[1], patches[2]:
+            experiment.StroopEfficacyExp.run_probe(trial, "efficacy", 3, phase="prac3")
+        row = trial.rows_probes[0]
+        self.assertEqual((row["阶段"], row["组块"], row["区段"]), ("prac3", "", 4))
+        question, left, right = design.PROBE_QUESTIONS["efficacy"]
+        self.assertEqual(trial.probe_q.text, question)
+        self.assertEqual(
+            (trial.probe_lab_l.text, trial.probe_lab_r.text), (left, right)
+        )
+        self.assertEqual(row["探针类型"], "efficacy")
+
+        unknown, patches = self.probe([["space"]], mouse)
+        with (
+            patches[0],
+            patches[1],
+            patches[2],
+            self.assertRaises(ValueError),
+        ):
+            experiment.StroopEfficacyExp.run_probe(unknown, "score", 0)
+        self.assertEqual(unknown.rows_probes, [])
+
     def test_probe_clamps_mouse_rating_and_allows_escape(self):
         mouse = SimpleNamespace(getPressed=lambda: [True], getPos=lambda: (1.0, -0.04))
         trial, patches = self.probe([["space"]], mouse)
         with patches[0], patches[1], patches[2]:
-            experiment.StroopEfficacyExp.run_probe(trial, "score", None)
+            experiment.StroopEfficacyExp.run_probe(trial, "reward", None)
         self.assertEqual(trial.rows_probes[0]["评价值"], 100)
         self.assertEqual(trial.rows_probes[0]["区段"], "")
+        self.assertEqual(trial.rows_probes[0]["阶段"], "main")
+        self.assertEqual(trial.rows_probes[0]["探针类型"], "reward")
 
         trial, patches = self.probe(
             [["escape"]], SimpleNamespace(getPressed=lambda: [False])

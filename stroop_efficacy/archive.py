@@ -9,6 +9,7 @@ from io import StringIO
 from pathlib import Path
 from uuid import uuid4
 
+from .design import practice_probes
 from .session_data import read_verified_snapshot
 from .session_summary import SessionSummary, summarize_session
 
@@ -160,7 +161,29 @@ def _valid_formal_lifecycle(meta):
     return status != "completed"
 
 
-def _third_practice_interval_count(meta, interval_data):
+def _third_practice_probe_count(meta, probe_data):
+    """核对第三轮练习的滑块记录，返回 (已确认条数, 计划条数)。
+
+    已确认的记录须是计划的前若干道，位置、顺序或类型不符时返回 None。
+    中途退出留下的前缀仍可核对，完成标记另由调用方判断。
+    """
+    settings = meta.get("运行参数")
+    try:
+        planned = practice_probes(settings if isinstance(settings, dict) else {})
+    except ValueError:
+        return None
+    found = []
+    with StringIO(probe_data.decode("utf-8-sig"), newline="") as stream:
+        for row in csv.DictReader(stream):
+            if row["阶段"] == "prac3":
+                found.append((row["区段"], row["插入位置"], row["探针类型"]))
+    expected = [(str(interval), str(interval), kind) for interval, kind in planned]
+    if found != expected[: len(found)]:
+        return None
+    return len(found), len(planned)
+
+
+def _third_practice_interval_count(meta, interval_data, probe_data):
     settings = meta.get("运行参数")
     expected = settings.get("N_PRAC3") if isinstance(settings, dict) else None
     if type(expected) is not int or expected < 1:
@@ -178,7 +201,11 @@ def _third_practice_interval_count(meta, interval_data):
                 return None
             completed += row["区段状态"] == "completed"
 
-    if meta["第三轮练习完成"] != (completed == expected):
+    probe_counts = _third_practice_probe_count(meta, probe_data)
+    if probe_counts is None:
+        return None
+    confirmed, planned = probe_counts
+    if meta["第三轮练习完成"] != (completed == expected and confirmed == planned):
         return None
     return completed
 
@@ -219,7 +246,7 @@ def describe_session(
             return False
         if meta["采集阶段"] == "prac3":
             practice_intervals = _third_practice_interval_count(
-                meta, files["intervals.csv"]
+                meta, files["intervals.csv"], files["probes.csv"]
             )
             return practice_intervals is not None
         return True

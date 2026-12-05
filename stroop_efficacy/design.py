@@ -15,6 +15,21 @@ from .study2_schedule import (
 )
 
 
+# 两类滑块的题干和端点。练习与正式任务共用这一份文本，改动只在此处发生。
+PROBE_QUESTIONS = {
+    "efficacy": (
+        "你认为你当前的得分在多大程度上取决于你的表现？",
+        "完全不由表现决定",
+        "完全由表现决定",
+    ),
+    "reward": (
+        "你觉得自己目前获得积分的频率有多高？",
+        "从不获得积分",
+        "每次都获得积分",
+    ),
+}
+
+
 def rgb255(r, g, b, alpha=None):
     """按 0–255 的直觉填色，内部换算成 PsychoPy 的 rgb（-1…1）。"""
 
@@ -67,6 +82,9 @@ CFG = {
     "N_PRAC3": 4,  # 自由作答窗口（体验“窗口结束才结算”）
     "PRAC_TIMEOUT": 2.0,  # 练习单试次的作答上限
     "PRAC_WINDOW": 2.0,  # 练习区段的窗口长度
+    # 第三轮练习的滑块题：#45 定在第 2、4 段反馈之后各一道，先效能后奖赏。
+    # 第 2 段之后参与者已见过两类来源反馈，再开始练滑块。
+    "PRAC_PROBES": ((2, "efficacy"), (4, "reward")),
 }
 
 
@@ -90,6 +108,41 @@ def run_settings(mode):
 # ==============================================================================
 #  二、纯逻辑函数（与界面无关，方便校验）
 # ==============================================================================
+def practice_probes(settings=CFG):
+    """返回第三轮练习各段反馈之后计划呈现的滑块，格式为 (区段号, 类型)。
+
+    存档的 ``运行参数`` 经 JSON 往返后是列表，所以同时接受 list 和 tuple。
+    读不到这项参数时返回空元组，用于核对未含练习滑块的旧存档。计划本身
+    须按区段顺序在练习范围内各含两类题一次，否则视为无法识别。
+    """
+    plan = settings.get("PRAC_PROBES")
+    if not isinstance(plan, (list, tuple)):
+        return ()
+    probes = []
+    for item in plan:
+        if (
+            not isinstance(item, (list, tuple))
+            or len(item) != 2
+            or type(item[0]) is not int
+            or item[1] not in PROBE_QUESTIONS
+        ):
+            raise ValueError("练习滑块的计划格式无法识别。")
+        probes.append((item[0], item[1]))
+
+    intervals = settings.get("N_PRAC3")
+    positions = [interval for interval, _ in probes]
+    if (
+        type(intervals) is not int
+        or not probes
+        or positions != sorted(set(positions))
+        or positions[0] < 1
+        or positions[-1] > intervals
+        or sorted(kind for _, kind in probes) != sorted(PROBE_QUESTIONS)
+    ):
+        raise ValueError("练习滑块须在练习区段内按顺序各练一次两类题。")
+    return tuple(probes)
+
+
 @dataclass(frozen=True)
 class MainSchedule:
     version: str

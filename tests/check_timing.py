@@ -229,6 +229,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
         exp.total_score = 0.0
         exp.yoke = task.YokeWindow()
         probe_events, breaks = [], []
+        screens = []
         clock = task.psylog.defaultClock
 
         def respond(_keys, onset, deadline):
@@ -240,7 +241,13 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
 
         with TemporaryDirectory() as outdir, ExitStack() as patches:
             patches.enter_context(patch.object(exp, "outdir", outdir))
-            patches.enter_context(patch.object(exp, "wait_space"))
+            patches.enter_context(
+                patch.object(
+                    exp,
+                    "wait_space",
+                    side_effect=lambda text, **_: screens.append(text),
+                )
+            )
             drawn_icons = patches.enter_context(
                 patch.object(exp.feedback_icons, "draw", wraps=exp.feedback_icons.draw)
             )
@@ -255,8 +262,10 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 patch.object(
                     exp,
                     "run_probe",
-                    side_effect=lambda kind, after_interval: probe_events.append(
-                        (after_interval, kind)
+                    side_effect=lambda kind, after_interval, **kwargs: (
+                        probe_events.append(
+                            (after_interval, kind, kwargs.get("phase", "main"))
+                        )
                     ),
                 )
             )
@@ -287,8 +296,20 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
             drawn_icons.reset_mock()
             assert list(exp.yoke.buf) == list(CFG["YOKE_INIT_SCORES"])
             assert exp.total_score == 0
+            # 第三轮练习在第 2、4 段反馈之后各练一道滑块，此时两类来源都已见过。
+            practice_events = [
+                (after, kind) for after, kind, phase in probe_events if phase == "prac3"
+            ]
+            assert practice_events == [(1, "efficacy"), (3, "reward")]
+            instruction = screens[0]
+            assert "滑块" in instruction and "取决于自己的表现" in instruction
+            assert "得分会有多高" not in instruction
+            assert "获得积分的频率有多高" in instruction
 
             exp.run_main()
+            main_events = [
+                (after, kind) for after, kind, phase in probe_events if phase == "main"
+            ]
             assert [call.args[0] for call in drawn_icons.call_args_list] == list(
                 schedule.sources
             )
@@ -296,7 +317,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
             meta = json.loads((Path(outdir) / "meta.json").read_text(encoding="utf-8"))
 
         assert breaks == list(schedule.block_ends[:-1])
-        assert probe_events == list(schedule.probes.items())
+        assert main_events == list(schedule.probes.items())
         main_rows = [row for row in exp.rows_intervals if row["阶段"] == "main"]
         assert len(main_rows) == 288
         assert meta["区段数"] == 288
@@ -304,7 +325,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
         assert meta["正式调度"]["窗长s"] == list(schedule.windows)
         assert meta["正式调度"]["计分来源"] == list(schedule.sources)
         assert meta["正式调度"]["探测题"] == [
-            {"区段": i + 1, "类型": k} for i, k in probe_events
+            {"区段": i + 1, "类型": k} for i, k in main_events
         ]
         history = deque(CFG["YOKE_INIT_SCORES"], maxlen=10)
         score_rng = random.Random(f"{info['被试编号']}-{group}:score")
@@ -372,8 +393,25 @@ def check_interface_keys(exp):
         exp.run_probe("efficacy", after_interval=0)
     assert exp.rows_probes[-1]["滑块起点"] == start
     assert exp.rows_probes[-1]["评价值"] != start
+    assert exp.rows_probes[-1]["阶段"] == "main"
     assert exp.rng.getstate() == stimulus_state
     assert exp.score_rng.getstate() == score_state
+
+    # 练习滑块与正式滑块共用题干和作答操作，但阶段与组块按练习区段记账。
+    with (
+        patch.object(task, "MouseClass", lambda **_: mouse),
+        patch.object(exp.probe_start_rng, "randrange", return_value=50),
+        on_flip(("right", 0.010), ("space", 0.030)),
+    ):
+        exp.run_probe("reward", after_interval=1, phase="prac3")
+    practice_probe = exp.rows_probes[-1]
+    assert (practice_probe["阶段"], practice_probe["组块"], practice_probe["区段"]) == (
+        "prac3",
+        "",
+        2,
+    )
+    assert practice_probe["探针类型"] == "reward"
+    assert practice_probe["滑块起点"] == 50 and practice_probe["评价值"] > 50
 
     for pressed in (False, True):
         assert (
