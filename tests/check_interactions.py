@@ -137,8 +137,8 @@ class ExperimentInteractionTests(unittest.TestCase):
         self.assertEqual(
             icons.draw.call_args_list,
             [
-                unittest.mock.call("performance", center=(-0.24, -0.12)),
-                unittest.mock.call("random", center=(0.24, -0.12)),
+                unittest.mock.call("performance", center=(-0.24, -0.45)),
+                unittest.mock.call("random", center=(0.24, -0.45)),
             ],
         )
         self.assertEqual(

@@ -875,8 +875,9 @@ class StroopEfficacyExp:
         return ok
 
     def _show_practice_instructions(
-        self, stage, title, body, *, show_legend=False, pos=(0, 0.18)
+        self, stage, title, body, *, show_legend=False, pos=(0, 0.30)
     ):
+        # 中文没有空格，PsychoPy 不会自动折行，长句必须显式换行才能留在屏内。
         number = PRACTICE_STAGES.index(stage) + 1
         text = f"练习 {number} / {len(PRACTICE_STAGES)}：{title}\n\n{body}"
         if show_legend:
@@ -913,24 +914,25 @@ class StroopEfficacyExp:
             self._practice_trial(ink, word, phase="prac2")
 
     def _draw_feedback_legend(self):
+        # 图例放在屏幕下半，给上方较长的指导语留出空间。
         for source, label, x in (
             ("performance", "按表现计分", -0.24),
             ("random", "随机计分", 0.24),
         ):
-            self.feedback_icons.draw(source, center=(x, -0.12))
+            self.feedback_icons.draw(source, center=(x, -0.45))
             visual.TextStim(
                 self.win,
                 label,
                 font=self.settings["FONT"],
                 height=0.036,
-                pos=(x, -0.219),
+                pos=(x, -0.549),
             ).draw()
         visual.TextStim(
             self.win,
             "按空格开始。",
             font=self.settings["FONT"],
             height=0.036,
-            pos=(0, -0.33),
+            pos=(0, -0.66),
         ).draw()
 
     def practice_free_window(self):
@@ -941,8 +943,10 @@ class StroopEfficacyExp:
             "每段结束时会显示本段得分，图标告诉你分数是怎么来的。\n\n"
             "按表现计分时，每答对一题得 %d 分。\n"
             "随机计分时，这一段答对多少题不会改变它的得分。\n\n"
-            "有的区段看完得分反馈后会出现一道滑块题。题目可能问你的得分在多大程度上取决于自己的表现，"
-            "也可能问你目前获得积分的频率有多高。请按当下的判断，用鼠标拖动滑块或按左右方向键调整位置，"
+            "有的区段看完得分反馈后会出现一道滑块题。\n"
+            "题目可能问你的得分在多大程度上取决于自己的表现，\n"
+            "也可能问你目前获得积分的频率有多高。\n"
+            "请按当下的判断，用鼠标拖动滑块或按左右方向键调整位置，\n"
             "再按空格确认。" % self.settings["POINT_PER_CORRECT"],
             show_legend=True,
             pos=(0, 0.30),
@@ -979,10 +983,14 @@ class StroopEfficacyExp:
         n = len(schedule.windows)
         instructions = (
             "正式任务开始\n\n"
-            "请按字的颜色选键，忽略字义。红 → D，绿 → F，蓝 → J，黄 → K。\n"
-            "请在每段给定的时间内连续作答，区段结束时会显示本段得分和来源图标。\n\n"
-            "有的区段按表现计分，每答对一题得 %d 分；有的区段由系统随机给分。\n"
-            "作答时请兼顾速度和准确性。任务中会偶尔出现滑块问题，请按当下的判断作答。\n\n"
+            "请按字的颜色选键，忽略字义。\n"
+            "红 → D，绿 → F，蓝 → J，黄 → K。\n"
+            "请在每段给定的时间内连续作答，\n"
+            "区段结束时会显示本段得分和来源图标。\n\n"
+            "有的区段按表现计分，每答对一题得 %d 分；\n"
+            "有的区段由系统随机给分。\n"
+            "作答时请兼顾速度和准确性。\n"
+            "任务中会偶尔出现滑块问题，请按当下的判断作答。\n\n"
             "共 %d 个区段。按空格开始。" % (self.settings["POINT_PER_CORRECT"], n)
         )
         self.wait_space(instructions, height=0.036)

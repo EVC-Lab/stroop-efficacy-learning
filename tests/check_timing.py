@@ -305,8 +305,11 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
             assert "滑块" in instruction and "取决于自己的表现" in instruction
             assert "得分会有多高" not in instruction
             assert "获得积分的频率有多高" in instruction
+            # 中文没有空格，PsychoPy 不会自动折行，单行过长会顶出屏幕。
+            assert max(len(line) for line in instruction.splitlines()) <= 30
 
             exp.run_main()
+            assert max(len(line) for line in screens[1].splitlines()) <= 30
             main_events = [
                 (after, kind) for after, kind, phase in probe_events if phase == "main"
             ]
