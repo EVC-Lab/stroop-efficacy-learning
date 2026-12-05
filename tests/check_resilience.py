@@ -539,7 +539,7 @@ class ResilienceTests(unittest.TestCase):
                 complete.encode("utf-8"),
             )
         )
-        # 计划被写成 null 时不能按旧存档放行：四段都完成也没有滑块记录应被拒绝。
+        # 滑块计划为 null 时，即使区段都完成也无法通过校验。
         self.assertIsNone(
             archive._third_practice_interval_count(
                 {**meta, "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": None}},
