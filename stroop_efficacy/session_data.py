@@ -13,84 +13,86 @@ from time import sleep
 from zipfile import BadZipFile, ZipFile
 
 
-EXPORT_VERSION = 4
+EXPORT_VERSION = 5
 RECOVERY_FILE = ".previous.zip"
 
-TABLE_FIELDS = {
-    "trials.csv": (
-        "被试",
-        "组别",
-        "阶段",
-        "区段",
-        "区段内序号",
-        "窗口s",
-        "区段内开始时刻s",
-        "目标翻屏时刻s",
-        "作答截止时刻s",
-        "按键时刻s",
-        "条件",
-        "词",
-        "墨色",
-        "正确键",
-        "反应键",
-        "正确",
-        "试次中断",
-        "反应时",
-        "过快",
-        "会话编号",
-        "组块",
-        "试次编号",
-        "作答状态",
-        "可作答时长s",
-    ),
-    "intervals.csv": (
-        "被试",
-        "组别",
-        "阶段",
-        "区段",
-        "窗口s",
-        "作答窗用时s",
-        "注视翻屏时刻s",
-        "区段开始时刻s",
-        "区段截止时刻s",
-        "反馈翻屏时刻s",
-        "反馈结束时刻s",
-        "反馈延迟s",
-        "反馈时长s",
-        "中断阶段",
-        "中断时刻s",
-        "反馈中断",
-        "试次数",
-        "正确数",
-        "正确率",
-        "一致比例",
-        "效能概率",
-        "效能类型",
-        "得分来源",
-        "区段得分",
-        "累计得分",
-        "会话编号",
-        "组块",
-        "区段状态",
-        "作答数",
-        "截止未答数",
-    ),
-    "probes.csv": (
-        "被试",
-        "组别",
-        "探针类型",
-        "插入位置",
-        "滑块起点",
-        "评价值",
-        "用时s",
-        "累计得分",
-        "会话编号",
-        "阶段",
-        "组块",
-        "区段",
-        "探测编号",
-    ),
+# Map runtime row keys to the ordered English CSV headers.
+_CSV_COLUMNS = {
+    "trials.csv": {
+        "被试": "participant_code",
+        "组别": "sequence_group",
+        "阶段": "phase",
+        "区段": "interval_index",
+        "区段内序号": "trial_index_in_interval",
+        "窗口s": "response_window_s",
+        "区段内开始时刻s": "trial_onset_in_interval_s",
+        "目标翻屏时刻s": "trial_onset_s",
+        "作答截止时刻s": "response_deadline_s",
+        "按键时刻s": "key_press_time_s",
+        "条件": "condition",
+        "词": "word",
+        "墨色": "ink_color",
+        "正确键": "correct_key",
+        "反应键": "response_key",
+        "正确": "correct",
+        "试次中断": "trial_interrupted",
+        "反应时": "rt_s",
+        "过快": "too_fast",
+        "会话编号": "session_id",
+        "组块": "block_index",
+        "试次编号": "trial_index",
+        "作答状态": "response_status",
+        "可作答时长s": "available_response_time_s",
+    },
+    "intervals.csv": {
+        "被试": "participant_code",
+        "组别": "sequence_group",
+        "阶段": "phase",
+        "区段": "interval_index",
+        "窗口s": "response_window_s",
+        "作答窗用时s": "response_window_elapsed_s",
+        "注视翻屏时刻s": "fixation_onset_s",
+        "区段开始时刻s": "interval_onset_s",
+        "区段截止时刻s": "interval_deadline_s",
+        "反馈翻屏时刻s": "feedback_onset_s",
+        "反馈结束时刻s": "feedback_offset_s",
+        "反馈延迟s": "feedback_delay_s",
+        "反馈时长s": "feedback_duration_s",
+        "中断阶段": "interruption_stage",
+        "中断时刻s": "interruption_time_s",
+        "反馈中断": "feedback_interrupted",
+        "试次数": "trial_count",
+        "正确数": "correct_count",
+        "正确率": "accuracy",
+        "一致比例": "congruent_proportion",
+        "效能概率": "efficacy_probability",
+        "效能类型": "scheduled_source",
+        "得分来源": "reward_source",
+        "区段得分": "interval_points",
+        "累计得分": "cumulative_points",
+        "会话编号": "session_id",
+        "组块": "block_index",
+        "区段状态": "interval_status",
+        "作答数": "response_count",
+        "截止未答数": "timeout_count",
+    },
+    "probes.csv": {
+        "被试": "participant_code",
+        "组别": "sequence_group",
+        "探针类型": "probe_type",
+        "插入位置": "after_interval_index",
+        "滑块起点": "slider_start",
+        "评价值": "rating",
+        "用时s": "probe_duration_s",
+        "累计得分": "cumulative_points",
+        "会话编号": "session_id",
+        "阶段": "phase",
+        "组块": "block_index",
+        "区段": "interval_index",
+        "探测编号": "probe_index",
+    },
 }
+TABLE_FIELDS = {name: tuple(columns.values()) for name, columns in _CSV_COLUMNS.items()}
 
 
 def trial_response_fields(response, pressed_at, onset, deadline, interrupted):
@@ -261,13 +263,14 @@ def write_snapshot(outdir, tables, meta):
         staged_files = []
         summaries = {}
         for fname, rows in tables:
+            columns = _CSV_COLUMNS[fname]
             staged = Path(staging) / fname
             with staged.open("w", newline="", encoding="utf-8-sig") as fh:
                 writer = csv.DictWriter(fh, fieldnames=TABLE_FIELDS[fname])
                 writer.writeheader()
                 writer.writerows(
                     {
-                        field: f"{value:.6f}"
+                        columns[field]: f"{value:.6f}"
                         if field.endswith("时刻s") and isinstance(value, float)
                         else value
                         for field, value in row.items()

@@ -566,27 +566,35 @@ def check_interval_interruptions(exp):
                 (Path(directory) / "meta.json").read_text(encoding="utf-8")
             )
             assert len(trials) == before_trials + row["试次数"]
-            assert all(r["区段"] == saved["区段"] for r in trials[before_trials:])
-            assert saved["中断阶段"] == stage, (case, saved["中断阶段"])
-            assert float(saved["中断时刻s"]) >= float(saved["注视翻屏时刻s"])
+            assert all(
+                r["interval_index"] == saved["interval_index"]
+                for r in trials[before_trials:]
+            )
+            assert saved["interruption_stage"] == stage, (
+                case,
+                saved["interruption_stage"],
+            )
+            assert float(saved["interruption_time_s"]) >= float(
+                saved["fixation_onset_s"]
+            )
             assert row["反馈中断"] == int(stage == "反馈中")
             assert meta["实测刷新率Hz"] == exp.refresh_hz
             assert meta["出题估计帧长s"] == exp.frame_period
-            assert meta["总分"] == float(saved["累计得分"])
+            assert meta["总分"] == float(saved["cumulative_points"])
             assert meta["总分"] == sum(
-                float(r["区段得分"])
+                float(r["interval_points"])
                 for r in intervals
-                if r["阶段"] == "main" and r["区段得分"] != ""
+                if r["phase"] == "main" and r["interval_points"] != ""
             )
             assert meta["中断区段数"] == sum(
-                bool(r["中断阶段"]) for r in intervals if r["阶段"] == "main"
+                bool(r["interruption_stage"]) for r in intervals if r["phase"] == "main"
             )
             if stage == "注视中":
                 assert row["试次数"] == row["正确数"] == 0
                 assert (
-                    saved["区段开始时刻s"]
-                    == saved["区段截止时刻s"]
-                    == saved["作答窗用时s"]
+                    saved["interval_onset_s"]
+                    == saved["interval_deadline_s"]
+                    == saved["response_window_elapsed_s"]
                     == ""
                 )
             else:
@@ -594,22 +602,22 @@ def check_interval_interruptions(exp):
                 assert row["正确数"] == 1 and row["正确率"] == 1
                 assert row["作答窗用时s"] > 0
             if stage == "作答中":
-                assert float(saved["一致比例"]) == 0.5
-                assert float(saved["正确率"]) == 1.0
-                assert trials[-1]["试次中断"] == "1"
-                assert trials[-1]["正确"] == trials[-1]["按键时刻s"] == ""
+                assert float(saved["congruent_proportion"]) == 0.5
+                assert float(saved["accuracy"]) == 1.0
+                assert trials[-1]["trial_interrupted"] == "1"
+                assert trials[-1]["correct"] == trials[-1]["key_press_time_s"] == ""
             if stage == "反馈中":
                 minimum_display = 0 if case == "反馈翻屏时按下" else 0.075
                 assert minimum_display <= row["反馈时长s"] < 0.250
                 assert row["反馈延迟s"] >= 0
-                assert saved["反馈结束时刻s"] == f"{row['反馈结束时刻s']:.6f}"
+                assert saved["feedback_offset_s"] == f"{row['反馈结束时刻s']:.6f}"
                 assert row["作答窗用时s"] == duration
                 assert exp.total_score == before_total + 10
                 assert exp.yoke.buf[-1] == 10
                 if case == "反馈翻屏时按下":
                     assert row["中断时刻s"] == row["反馈翻屏时刻s"]
             else:
-                assert saved["区段得分"] == saved["得分来源"] == ""
+                assert saved["interval_points"] == saved["reward_source"] == ""
                 assert exp.total_score == before_total
                 assert list(exp.yoke.buf) == before_history
                 if case == "翻屏前按下但翻屏后读取":
@@ -617,10 +625,10 @@ def check_interval_interruptions(exp):
                         row["区段截止时刻s"] <= row["中断时刻s"] < row["反馈翻屏时刻s"]
                     )
                     assert row["反馈结束时刻s"] > row["反馈翻屏时刻s"]
-                    assert 0 < float(saved["反馈时长s"]) < 0.250
-                    assert saved["反馈翻屏时刻s"] == f"{row['反馈翻屏时刻s']:.6f}"
+                    assert 0 < float(saved["feedback_duration_s"]) < 0.250
+                    assert saved["feedback_onset_s"] == f"{row['反馈翻屏时刻s']:.6f}"
                 else:
-                    assert saved["反馈翻屏时刻s"] == ""
+                    assert saved["feedback_onset_s"] == ""
 
     finish_calls = []
     finished = SimpleNamespace(
