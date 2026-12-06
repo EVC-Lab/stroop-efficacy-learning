@@ -23,7 +23,9 @@ Join trials and probes to intervals on `session_id + phase + interval_index`. Us
 
 ## `trials.csv`
 
-每次实际呈现的题一行。One row per presented trial.
+每次实际呈现的题一行，包含 `prac1` 和 `prac2` 的独立练习。会话异常结束时，已呈现但缺少对应区段记录的 `main` 和 `prac3` 试次保存在 `meta.json` 的 `异常未关联试次`。
+
+One row per presented trial, including standalone `prac1` and `prac2` practice. If the session ends with an error, presented `main` or `prac3` trials without a saved interval are stored under `异常未关联试次` in `meta.json`.
 
 | Column | 中文含义 | Definition |
 | --- | --- | --- |
@@ -34,7 +36,7 @@ Join trials and probes to intervals on `session_id + phase + interval_index`. Us
 | `response_deadline_s` | 本题原定作答截止时刻 | Scheduled response deadline timestamp |
 | `key_press_time_s` | 有效按键时刻，未答留空 | Timestamp of the valid keypress. Blank without a response |
 | `condition` | 刺激条件。`congruent` 为一致，`incongruent` 为不一致，`mapping` 为按键练习 | Stimulus condition. `congruent`, `incongruent`, or `mapping` for key practice |
-| `word` | 呈现的色词，色块练习留空 | Displayed color word. Blank for color patches |
+| `word` | 呈现的色词。色块练习记录为 `色块` | Displayed color word. Color patches are recorded as `色块` |
 | `ink_color` | 刺激墨色。`red`、`green`、`blue` 或 `yellow` | Ink color. `red`, `green`, `blue`, or `yellow` |
 | `correct_key` | 墨色对应的正确键 | Correct response key for the ink color |
 | `response_key` | 有效作答键，未答留空 | Valid response key. Blank without a response |

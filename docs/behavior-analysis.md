@@ -14,14 +14,14 @@
 
 | 文件 | 一行代表 | 主键或关联键 |
 | --- | --- | --- |
-| `trials.csv` | 一次实际呈现的题，包括练习 | `session_id + trial_index` 唯一。区段内还有 `trial_index_in_interval` |
+| `trials.csv` | 一次实际呈现的题，包括练习。异常未关联试次见下文 | `session_id + trial_index` 唯一。区段内还有 `trial_index_in_interval` |
 | `intervals.csv` | 一次完成或记录了中断的区段 | `session_id + phase + interval_index` 唯一 |
 | `probes.csv` | 一次已确认的滑块报告 | `session_id + probe_index` 唯一。也有该报告之前区段的 `phase` 和 `interval_index`。`phase` 为 `main` 或 `prac3` |
 | `meta.json` | 一场会话的当前记录 | `会话编号` 对应同目录三张表的 `session_id` |
 
 正式区段使用 `phase=main`，区段编号在会话内从 1 连续编号。组块号和末段位置来自该会话的 `正式调度`，区段号跨组块连续。练习 `prac1`、`prac2` 的单题独立呈现，`interval_index` 留空。`prac3` 的区段号从 1 重新编号。`prac3` 在第 2、4 段反馈之后各有一道滑块练习，在 `probes.csv` 中记 `phase=prac3`、`interval_index` 为该报告之前的练习区段号、`block_index` 留空，`probe_index` 在各会话内从 1 开始。用 `运行模式` 排除快跑和内部演练。正式分析再按研究团队登记的批次 ID 和任务版本选取会话。
 
-对 `main`、`prac3` 的试次及练习、正式探测，分别以 `session_id + phase + interval_index` 左连接到区段表，检查关联为多对一，再核对组块。`prac1`、`prac2` 的独立单题保留在试次表，区段关联留空属于正常情况。与元数据关联时，将 CSV 的 `session_id` 对应到 `meta.json` 的 `会话编号`。用批次 ID 和 `participant_code` 识别同批参与者的重复场次。程序遇到异常时，把仍无对应区段的原始试次放在 `meta.json` 的 `异常未关联试次`，供核对当时已记录的作答。分析使用有区段关联的 CSV 记录。
+对 `main`、`prac3` 的试次及练习、正式探测，分别以 `session_id + phase + interval_index` 左连接到区段表，检查关联为多对一，再核对组块。`prac1`、`prac2` 的独立单题保留在试次表，区段关联留空属于正常情况。与元数据关联时，将 CSV 的 `session_id` 对应到 `meta.json` 的 `会话编号`。用批次 ID 和 `participant_code` 识别同批参与者的重复场次。会话异常结束时，已呈现但缺少对应区段记录的 `main` 和 `prac3` 试次保存在 `meta.json` 的 `异常未关联试次`。区段层分析使用能关联到区段的试次。
 
 `导出版本` 标识字段契约。`代码版本`、脚本与模块的 SHA-256 标识实际运行的实现。`运行形态` 的取值为 `source`（源码）、`standalone`（完整 Bundle）和 `studio`（Studio 轻量版）。两个发布包都在 `独立版构建信息` 中保存发布版本、构建依赖和目标平台，`版本` 包含对应的发布号。轻量版另在 `运行环境` 中记录实际运行的 Python、PsychoPy 和 Psychtoolbox 版本。`运行参数` 及 `参数SHA256` 记录配置，参数摘要取排序键、紧凑分隔符和 UTF-8 编码的 JSON。`正式调度` 记录来源提交、A/B 序列、每段窗长、预定来源及探测位置。`正式刺激呈现计数` 和 `正式刺激作答计数` 汇总全部已记录的正式试次，含 `异常未关联试次` 中的正式记录。分析结果应保留所用版本信息。
 
