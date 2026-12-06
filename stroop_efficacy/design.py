@@ -81,14 +81,12 @@ CFG = {
     # ---------- 主观探针（2.2）----------
     "SHOW_VAS_NUMBER": False,  # 量表上是否显示 0–100 数字（原文不显示）
     # ---------- 练习（原文未细写，按实验1的结构压缩）----------
-    "N_PRAC1": 8,  # 色块—按键映射
-    "N_PRAC2": 12,  # 色词干扰
-    "N_PRAC3": 4,  # 自由作答窗口（体验“窗口结束才结算”）
+    "N_PRAC1": 12,  # 四色按键各练 3 题
+    "PRAC2_REPEATS_PER_CELL": 2,  # 每种墨色 × 一致性各 2 题
     "PRAC_TIMEOUT": 2.0,  # 练习单试次的作答上限
-    "PRAC_WINDOW": 2.0,  # 练习区段的窗口长度
-    # 第三轮练习的滑块题：#45 定在第 2、4 段反馈之后各一道，先效能后奖赏。
-    # 第 2 段之后参与者已见过两类来源反馈，再开始练滑块。
-    "PRAC_PROBES": ((2, "efficacy"), (4, "reward")),
+    "PRAC_WINDOWS": (2.0, 2.0, 3.0, 4.0, 4.0, 3.0),
+    # 先体验两类计分，再练效能题。第二道题之后还有一个区段。
+    "PRAC_PROBES": ((2, "efficacy"), (5, "reward")),
 }
 
 
@@ -103,7 +101,7 @@ def run_settings(mode):
             FIX_CHOICES=(0.3,),
             WINDOW_CHOICES=(1.0,),
             FB_DUR=0.5,
-            PRAC_WINDOW=1.0,
+            PRAC_WINDOWS=tuple(window / 2 for window in settings["PRAC_WINDOWS"]),
             PRAC_TIMEOUT=1.2,
         )
     return settings
@@ -133,14 +131,14 @@ def practice_probes(settings=CFG):
             raise ValueError("练习滑块的计划格式无法识别。")
         probes.append((item[0], item[1]))
 
-    intervals = settings.get("N_PRAC3")
+    windows = settings.get("PRAC_WINDOWS")
     positions = [interval for interval, _ in probes]
     if (
-        type(intervals) is not int
+        not isinstance(windows, (list, tuple))
         or not probes
         or positions != sorted(set(positions))
         or positions[0] < 1
-        or positions[-1] > intervals
+        or positions[-1] > len(windows)
         or tuple(kind for _, kind in probes) != PRAC_PROBE_ORDER
     ):
         raise ValueError("练习滑块须在练习区段内按顺序先效能后奖赏各练一次。")

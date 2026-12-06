@@ -5,6 +5,7 @@ import csv
 import json
 import os
 import sys
+from collections import Counter
 from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
@@ -71,6 +72,8 @@ def verify_archive(root):
     fast = run_settings("quick")
     assert fast["DEBUG_FAST"] and not fast["FULLSCR"] and fast["N_INTERVALS"] == 12
     assert formal == CFG
+    assert fast["PRAC_WINDOWS"] == (1.0, 1.0, 1.5, 2.0, 2.0, 1.5)
+    assert fast["PRAC_PROBES"] == ((2, "efficacy"), (5, "reward"))
     assert launcher.start_session(INFO, "unsupported", root).status == "startup_failed"
 
     invalid_plan = launcher.start_session(INFO, "formal", root, plan=0, stage="prac1")
@@ -337,6 +340,12 @@ def verify_formal_protocol(root, keyboard):
 
     def run_interval(exp, idx, window, eff_type, phase="main", practice_yoke=None):
         nonlocal formal_starts
+        if (
+            phase == "prac3"
+            and idx == len(exp.settings["PRAC_WINDOWS"]) - 1
+            and interrupt_at == "third_after_probes"
+        ):
+            exp.abort()
         if phase == "prac3" and idx == 1:
             input_keyboard = exp.timed_input.keyboard
             if interrupt_at == "third_fixation":
@@ -367,7 +376,7 @@ def verify_formal_protocol(root, keyboard):
         if meta["采集阶段"] == "prac3":
             intervals = dict(tables)["intervals.csv"]
             if meta["会话状态"] == "running":
-                assert len(intervals) < CFG["N_PRAC3"]
+                assert len(intervals) < len(CFG["PRAC_WINDOWS"])
             if (
                 interrupt_at == "third_completion_save"
                 and meta["会话状态"] == "completed"
@@ -447,6 +456,12 @@ def verify_formal_protocol(root, keyboard):
         saved_practice = start("prac1")
         assert saved_practice.status == "completed"
         assert "after publishing completion" in saved_practice.detail
+        with (saved_practice.path / "trials.csv").open(
+            encoding="utf-8-sig", newline=""
+        ) as stream:
+            assert Counter(row["ink_color"] for row in csv.DictReader(stream)) == {
+                ink: 3 for ink in CFG["KEYS"]
+            }
         assert progress().completed["prac1"] == 1
         interrupt_at = ""
         assert start("prac1").status == "completed"
@@ -468,6 +483,20 @@ def verify_formal_protocol(root, keyboard):
         interrupt_at = ""
         saved_practice = start("prac2")
         assert saved_practice.status == "completed"
+        with (saved_practice.path / "trials.csv").open(
+            encoding="utf-8-sig", newline=""
+        ) as stream:
+            practiced = list(csv.DictReader(stream))
+        assert Counter((row["ink_color"], row["condition"]) for row in practiced) == {
+            (ink, condition): 2
+            for ink in CFG["KEYS"]
+            for condition in ("congruent", "incongruent")
+        }
+        assert all(
+            (row["word"] == CFG["WORD"][row["ink_color"]])
+            == (row["condition"] == "congruent")
+            for row in practiced
+        )
         practice_meta = saved_practice.path / "meta.json"
         practice_data = practice_meta.read_bytes()
         practice_meta.write_text("{", encoding="utf-8")
@@ -545,19 +574,29 @@ def verify_formal_protocol(root, keyboard):
         finally:
             partial_meta.write_bytes(saved_partial_meta)
 
+        interrupt_at = "third_after_probes"
+        after_probes = start("prac3")
+        assert after_probes.status == "interrupted"
+        meta, recovered = read_session_snapshot(after_probes.path)
+        assert not recovered and not meta["第三轮练习完成"]
+        assert meta["数据表"]["intervals.csv"]["行数"] == 5
+        assert meta["数据表"]["probes.csv"]["行数"] == 2
+        assert progress().has_unfinished_attempt("prac3")
+        assert "请先完成「连续作答」。" in start("main").detail
+
         interrupt_at = ""
         third = start("prac3")
         assert third.status == "completed"
         meta, recovered = read_session_snapshot(third.path)
         assert not recovered and meta["采集阶段"] == "prac3"
-        assert meta["数据表"]["intervals.csv"]["行数"] == 4
+        assert meta["数据表"]["intervals.csv"]["行数"] == len(CFG["PRAC_WINDOWS"])
         assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
         listed_third = next(
             entry
             for entry in archive.list_sessions(root, code)
             if entry.path == third.path
         )
-        assert listed_third.completed == CFG["N_PRAC3"]
+        assert listed_third.completed == len(CFG["PRAC_WINDOWS"])
         assert not progress().has_unfinished_attempt("prac3")
 
         third_meta = third.path / "meta.json"
@@ -567,6 +606,9 @@ def verify_formal_protocol(root, keyboard):
             recovered_third = archive.describe_session(third.path, code, "formal")
             assert recovered_third.snapshot == "previous"
             assert recovered_third.verified_status == "running"
+            assert (
+                recovered_third.completed == 5 and not recovered_third.third_completed
+            )
             pending = progress()
             assert "连续作答与来源反馈 · 完成状态待核对" in pending.summary()
             with patch.object(launcher, "open_timed_keyboard") as mock_keyboard:
@@ -589,7 +631,9 @@ def verify_formal_protocol(root, keyboard):
 
         repeat_meta, recovered = read_session_snapshot(repeated.path)
         assert not recovered and repeat_meta["采集阶段"] == "prac3"
-        assert repeat_meta["数据表"]["intervals.csv"]["行数"] == 4
+        assert repeat_meta["数据表"]["intervals.csv"]["行数"] == len(
+            CFG["PRAC_WINDOWS"]
+        )
         assert repeat_meta["第三轮练习完成"]
 
         interrupt_at = "confirmation"
@@ -601,7 +645,7 @@ def verify_formal_protocol(root, keyboard):
         assert meta["数据表"]["trials.csv"]["行数"] == 0
         assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
         assert not progress().has_unfinished_attempt("main") and formal_starts == 0
-        assert practice_three_screens == 5
+        assert practice_three_screens == 6
 
         interrupt_at = "published_confirmation"
         failed_confirmation = start("main")
@@ -672,7 +716,7 @@ def verify_formal_protocol(root, keyboard):
         assert "third-practice completion save failure" in recovered_third.detail
         meta, recovered = read_session_snapshot(recovered_third.path)
         assert not recovered and meta["会话状态"] == "error"
-        assert meta["数据表"]["intervals.csv"]["行数"] == CFG["N_PRAC3"]
+        assert meta["数据表"]["intervals.csv"]["行数"] == len(CFG["PRAC_WINDOWS"])
         assert meta["第三轮练习完成"]
         assert progress(2).completed["prac3"] == 1
         assert not progress(2).blocked_reason("main")
@@ -909,7 +953,7 @@ def synthetic_third_practice_tables(stage, status):
     return {
         "intervals.csv": [
             dict(阶段="prac3", 区段=number, 区段状态="completed")
-            for number in range(1, CFG["N_PRAC3"] + 1)
+            for number in range(1, len(CFG["PRAC_WINDOWS"]) + 1)
         ],
         "probes.csv": [
             dict(阶段="prac3", 区段=interval, 插入位置=interval, 探针类型=kind)
@@ -942,7 +986,7 @@ def verify_formal_archive_warnings(root):
             "正式任务已确认": stage == "main" and confirmed,
             "正式调度": {"来源序列": sequence},
             "运行参数": {
-                "N_PRAC3": CFG["N_PRAC3"],
+                "PRAC_WINDOWS": CFG["PRAC_WINDOWS"],
                 "PRAC_PROBES": CFG["PRAC_PROBES"],
             },
             archive.SESSION_OWNER_FIELD: archive.session_owner_tag(owner, path.name),
@@ -1061,7 +1105,7 @@ def verify_formal_archive_warnings(root):
     (complete / "meta.json").write_text("{", encoding="utf-8")
     previous_complete = archive.describe_session(complete, code, "formal")
     assert previous_complete.snapshot == "previous"
-    assert previous_complete.completed == CFG["N_PRAC3"]
+    assert previous_complete.completed == len(CFG["PRAC_WINDOWS"])
     recovered = progress(11)
     assert recovered.recovery_needed and recovered.completed["prac3"] == 1
     assert not recovered.blocked_reason("prac3")
@@ -1223,7 +1267,7 @@ def verify_studio_dialogs(root, first_code):
                 and status == "completed",
                 "正式任务已确认": confirmed,
                 "运行参数": {
-                    "N_PRAC3": CFG["N_PRAC3"],
+                    "PRAC_WINDOWS": CFG["PRAC_WINDOWS"],
                     "PRAC_PROBES": CFG["PRAC_PROBES"],
                 },
                 "正式调度": {

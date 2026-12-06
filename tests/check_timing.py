@@ -302,7 +302,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                     assert row["效能类型"] == "random"
                     assert row["得分来源"] == "抽取"
                     assert row["区段得分"] in practice_history[-10:]
-            assert len(exp.rows_intervals) == exp.settings["N_PRAC3"]
+            assert [row["窗口s"] for row in exp.rows_intervals] == [2, 2, 3, 4, 4, 3]
             assert {row["效能类型"] for row in exp.rows_intervals} == {
                 "performance",
                 "random",
@@ -313,11 +313,11 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
             drawn_icons.reset_mock()
             assert list(exp.yoke.buf) == list(CFG["YOKE_INIT_SCORES"])
             assert exp.total_score == 0
-            # 第三轮练习在第 2、4 段反馈之后各练一道滑块，此时两类来源都已见过。
+            # 第三轮练习在第 2、5 段反馈之后各练一道滑块。
             practice_events = [
                 (after, kind) for after, kind, phase in probe_events if phase == "prac3"
             ]
-            assert practice_events == [(1, "efficacy"), (3, "reward")]
+            assert practice_events == [(1, "efficacy"), (4, "reward")]
             (
                 (scoring, next_keys, legend),
                 (slider, last_keys, preview),
@@ -325,6 +325,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 forward,
             ) = screens
             assert "得分下方的图标" in scoring and legend is draw_legend
+            assert "每个区段的作答时间可能不同" in scoring
             assert "下图中的一道滑块题" in slider and preview is draw_preview
             assert next_keys == ("space", "right") and last_keys == ("space", "left")
             assert back == screens[0] and forward == screens[1]
