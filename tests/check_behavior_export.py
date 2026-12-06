@@ -350,7 +350,7 @@ def verify_export(tmpdir):
 
 
 def verify_third_practice(tmpdir, *, interrupt_at=None):
-    """第三轮练习须完成四段和两道滑块，才在存档里记为完成。"""
+    """第三轮练习须完成六段和两道滑块，才在存档里记为完成。"""
     clock = VirtualClock()
     visual, window = virtual_display(clock)
     keyboard = ScriptedKeyboard(clock.getTime)
@@ -431,10 +431,11 @@ def verify_third_practice(tmpdir, *, interrupt_at=None):
             exp.finish("completed")
 
         completed = interrupt_at is None
-        expected_intervals = CFG["N_PRAC3"] if completed else interrupt_at
+        expected_windows = (2, 2, 3, 4, 4, 3)
+        expected_intervals = len(expected_windows) if completed else interrupt_at
         expected_probes = [
             ("prac3", str(interval), str(interval), kind)
-            for interval, kind in ((2, "efficacy"), (4, "reward"))
+            for interval, kind in ((2, "efficacy"), (5, "reward"))
             if completed or interval < interrupt_at
         ]
         meta, tables = read_snapshot(exp.outdir)
@@ -442,7 +443,10 @@ def verify_third_practice(tmpdir, *, interrupt_at=None):
         assert meta["采集阶段"] == "prac3"
         assert meta["会话状态"] == ("completed" if completed else "interrupted")
         assert meta["第三轮练习完成"] is completed
-        assert len(tables["intervals.csv"]) == expected_intervals
+        assert (
+            tuple(float(row["response_window_s"]) for row in tables["intervals.csv"])
+            == expected_windows[:expected_intervals]
+        )
         assert [
             (
                 row["phase"],

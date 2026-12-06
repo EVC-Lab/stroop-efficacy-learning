@@ -161,17 +161,12 @@ def _valid_formal_lifecycle(meta):
     return status != "completed"
 
 
-def _third_practice_probe_count(meta, probe_data, *, started, completed):
-    """核对第三轮练习的滑块记录，返回 (已确认条数, 计划条数)。
+def _third_practice_probe_count(planned, probe_data, *, started, completed):
+    """核对第三轮练习的滑块记录，返回已确认条数。
 
     已确认的记录须是计划的前若干道。只有区段完成后才能确认该题，
     若已开始后续区段，前一道计划中的题必须已经确认。
     """
-    settings = meta.get("运行参数")
-    try:
-        planned = practice_probes(settings if isinstance(settings, dict) else {})
-    except ValueError:
-        return None
     found = []
     with StringIO(probe_data.decode("utf-8-sig"), newline="") as stream:
         for row in csv.DictReader(stream):
@@ -188,14 +183,18 @@ def _third_practice_probe_count(meta, probe_data, *, started, completed):
     reachable = sum(interval <= completed for interval, _ in planned)
     if not required <= len(found) <= reachable or found != expected[: len(found)]:
         return None
-    return len(found), len(planned)
+    return len(found)
 
 
 def _third_practice_interval_count(meta, interval_data, probe_data):
     settings = meta.get("运行参数")
-    expected = settings.get("N_PRAC3") if isinstance(settings, dict) else None
-    if type(expected) is not int or expected < 1:
+    if not isinstance(settings, dict):
         return None
+    try:
+        planned = practice_probes(settings)
+    except ValueError:
+        return None
+    expected = len(settings["PRAC_WINDOWS"])
 
     started = completed = 0
     with StringIO(interval_data.decode("utf-8-sig"), newline="") as stream:
@@ -210,13 +209,12 @@ def _third_practice_interval_count(meta, interval_data, probe_data):
                 return None
             completed += row["interval_status"] == "completed"
 
-    probe_counts = _third_practice_probe_count(
-        meta, probe_data, started=started, completed=completed
+    confirmed = _third_practice_probe_count(
+        planned, probe_data, started=started, completed=completed
     )
-    if probe_counts is None:
+    if confirmed is None:
         return None
-    confirmed, planned = probe_counts
-    if meta["第三轮练习完成"] != (completed == expected and confirmed == planned):
+    if meta["第三轮练习完成"] != (completed == expected and confirmed == len(planned)):
         return None
     return completed
 

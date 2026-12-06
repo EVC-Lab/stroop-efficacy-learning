@@ -420,7 +420,7 @@ class StroopEfficacyExp:
                     row["阶段"] == "prac3" and row["区段状态"] == "completed"
                     for row in self.rows_intervals
                 )
-                == self.settings["N_PRAC3"]
+                == len(self.settings["PRAC_WINDOWS"])
                 and sum(row["阶段"] == "prac3" for row in self.rows_probes)
                 == len(practice_probes(self.settings))
             )
@@ -900,8 +900,19 @@ class StroopEfficacyExp:
         self._show_key_practice_instructions(
             "请按字的颜色选键，忽略字的意思。\n例如，看到用绿色显示的「红」，请按 F。"
         )
-        for _ in range(self.settings["N_PRAC2"]):
-            ink, word, _ = self.make_trial_content()
+        repeats = self.settings["PRAC2_REPEATS_PER_CELL"]
+        words = self.settings["WORD"]
+        trials = []
+        for ink in self.settings["KEYS"]:
+            trials.extend([(ink, words[ink])] * repeats)
+            distractors = [
+                words[color] for color in self.settings["KEYS"] if color != ink
+            ]
+            trials.extend(
+                (ink, word) for word in self.rng.choices(distractors, k=repeats)
+            )
+        self.rng.shuffle(trials)
+        for ink, word in trials:
             self._practice_trial(ink, word, phase="prac2")
 
     def _prepare_feedback_legend(self):
@@ -1005,6 +1016,7 @@ class StroopEfficacyExp:
         scoring = (
             "请在每个区段的规定时间内连续作答。\n"
             "答完一题就继续做下一题。\n"
+            "每个区段的作答时间可能不同。\n"
             "区段结束后，屏幕会显示本段得分。\n"
             "得分下方的图标会告诉你这一段是怎么计分的。"
         )
@@ -1033,20 +1045,20 @@ class StroopEfficacyExp:
         self._show_continuous_practice_instructions()
         probes = dict(practice_probes(self.settings))
         history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])
-        intervals = self.settings["N_PRAC3"]
-        for i in range(intervals):
+        windows = self.settings["PRAC_WINDOWS"]
+        for i, window in enumerate(windows):
             eff_type = "performance" if i % 2 == 0 else "random"
             self.run_interval(
                 i,
-                self.settings["PRAC_WINDOW"],
+                window,
                 eff_type,
                 phase="prac3",
                 practice_yoke=history,
             )
             if i + 1 in probes:
                 self.run_probe(probes[i + 1], after_interval=i, phase="prac3")
-            # 最后一个区段及其滑块由调用方随完成状态一起保存。
-            if self.formal_run is not None and i + 1 < intervals:
+            # 最后一个区段由调用方随完成状态一起保存。
+            if self.formal_run is not None and i + 1 < len(windows):
                 self.save()
 
     # ------------------------------------------------------------------ 休息

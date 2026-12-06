@@ -425,7 +425,10 @@ class ResilienceTests(unittest.TestCase):
 
     def test_third_practice_rejects_invalid_interval_records(self):
         meta = {
-            "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]]},
+            "运行参数": {
+                "PRAC_WINDOWS": [2.0, 2.0],
+                "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]],
+            },
             "第三轮练习完成": False,
         }
         header = "phase,interval_index,interval_status\n"
@@ -447,19 +450,29 @@ class ResilienceTests(unittest.TestCase):
                         meta, (header + rows).encode("utf-8"), no_probes
                     )
                 )
-        self.assertIsNone(
-            archive._third_practice_interval_count(
-                {"运行参数": {"N_PRAC3": 0}}, valid, no_probes
-            )
-        )
+        for settings in (
+            None,
+            {"PRAC_WINDOWS": [], "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]]},
+        ):
+            with self.subTest(settings=settings):
+                self.assertIsNone(
+                    archive._third_practice_interval_count(
+                        {"运行参数": settings}, valid, no_probes
+                    )
+                )
 
     def test_practice_probe_plan_covers_both_kinds_once(self):
-        settings = {"N_PRAC3": 4, "PRAC_PROBES": ((2, "efficacy"), (4, "reward"))}
+        settings = {
+            "PRAC_WINDOWS": [2.0, 2.0, 3.0, 4.0],
+            "PRAC_PROBES": ((2, "efficacy"), (4, "reward")),
+        }
         self.assertEqual(
             design.practice_probes(settings), ((2, "efficacy"), (4, "reward"))
         )
         with self.assertRaises(ValueError):
-            design.practice_probes({"N_PRAC3": 4})
+            design.practice_probes({"PRAC_WINDOWS": [2.0, 2.0, 3.0, 4.0]})
+        with self.assertRaises(ValueError):
+            design.practice_probes({"PRAC_PROBES": settings["PRAC_PROBES"]})
         for plan in (
             ((4, "efficacy"), (2, "reward")),  # 区段顺序与计划不符
             ((2, "reward"), (4, "efficacy")),  # 题型顺序反了
@@ -473,15 +486,22 @@ class ResilienceTests(unittest.TestCase):
         ):
             with self.subTest(plan=plan):
                 with self.assertRaises(ValueError):
-                    design.practice_probes({"N_PRAC3": 4, "PRAC_PROBES": plan})
+                    design.practice_probes(
+                        {"PRAC_WINDOWS": [2.0, 2.0, 3.0, 4.0], "PRAC_PROBES": plan}
+                    )
         for plan in ("efficacy", {"a": 1}, 2, None):
             with self.subTest(plan=plan):
                 with self.assertRaises(ValueError):
-                    design.practice_probes({"N_PRAC3": 4, "PRAC_PROBES": plan})
+                    design.practice_probes(
+                        {"PRAC_WINDOWS": [2.0, 2.0, 3.0, 4.0], "PRAC_PROBES": plan}
+                    )
 
     def test_third_practice_requires_planned_probes(self):
         meta = {
-            "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]]},
+            "运行参数": {
+                "PRAC_WINDOWS": [2.0, 2.0],
+                "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]],
+            },
             "第三轮练习完成": True,
         }
         intervals = "phase,interval_index,interval_status\nprac3,1,completed\nprac3,2,completed\n".encode()
@@ -554,7 +574,7 @@ class ResilienceTests(unittest.TestCase):
         # 滑块计划为 null 时，即使区段都完成也无法通过校验。
         self.assertIsNone(
             archive._third_practice_interval_count(
-                {**meta, "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": None}},
+                {**meta, "运行参数": {"PRAC_WINDOWS": [2.0, 2.0], "PRAC_PROBES": None}},
                 intervals,
                 probe_header.encode("utf-8"),
             )

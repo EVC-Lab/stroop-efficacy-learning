@@ -2,6 +2,8 @@
 
 ## Code Review Rules
 
+涉及参与者流程、实验员操作、数据格式或发布包的改动，在 `CHANGELOG.md` 的「未发布」中记录使用者能看到的变化。
+
 审查实验行为时，先核对 Grahek 等（2023）Study 2 的 **Experimental design**、相关分析方法和补充图 **S2A**。正文未给出实现细节时，用作者的公开日志或分析脚本核查，并注明观察到的结果及尚待确认的细节。Issue 用于追溯本项目的适配决策和待验收事项。报告方法偏差时，请注明所依据的论文章节、图、日志字段、脚本行号或已确认的项目决策。[论文与补充材料](https://doi.org/10.1093/cercor/bhac215) · [作者公开日志](https://github.com/igrahek/LFXC_EEG_2022/tree/eaebcb7a348109f20606a87f2210d3bb59bc7bf7/Data/Experiment2)
 
 - **实验协议与积分。** 按 Study 2 正文核对 288 个连续作答区段、区段末的积分及来源反馈、效能与积分两类主观探测。表现区段每答对一题得 10 分，随机区段从最近 10 个表现区段的积分中抽样。用公开日志复核逐段窗长、两条互补的实际来源序列和探测位置。日志中相邻带探测区段的编号差为 3–5，中间夹着 2–4 个无探测区段。项目重放两条来源序列，出题、作答速度和积分抽样均不得改动它们。补充图 S2A 展示效能概率的变化，逐段概率有可追溯的数值来源才填。初始积分池、练习独立计分和色词刺激属于本项目适配。[作者公开日志](https://github.com/igrahek/LFXC_EEG_2022/tree/eaebcb7a348109f20606a87f2210d3bb59bc7bf7/Data/Experiment2) · [项目调度与积分适配](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/5)
