@@ -9,6 +9,7 @@ from io import StringIO
 from pathlib import Path
 from uuid import uuid4
 
+from .design import practice_probes
 from .session_data import read_verified_snapshot
 from .session_summary import SessionSummary, summarize_session
 
@@ -160,25 +161,56 @@ def _valid_formal_lifecycle(meta):
     return status != "completed"
 
 
-def _third_practice_interval_count(meta, interval_data):
+def _third_practice_probe_count(meta, probe_data, *, started, completed):
+    """核对第三轮练习的滑块记录，返回 (已确认条数, 计划条数)。
+
+    已确认的记录须是计划的前若干道。只有区段完成后才能确认该题，
+    若已开始后续区段，前一道计划中的题必须已经确认。
+    """
+    settings = meta.get("运行参数")
+    try:
+        planned = practice_probes(settings if isinstance(settings, dict) else {})
+    except ValueError:
+        return None
+    found = []
+    with StringIO(probe_data.decode("utf-8-sig"), newline="") as stream:
+        for row in csv.DictReader(stream):
+            if row["阶段"] == "prac3":
+                found.append((row["区段"], row["插入位置"], row["探针类型"]))
+    expected = [(str(interval), str(interval), kind) for interval, kind in planned]
+    required = sum(interval < started for interval, _ in planned)
+    reachable = sum(interval <= completed for interval, _ in planned)
+    if not required <= len(found) <= reachable or found != expected[: len(found)]:
+        return None
+    return len(found), len(planned)
+
+
+def _third_practice_interval_count(meta, interval_data, probe_data):
     settings = meta.get("运行参数")
     expected = settings.get("N_PRAC3") if isinstance(settings, dict) else None
     if type(expected) is not int or expected < 1:
         return None
 
-    completed = 0
+    started = completed = 0
     with StringIO(interval_data.decode("utf-8-sig"), newline="") as stream:
-        for number, row in enumerate(csv.DictReader(stream), start=1):
+        for started, row in enumerate(csv.DictReader(stream), start=1):
             if (
-                number > expected
+                started > expected
+                or started != completed + 1
                 or row["阶段"] != "prac3"
-                or row["区段"] != str(number)
+                or row["区段"] != str(started)
                 or row["区段状态"] not in ("completed", "interrupted")
             ):
                 return None
             completed += row["区段状态"] == "completed"
 
-    if meta["第三轮练习完成"] != (completed == expected):
+    probe_counts = _third_practice_probe_count(
+        meta, probe_data, started=started, completed=completed
+    )
+    if probe_counts is None:
+        return None
+    confirmed, planned = probe_counts
+    if meta["第三轮练习完成"] != (completed == expected and confirmed == planned):
         return None
     return completed
 
@@ -219,7 +251,7 @@ def describe_session(
             return False
         if meta["采集阶段"] == "prac3":
             practice_intervals = _third_practice_interval_count(
-                meta, files["intervals.csv"]
+                meta, files["intervals.csv"], files["probes.csv"]
             )
             return practice_intervals is not None
         return True

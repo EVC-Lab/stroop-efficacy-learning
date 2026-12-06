@@ -382,8 +382,9 @@ class OperatorResilienceTests(unittest.TestCase):
         self.assertEqual(start.call_args.kwargs["stage"], "main")
 
     def test_save_failure_warning_is_shown_for_quick_run(self):
+        archive_path = self.root / ("archive-directory" + "x" * 144)
         result = SimpleNamespace(
-            status="error", path=self.root / "archive", detail="", save_failed=True
+            status="error", path=archive_path, detail="", save_failed=True
         )
         entry = SimpleNamespace(
             session_id="synthetic", snapshot="current", completed=0, summary=None
@@ -392,8 +393,17 @@ class OperatorResilienceTests(unittest.TestCase):
         def interact(dialog):
             dialog.findChild(QtWidgets.QToolButton, "development_toggle").click()
             self.button(dialog, "启动快跑").click()
-            label = dialog.findChild(QtWidgets.QLabel, "session_result")
-            self.assertIn("结束时的保存失败", label.text())
+            self.app.processEvents()
+            details = dialog.findChild(QtWidgets.QTextEdit, "session_result")
+            self.assertIn("结束时的保存失败", details.toPlainText())
+            self.assertIn(str(archive_path), details.toPlainText())
+            self.assertEqual(details.verticalScrollBar().maximum(), 0)
+            scroll = dialog.findChild(QtWidgets.QScrollArea)
+            self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+            last_button = self.button(dialog, "开始任务")
+            viewport = scroll.viewport()
+            x = last_button.mapTo(viewport, QtCore.QPoint()).x()
+            self.assertLessEqual(x + last_button.width(), viewport.width())
 
         with (
             patch.object(operator, "confirm_action", return_value=True),

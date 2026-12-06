@@ -1,6 +1,10 @@
 """常驻实验员登记与场次结果界面。"""
 
-from PyQt6 import QtCore, QtWidgets
+from math import ceil
+from pathlib import Path
+from tempfile import gettempdir
+
+from PyQt6 import QtCore, QtGui, QtWidgets
 from psychopy.gui.qtgui import ensureQtApp
 
 from stroop_efficacy.archive import (
@@ -31,7 +35,83 @@ from .session_browser import browse_sessions
 from .session_result import performance_lines
 
 
+class WrappingText(QtWidgets.QTextEdit):
+    """按窗口宽度折行，保留可复制的完整路径和会话编号。"""
+
+    def __init__(self, text=""):
+        super().__init__()
+        self.setReadOnly(True)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
+        self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.setStyleSheet("background: transparent;")
+        self.setWordWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.document().setDocumentMargin(0)
+        policy = self.sizePolicy()
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        self.setPlainText(text)
+        self.textChanged.connect(self.updateGeometry)
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(0, self.fontMetrics().height())
+
+    def sizeHint(self):
+        return self.minimumSizeHint()
+
+    def heightForWidth(self, width):
+        document = self.document().clone()
+        document.setTextWidth(width)
+        return ceil(document.size().height())
+
+
 class OperatorDialog(QtWidgets.QDialog):
+    def __init__(self):
+        super().__init__()
+        content = QtWidgets.QWidget()
+        self.content_layout = QtWidgets.QVBoxLayout(content)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(content)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(scroll)
+        self.setMinimumWidth(520)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # 窗口显示后，Qt 才能提供标题栏和边框的实际尺寸。
+        QtCore.QTimer.singleShot(0, self.fit_content)
+
+    def work_area(self):
+        return self.screen().availableGeometry().adjusted(8, 8, -8, -8)
+
+    def content_height(self):
+        self.content_layout.activate()
+        height = self.content_layout.totalHeightForWidth(self.width())
+        return height if height >= 0 else self.content_layout.sizeHint().height()
+
+    def fit_content(self, *, height=None):
+        area = self.work_area()
+        borders = self.frameGeometry().size() - self.size()
+        limit = area.size() - borders
+        self.setMaximumSize(limit)
+        self.setMinimumSize(
+            min(520, limit.width()), min(self.content_height(), limit.height())
+        )
+        if height is not None:
+            self.resize(self.width(), height)
+
+        if not self.isVisible() or self.isMinimized():
+            return
+        frame = self.frameGeometry()
+        x = max(area.left(), min(frame.x(), area.right() + 1 - frame.width()))
+        y = max(area.top(), min(frame.y(), area.bottom() + 1 - frame.height()))
+        if frame.topLeft() != QtCore.QPoint(x, y):
+            self.move(x, y)
+
     def keyPressEvent(self, event):
         if event.key() == QtCore.Qt.Key.Key_Escape:
             event.accept()
@@ -81,11 +161,12 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         root = project.root if project else None
     rehearsal_root = app_data_root() if collection is not None else root
     formal_root = batch.root if batch else root
+    quick_archive_root = Path(gettempdir()) / f"stroop-efficacy-{new_session_id()}"
+    quick_root = quick_archive_root / "quick"
 
     dialog = OperatorDialog()
     dialog.setWindowTitle("色词 Stroop · 实验员登记")
-    dialog.setMinimumWidth(520)
-    layout = QtWidgets.QVBoxLayout(dialog)
+    layout = dialog.content_layout
 
     form = QtWidgets.QGridLayout()
     form.setColumnStretch(1, 1)
@@ -104,7 +185,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     direction_field.addItem("自动（按编号最后一个数字）", "自动")
     direction_field.addItem("手动指定 A", "正向")
     direction_field.addItem("手动指定 B", "反向")
-    path = plain_label(str(root) if root is not None else "尚未选择项目")
+    path = WrappingText(str(root) if root is not None else "尚未选择项目")
     path.setObjectName("archive_path")
     for row, (caption, field) in enumerate(
         (
@@ -147,7 +228,6 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     progress_layout.setSpacing(2)
     progress_lines = [plain_label("") for _ in range(len(STAGE_LABELS) + 5)]
     for line in progress_lines:
-        line.setWordWrap(False)
         progress_layout.addWidget(line)
     formal_layout.addWidget(progress_widget)
     formal_buttons = QtWidgets.QHBoxLayout()
@@ -181,8 +261,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         contents.hide()
 
         def show_contents(visible):
-            previous_height = fit_content()
-            previous_size = dialog.size()
+            extra_height = dialog.height() - dialog.content_height()
             if visible and on_open is not None:
                 on_open()
             toggle.setArrowType(
@@ -191,10 +270,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                 else QtCore.Qt.ArrowType.RightArrow
             )
             contents.setVisible(visible)
-            height = fit_content()
-            dialog.resize(
-                previous_size.width(), previous_size.height() + height - previous_height
-            )
+            dialog.fit_content(height=dialog.content_height() + max(0, extra_height))
 
         toggle.toggled.connect(show_contents)
 
@@ -210,13 +286,15 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     development.setObjectName("development_controls")
     dev_layout = QtWidgets.QFormLayout(development)
     dev_layout.setContentsMargins(16, 0, 0, 0)
-    quick_root = root / "quick" if root is not None else None
-    dev_path = plain_label(str(quick_root) if quick_root is not None else "")
+    dev_layout.setFieldGrowthPolicy(
+        QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+    )
+    dev_path = WrappingText(str(quick_root))
     dev_path.setObjectName("development_archive_path")
     dev_start = QtWidgets.QPushButton("启动快跑")
     dev_start.setAutoDefault(False)
     dev_layout.addRow("测试编号", plain_label("自动生成"))
-    dev_layout.addRow("保存位置", dev_path)
+    dev_layout.addRow("临时保存位置", dev_path)
     dev_layout.addRow(dev_start)
     add_disclosure("开发与验证", "development", development)
 
@@ -224,12 +302,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     layout.addWidget(notice)
     latest = QtWidgets.QGroupBox("最近一场")
     latest_layout = QtWidgets.QVBoxLayout(latest)
-    result_label = plain_label("")
-    result_label.setObjectName("session_result")
-    result_label.setTextInteractionFlags(
-        QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
-    )
-    latest_layout.addWidget(result_label)
+    result_text = WrappingText()
+    result_text.setObjectName("session_result")
+    latest_layout.addWidget(result_text)
     folder = QtWidgets.QPushButton("打开场次目录")
     latest_layout.addWidget(folder, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
     layout.addWidget(latest)
@@ -260,8 +335,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                     notice.setText(str(exc))
                     return None
                 kwargs["archive_root"] = root
-                if mode == "formal":
-                    kwargs["batch"] = batch
+                kwargs["batch"] = batch
         return run_in_task_window(start_session, info, mode, **kwargs)
 
     def show_device_check():
@@ -301,7 +375,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                 lines.append("结束时的保存失败。上方状态仅反映当前可读取的记录。")
         if result.detail:
             lines.append(result.detail)
-        result_label.setText("\n".join(lines))
+        result_text.setPlainText("\n".join(lines))
         folder.setVisible(last_path is not None)
         latest.show()
         update_preview()
@@ -309,25 +383,14 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             new_code.setFocus()
 
     def show_history():
-        scope = (
-            {"batch": batch, "rehearsal_root": rehearsal_root}
-            if collection is not None
-            else {}
-        )
+        scope = {"quick_root": quick_archive_root}
+        if collection is not None:
+            scope.update(batch=batch, rehearsal_root=rehearsal_root)
         browse_sessions(root, selected_code or "", dialog, **scope)
         update_preview()
 
-    def fit_content():
-        # The default Qt minimum can clip labels after the dialog grows.
-        layout.activate()
-        height = layout.totalHeightForWidth(dialog.width())
-        if height < 0:
-            height = layout.sizeHint().height()
-        dialog.setMinimumHeight(height)
-        return height
-
     def show_collection():
-        nonlocal project, batch, root, formal_root, quick_root, selected_code, last_path
+        nonlocal project, batch, root, formal_root, selected_code, last_path
         selected = request_collection(dialog, collection, project, batch)
         if selected is None:
             return
@@ -335,7 +398,6 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             project, batch = selected
             root = project.root
             formal_root = batch.root if batch else root
-            quick_root = root / "quick"
             selected_code = last_path = None
             code_field.clear()
             with QtCore.QSignalBlocker(direction_field):
@@ -353,11 +415,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         caption = str(shown_root) if shown_root else "尚未选择项目"
         if collection.override:
             caption += " · 环境变量指定项目"
-        path.setText(caption)
+        path.setPlainText(caption)
         open_archive.setEnabled(root is not None)
         new_code.setEnabled(batch is not None)
-        dev_start.setEnabled(root is not None)
-        dev_path.setText(str(quick_root) if quick_root else "请先选择项目")
 
     def open_registration(*, view_current=False):
         nonlocal last_path, selected_code
@@ -447,7 +507,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         # Apply row visibility before the disclosure uses the dialog's size hint.
         progress_layout.activate()
         progress_widget.updateGeometry()
-        fit_content()
+        dialog.fit_content()
         return progress
 
     def selected_info():
@@ -530,14 +590,15 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             dialog,
             "确认启动",
             f"{code} · {MODES['quick']} · 效能序列 {sequence}",
-            f"窗口模式，12 个区段，仅供检查流程。\n保存位置  {quick_root / code}",
+            f"窗口模式，12 个区段，仅供检查流程。\n临时保存位置  {quick_root / code}",
             "确认启动",
         ):
-            result = start_current(info, "quick")
-            if result is not None:
-                show_result(result, code, "quick")
+            result = run_in_task_window(
+                start_session, info, "quick", archive_root=quick_archive_root
+            )
+            show_result(result, code, "quick")
 
-    rehearsal.status_changed.connect(fit_content)
+    rehearsal.status_changed.connect(dialog.fit_content)
     new_code.clicked.connect(lambda: open_registration())
     view_profile.clicked.connect(lambda: open_registration(view_current=True))
     plan_choice.currentIndexChanged.connect(update_preview)

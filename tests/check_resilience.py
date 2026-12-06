@@ -424,25 +424,142 @@ class ResilienceTests(unittest.TestCase):
         )
 
     def test_third_practice_rejects_invalid_interval_records(self):
-        meta = {"运行参数": {"N_PRAC3": 2}, "第三轮练习完成": False}
+        meta = {
+            "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]]},
+            "第三轮练习完成": False,
+        }
         header = "阶段,区段,区段状态\n"
         valid = (header + "prac3,1,completed\nprac3,2,interrupted\n").encode("utf-8")
-        self.assertEqual(archive._third_practice_interval_count(meta, valid), 1)
+        no_probes = b""
+        first_probe = "阶段,区段,插入位置,探针类型\nprac3,1,1,efficacy\n".encode()
+        self.assertEqual(
+            archive._third_practice_interval_count(meta, valid, first_probe), 1
+        )
         for rows in (
             "prac3,2,completed\n",
             "prac1,1,completed\n",
             "prac3,1,invalid\n",
-            "prac3,1,completed\nprac3,2,completed\n",
             "prac3,1,completed\nprac3,2,completed\nprac3,3,completed\n",
         ):
             with self.subTest(rows=rows):
                 self.assertIsNone(
                     archive._third_practice_interval_count(
-                        meta, (header + rows).encode("utf-8")
+                        meta, (header + rows).encode("utf-8"), no_probes
                     )
                 )
         self.assertIsNone(
-            archive._third_practice_interval_count({"运行参数": {"N_PRAC3": 0}}, valid)
+            archive._third_practice_interval_count(
+                {"运行参数": {"N_PRAC3": 0}}, valid, no_probes
+            )
+        )
+
+    def test_practice_probe_plan_covers_both_kinds_once(self):
+        settings = {"N_PRAC3": 4, "PRAC_PROBES": ((2, "efficacy"), (4, "reward"))}
+        self.assertEqual(
+            design.practice_probes(settings), ((2, "efficacy"), (4, "reward"))
+        )
+        with self.assertRaises(ValueError):
+            design.practice_probes({"N_PRAC3": 4})
+        for plan in (
+            ((4, "efficacy"), (2, "reward")),  # 区段顺序与计划不符
+            ((2, "reward"), (4, "efficacy")),  # 题型顺序反了
+            ((2, "efficacy"), (2, "reward")),  # 同一区段两次
+            ((2, "efficacy"),),  # 缺一类题
+            (),
+            ((2, "efficacy"), (6, "reward")),  # 超出练习区段
+            (("2", "efficacy"), (4, "reward")),  # 区段号不是整数
+            ((2, ["efficacy"]), (4, "reward")),  # 题型不是字符串
+            ((2, "unknown"), (4, "reward")),  # 无法识别的题型
+        ):
+            with self.subTest(plan=plan):
+                with self.assertRaises(ValueError):
+                    design.practice_probes({"N_PRAC3": 4, "PRAC_PROBES": plan})
+        for plan in ("efficacy", {"a": 1}, 2, None):
+            with self.subTest(plan=plan):
+                with self.assertRaises(ValueError):
+                    design.practice_probes({"N_PRAC3": 4, "PRAC_PROBES": plan})
+
+    def test_third_practice_requires_planned_probes(self):
+        meta = {
+            "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]]},
+            "第三轮练习完成": True,
+        }
+        intervals = (
+            "阶段,区段,区段状态\nprac3,1,completed\nprac3,2,completed\n".encode()
+        )
+        probe_header = "阶段,区段,插入位置,探针类型\n"
+        complete = probe_header + "prac3,1,1,efficacy\nprac3,2,2,reward\n"
+        self.assertEqual(
+            archive._third_practice_interval_count(
+                meta, intervals, complete.encode("utf-8")
+            ),
+            2,
+        )
+        for probes in (
+            "",  # 两道滑块都没有确认
+            "prac3,1,1,efficacy\n",
+            "prac3,1,1,efficacy\nprac3,2,2,efficacy\n",  # 类型顺序不符
+            "prac3,2,2,efficacy\nprac3,1,1,reward\n",  # 位置顺序不符
+            "main,1,1,efficacy\n",  # 只有正式探测，练习滑块缺失
+        ):
+            with self.subTest(probes=probes):
+                self.assertIsNone(
+                    archive._third_practice_interval_count(
+                        meta,
+                        intervals,
+                        (probe_header + probes).encode("utf-8")
+                        if probes
+                        else probe_header.encode("utf-8"),
+                    )
+                )
+        # 正式探测行不参与练习核对：混在练习行之前的 main 行不影响计数。
+        self.assertEqual(
+            archive._third_practice_interval_count(
+                meta,
+                intervals,
+                (
+                    probe_header
+                    + "main,1,1,efficacy\nprac3,1,1,efficacy\nprac3,2,2,reward\n"
+                ).encode("utf-8"),
+            ),
+            2,
+        )
+        partial = {**meta, "第三轮练习完成": False}
+        self.assertEqual(
+            archive._third_practice_interval_count(
+                partial,
+                intervals,
+                (probe_header + "prac3,1,1,efficacy\n").encode("utf-8"),
+            ),
+            2,
+        )
+        # 已开始第二段时，第一段反馈后的滑块必须已确认。
+        self.assertIsNone(
+            archive._third_practice_interval_count(
+                partial, intervals, probe_header.encode("utf-8")
+            )
+        )
+        # 第二段中断时，第二道题不应出现。
+        interrupted = intervals.replace(b"prac3,2,completed", b"prac3,2,interrupted")
+        self.assertIsNone(
+            archive._third_practice_interval_count(
+                partial, interrupted, complete.encode("utf-8")
+            )
+        )
+        self.assertIsNone(
+            archive._third_practice_interval_count(
+                {**meta, "第三轮练习完成": False},
+                intervals,
+                complete.encode("utf-8"),
+            )
+        )
+        # 滑块计划为 null 时，即使区段都完成也无法通过校验。
+        self.assertIsNone(
+            archive._third_practice_interval_count(
+                {**meta, "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": None}},
+                intervals,
+                probe_header.encode("utf-8"),
+            )
         )
 
     def test_progress_preserves_sequence_conflict_and_archive_warning(self):

@@ -130,21 +130,61 @@ class ExperimentInteractionTests(unittest.TestCase):
     def test_practice_legend_draws_both_scoring_sources(self):
         icons = Mock()
         trial = SimpleNamespace(
-            win=Mock(), settings={"FONT": "synthetic"}, feedback_icons=icons
+            win=Mock(),
+            settings={"FONT": "synthetic", "POINT_PER_CORRECT": 15},
+            feedback_icons=icons,
         )
         with patch.object(experiment.visual, "TextStim") as text:
-            experiment.StroopEfficacyExp._draw_feedback_legend(trial)
+            draw = experiment.StroopEfficacyExp._prepare_feedback_legend(trial)
+            icons.draw.assert_not_called()
+            draw()
         self.assertEqual(
             icons.draw.call_args_list,
             [
-                unittest.mock.call("performance", center=(-0.24, -0.12)),
-                unittest.mock.call("random", center=(0.24, -0.12)),
+                unittest.mock.call("performance", center=(-0.28, -0.045)),
+                unittest.mock.call("random", center=(0.28, -0.045)),
             ],
         )
         self.assertEqual(
             [call.args[1] for call in text.call_args_list],
-            ["按表现计分", "随机计分", "按空格开始。"],
+            [
+                "按表现计分",
+                "每答对一题得 15 分",
+                "随机计分",
+                "系统随机给分，与本段作答无关",
+                "按 → 或空格查看下一页指导语。",
+            ],
         )
+
+    def test_slider_guide_draws_both_questions_with_their_endpoints(self):
+        trial = SimpleNamespace(win=Mock(), settings={"FONT": "synthetic"})
+        with (
+            patch.object(experiment.visual, "TextStim") as text,
+            patch.object(experiment.visual, "Line") as line,
+            patch.object(experiment.visual, "Circle") as circle,
+        ):
+            draw = experiment.StroopEfficacyExp._prepare_slider_guide(trial)
+            text.return_value.draw.assert_not_called()
+            draw()
+            draw()
+
+        self.assertEqual(text.call_count, 8)
+        labels = [call.args[1] for call in text.call_args_list]
+        self.assertEqual(
+            labels[:6],
+            [
+                label
+                for kind in ("efficacy", "reward")
+                for label in design.PROBE_QUESTIONS[kind]
+            ],
+        )
+        self.assertIn("用鼠标拖动圆点，也可以按 ← 或 → 调整位置。", labels[6])
+        self.assertIn("先移开再移回", labels[6])
+        self.assertEqual(labels[7], "按 ← 查看上一页指导语　　按空格开始练习")
+        self.assertEqual(line.call_count, 3)
+        self.assertEqual(circle.call_count, 2)
+        self.assertEqual(line.return_value.draw.call_count, 6)
+        self.assertEqual(circle.return_value.draw.call_count, 4)
 
     def test_instruction_screen_draws_extra_and_escape_interrupts(self):
         trial = SimpleNamespace(
@@ -233,7 +273,7 @@ class ExperimentInteractionTests(unittest.TestCase):
         for response, text, correct, status in (
             (("d", 10.4, None), "正确", 1, "responded"),
             (("f", 10.4, None), "错误", 0, "responded"),
-            (("", None, None), "太慢", 0, "timeout"),
+            (("", None, None), "超时", 0, "timeout"),
         ):
             with self.subTest(text=text), patch.object(experiment.core, "wait"):
                 trial, run = self.practice(response)
@@ -330,9 +370,12 @@ class ExperimentInteractionTests(unittest.TestCase):
                 self.assertEqual(trial.timed_input.poll_keys.call_count, 4)
                 self.assertEqual(trial.rows_probes[0]["滑块起点"], start)
                 self.assertEqual(trial.rows_probes[0]["评价值"], start)
-                self.assertEqual(trial.probe_q.text, "你预计接下来的区段得分会有多高？")
                 self.assertEqual(
-                    (trial.probe_lab_l.text, trial.probe_lab_r.text), ("很低", "很高")
+                    trial.probe_q.text, "你觉得自己目前获得积分的频率有多高？"
+                )
+                self.assertEqual(
+                    (trial.probe_lab_l.text, trial.probe_lab_r.text),
+                    ("从不获得积分", "每段都获得积分"),
                 )
 
     def test_probe_ignores_outside_and_unchanged_mouse_clicks(self):
@@ -347,13 +390,39 @@ class ExperimentInteractionTests(unittest.TestCase):
         self.assertEqual(mouse.getPos.call_count, 2)
         self.assertEqual(trial.rows_probes[0]["评价值"], 53.33)
 
+    def test_practice_probe_uses_shared_wording_and_own_stage(self):
+        mouse = SimpleNamespace(getPressed=lambda: [False])
+        trial, patches = self.probe([["right"], ["space"]], mouse)
+        with patches[0], patches[1], patches[2]:
+            experiment.StroopEfficacyExp.run_probe(trial, "efficacy", 3, phase="prac3")
+        row = trial.rows_probes[0]
+        self.assertEqual((row["阶段"], row["组块"], row["区段"]), ("prac3", "", 4))
+        question, left, right = design.PROBE_QUESTIONS["efficacy"]
+        self.assertEqual(trial.probe_q.text, question)
+        self.assertEqual(
+            (trial.probe_lab_l.text, trial.probe_lab_r.text), (left, right)
+        )
+        self.assertEqual(row["探针类型"], "efficacy")
+
+        unknown, patches = self.probe([["space"]], mouse)
+        with (
+            patches[0],
+            patches[1],
+            patches[2],
+            self.assertRaises(ValueError),
+        ):
+            experiment.StroopEfficacyExp.run_probe(unknown, "score", 0)
+        self.assertEqual(unknown.rows_probes, [])
+
     def test_probe_clamps_mouse_rating_and_allows_escape(self):
         mouse = SimpleNamespace(getPressed=lambda: [True], getPos=lambda: (1.0, -0.04))
         trial, patches = self.probe([["space"]], mouse)
         with patches[0], patches[1], patches[2]:
-            experiment.StroopEfficacyExp.run_probe(trial, "score", None)
+            experiment.StroopEfficacyExp.run_probe(trial, "reward", None)
         self.assertEqual(trial.rows_probes[0]["评价值"], 100)
         self.assertEqual(trial.rows_probes[0]["区段"], "")
+        self.assertEqual(trial.rows_probes[0]["阶段"], "main")
+        self.assertEqual(trial.rows_probes[0]["探针类型"], "reward")
 
         trial, patches = self.probe(
             [["escape"]], SimpleNamespace(getPressed=lambda: [False])

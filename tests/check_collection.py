@@ -346,6 +346,7 @@ def verify_operator(settings, project, first, second, code):
     with patch.dict(os.environ, {DATA_DIR_ENV: str(project.root)}):
         overridden = CollectionSettings(settings=settings.settings)
     project_verify = Project.verify
+    temp_root = project.root.parent / "operator-temp"
     disconnect_on_practice = False
     project_available = True
 
@@ -363,8 +364,8 @@ def verify_operator(settings, project, first, second, code):
         nonlocal disconnect_on_practice, project_available
         button(dialog, "登记参与者").click()
         field = dialog.findChild(QtWidgets.QLineEdit, "participant_code")
-        path = dialog.findChild(QtWidgets.QLabel, "archive_path")
-        assert field.text() == code and "环境变量指定项目" in path.text()
+        path = dialog.findChild(QtWidgets.QTextEdit, "archive_path")
+        assert field.text() == code and "环境变量指定项目" in path.toPlainText()
 
         settings_button = button(dialog, "采集设置")
         for _ in range(2):
@@ -387,21 +388,24 @@ def verify_operator(settings, project, first, second, code):
         dialog.findChild(QtWidgets.QToolButton, "development_toggle").click()
         quick = button(dialog, "启动快跑")
         quick.click()
-        assert start.call_count == 1
-        project_available = True
-        quick.click()
+        assert start.call_count == 2 and not project_available
         assert start.call_args.args[1] == "quick"
-        assert start.call_args.kwargs == {"archive_root": project.root}
+        quick_archive = start.call_args.kwargs["archive_root"]
+        assert quick_archive.parent == temp_root
+        project_available = True
 
         settings_button.click()
         assert field.text() == ""
         active = dialog.findChild(QtWidgets.QLabel, "active_batch")
         assert second.description in active.text()
-        assert str(second.root) in path.text()
+        assert str(second.root) in path.toPlainText()
         assert not button(dialog, "练习").isEnabled()
+        path = dialog.findChild(QtWidgets.QTextEdit, "development_archive_path")
+        assert path.toPlainText() == str(quick_archive / "quick")
 
     with (
         patch.object(operator.OperatorDialog, "exec", drive),
+        patch.object(operator, "gettempdir", return_value=str(temp_root)),
         patch.object(
             operator, "request_registration", return_value=(code, False)
         ) as registration,
@@ -428,13 +432,15 @@ def verify_operator(settings, project, first, second, code):
 
 
 def verify_history_scope(project, first, rehearsal_root):
+    quick_root = rehearsal_root.parent / "quick-temp"
+
     def inspect(dialog):
         options = dialog.findChild(QtWidgets.QComboBox, "archive_mode_filter")
         choices = {options.itemData(i) for i in range(options.count())}
         assert choices == expected | {""}
 
     for root, batch, expected in (
-        (None, None, {"rehearsal"}),
+        (None, None, {"rehearsal", "quick"}),
         (project.root, None, {"rehearsal", "quick"}),
         (project.root, first, {"rehearsal", "quick", "formal"}),
     ):
@@ -445,10 +451,16 @@ def verify_history_scope(project, first, rehearsal_root):
             ) as sessions,
         ):
             session_browser.browse_sessions(
-                root, "", None, batch=batch, rehearsal_root=rehearsal_root
+                root,
+                "",
+                None,
+                batch=batch,
+                rehearsal_root=rehearsal_root,
+                quick_root=quick_root,
             )
         mode_roots = sessions.call_args.kwargs["mode_roots"]
         assert set(mode_roots) == expected and mode_roots["rehearsal"] == rehearsal_root
+        assert mode_roots["quick"] == quick_root
         if batch is not None:
             assert mode_roots["formal"] == batch.root
 
@@ -500,7 +512,7 @@ def verify_project_access(root, project, first, settings):
     assert "读取权限" in warning.call_args.args[2]
 
 
-def verify_rehearsal_without_project(settings, root):
+def verify_local_modes_without_project(settings, root):
     assert settings.restore() == (None, None, "")
 
     def drive(dialog):
@@ -516,13 +528,19 @@ def verify_rehearsal_without_project(settings, root):
         assert "无法打开演练目录" in status.text()
         directory_button.click()
         button(dialog, "练习检测").click()
+        dialog.findChild(QtWidgets.QToolButton, "development_toggle").click()
+        quick = button(dialog, "启动快跑")
+        assert quick.isEnabled()
+        quick.click()
         button(dialog, "查找场次").click()
         assert not button(dialog, "登记参与者").isEnabled()
 
     with (
         patch.object(operator.OperatorDialog, "exec", drive),
         patch.object(operator, "app_data_root", return_value=root),
+        patch.object(operator, "gettempdir", return_value=str(root.parent / "temp")),
         patch.object(operator, "choose_practice", return_value="prac1"),
+        patch.object(operator, "confirm_action", return_value=True),
         patch.object(operator, "browse_sessions") as history,
         patch.object(rehearsal, "open_folder") as folder,
         patch.object(
@@ -536,11 +554,15 @@ def verify_rehearsal_without_project(settings, root):
             version="验证",
             collection=settings,
         )
-    assert start.call_args.args[1] == "rehearsal"
-    assert start.call_args.kwargs["archive_root"] == root
+    rehearse, quick = start.call_args_list
+    assert rehearse.args[1] == "rehearsal" and rehearse.kwargs["archive_root"] == root
+    assert quick.args[1] == "quick" and quick.args[0]["被试编号"].startswith("QA-")
+    quick_archive = quick.kwargs["archive_root"]
+    assert quick_archive.parent == root.parent / "temp"
     assert folder.call_args.args[0] == root / "rehearsal"
     assert history.call_args.args[0] is None
     assert history.call_args.kwargs["rehearsal_root"] == root
+    assert history.call_args.kwargs["quick_root"] == quick_archive
 
 
 if __name__ == "__main__":
@@ -552,7 +574,7 @@ if __name__ == "__main__":
         )
         settings = CollectionSettings(settings=store)
         rehearsal_root = root / "machine"
-        verify_rehearsal_without_project(settings, rehearsal_root)
+        verify_local_modes_without_project(settings, rehearsal_root)
         verify_retry_after_first_batch_failure(root, settings)
         settings.settings.clear()
         project, first = verify_picker(root / "project", settings)
