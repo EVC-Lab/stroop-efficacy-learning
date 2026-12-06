@@ -1,61 +1,26 @@
 # 变更记录
 
-## 开发中
+## 未发布
 
-- 合并为一个 PsychoPy Studio 入口，使用四色色词 Stroop 和定长连续作答区段。
-- 练习涵盖两种计分来源。会话信息记录脚本版本、运行参数和正式刺激计数。
-- 第三轮「连续作答」先用两页可来回翻看的说明介绍计分，并展示两种滑块题的作答界面，再在第 2、4 段反馈之后各加一道滑块练习题，先效能后奖赏，与正式任务共用题干、端点和作答操作。练习滑块记入 `probes.csv` 的 `阶段=prac3`。四段连续作答和两道滑块都完成后才记为练习完成，存档核对同时检查出现位置和类型（#45）。
-- 奖赏滑块题干按 Study 2 方法段的获奖频率定稿：「你觉得自己目前获得积分的频率有多高？」，端点为「从不获得积分」「每段都获得积分」，替换原先的得分预期版本（#45）。
+- 第三轮「连续作答」加入两页可前后切换的指导语。两类滑块分别在第 2、4 段反馈后练习，与正式任务共用题干、端点和作答操作。四段作答和两道滑块均完成后才记为练习完成。 [PR #46](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/46)
+- 奖赏探测询问当前获得积分的频率，端点为「从不获得积分」和「每段都获得积分」。 [Issue #45](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/45)
+- 实验员窗口按屏幕可用区域布局，长路径可换行。开发快跑写入独立的系统临时目录，可直接启动。 [PR #46](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/46)
+- 导出格式升为 v5。`trials.csv`、`intervals.csv` 和 `probes.csv` 使用英文表头，场次摘要、练习进度回读和快照校验已同步。中英数据字典记录字段含义、单位和合表键。 [PR #49](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/49) · [中英数据字典](docs/behavior-data-dictionary.md)
 
-## 研究一历史版本
+## [0.1.0-beta.1](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/standalone-v0.1.0-beta.1) — 2026-12-04
 
-以下条目记录迁入前的研究一实现，对应原脚本和 `v1.2` 等历史标签。
+内部演练版，基于提交 `64f9260`。
 
-### v1.2 — 2026-11-22
+- 新增独立的「内部演练」入口，无需登记参与者即可走完三轮练习和 288 个区段。参与者采集与内部演练分别归档。 [PR #39](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/39)
+- 在界面中设置项目文件夹并创建采集批次。项目共用参与者登记库，各批独立分配编号、记录进度和归档。预实验与正式采集共用参与者入口。 [PR #32](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/32) · [PR #41](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/41)
+- 三轮练习独立启动、保存和补练。程序按存档管理练习与正式任务进度，登记页显示最近一场的练习表现或任务积分。 [PR #29](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/29) · [PR #32](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/32)
+- 区段反馈用键帽和骰子标记计分来源。正式任务的两类滑块使用随机起点，导出格式 v4 分别记录起点和确认值。 [PR #27](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/27) · [PR #43](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/43)
+- CI 生成测试覆盖率报告并上传至 Codecov，增加了登记、采集、归档和打包回归。 [PR #37](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/37) · [PR #38](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/38)
 
-**修复：正式任务跑两个试次就崩溃退出**
+## [0.1.0-alpha.1](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/standalone-v0.1.0-alpha.1) — 2026-11-29
 
-- 根因：PsychoPy 2024.2.4 的 `psychopy.hardware.mouse.Mouse` 已删除 `getPressed()`，
-  旧代码 `try` 分支恰好拿到这个类，第 2 个正式试次后的第一个 VAS 探针抛 `AttributeError`。
-- 改为优先 `event.Mouse`，并新增 `mouse_left_pressed()` 兼容层
-  （`getPressed()` → `getLeftButtonPressed()`）。
-- 探针增加 `←` / `→` 键兜底，鼠标失灵时被试仍可作答。
-- `__main__` 增加异常保护：崩溃时先落盘已采集数据，并把 traceback 写入 `data/<...>/error.log`。
+部署试用版，基于提交 `fec078f`。
 
-**同期调整（未单独编号）**
-
-- 视觉：背景改纯黑 `rgb255(0,0,0)`；新增 `rgb255()` 换算函数，修正 `(0,0,0)` 其实是中灰、
-  `(128,128,128)` 会被截断成纯白的问题。
-- 圆盘：`CUE_FILL_COLOR` 与描边同色，呈实心中灰圆盘；圆环从 Cue 阶段起持续到第二条反馈结束。
-- 时序：按 Fig.1 新增 `ISI_DUR = 1.0 s`（目标消失后、反馈前的空屏），Cue 阶段保留中央十字
-  （`FIX_ON_CUE`）；`FIX_ON_BLACK` 控制是否单独呈现“只有十字的黑屏”。
-- 效能反馈图标：灰方块改为三层叠出的实体键帽，支持 `BTN_ICON_IMG` 换自定义 PNG。
-- 新增 `SKIP_PRACTICE` / `DEADLINE_WHEN_SKIPPED`：可跳过全部练习与校准直接跑正式试次
-  （**正式采集须保持 `False`**，否则反应时限不是个体化的）。
-
----
-
-### v1.1 — 2026-11-21
-
-**新增：实验前被试信息登记**
-
-- `ask_info()`：Qt 对话框登记姓名、被试编号、年龄、性别、漂移方向（支持中文输入法）。
-- 编号留空自动生成 `S` + 月日时分；漂移方向选“自动”时按编号末位奇偶分配（奇数正向 / 偶数反向），
-  天然满足文档 1.2 的“一半正向、一半反向”。
-- `confirm_info()`：全屏确认页，按 `R` 返回重填、空格开始，避免编号打错毁掉整场数据。
-- 输出目录改为惰性创建，命名 `<编号>_<姓名>_<时间戳>`，过滤 `/ \ : * ? " < > |` 等非法字符。
-- `meta.json` 增记姓名、年龄、性别。
-
----
-
-### v1.0 — 2026-11-21
-
-**首个可运行版本**
-
-- 严格按《实验内容》1.1–1.5 实现：练习1 颜色—按键（80）→ 练习2 Stroop（30）→
-  时限校准（100）→ 练习4 反馈介绍（30）→ 正式 288 试次（一致/不一致/中性 = 108/108/72）+ 主观探针。
-- `make_trajectory()`：效能概率在 0.1–0.9 间连续漂移，种子固定，`reverse=True` 出镜像序列。
-- `RewardWindow`：长度 10 的 yoking 队列，初始 8 奖 2 无；随机试次直接抽样，保证两类奖赏率匹配。
-- `next_deadline()`：80% 阈限阶梯，末 20 试次时限的中位数作为个体化反应时限。
-- `make_probe_schedule()`：每 2–4 试次插入探针，两类探针交替。
-- 修掉一个隐蔽错误：“又对又快”必须 = 正确 **且** RT ≤ 时限；只按速度判定会让阶梯一路下压。
+- 统一为一个 PsychoPy Studio 入口。沿用研究一的四色 Stroop 刺激和按键映射，结合研究二的 288 个连续作答区段、区段积分和两类探测。以公开日志核对窗长及计分来源序列，并以实际翻屏和 PTB 按键时间戳记录反应时。 [统一任务 #3](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/3) · [计时 #4](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/4) · [调度 #5](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/5)
+- 新增常驻实验员窗口、设备检查、场次查询和结果核对，支持中断保存与快照恢复。修复启动页的中文字体显示，并在 Windows 任务窗口隔离输入法。 [PR #15](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/15) · [PR #19](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/19) · [PR #23](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/23)
+- 首次提供 Windows x64、Linux x64、macOS Intel 和 Apple Silicon 的完整 Bundle 与 Studio 轻量版。Studio 轻量版自动检测本机环境，也可手动选择解释器。发布附 SHA-256 文件和附件清单。 [PR #24](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/24) · [下载与校验](docs/standalone-release.md)
