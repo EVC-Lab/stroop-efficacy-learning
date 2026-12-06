@@ -46,15 +46,15 @@ def _summarize_trials(rows):
     assessed = correct = unanswered = 0
     correct_rts = []
     for row in rows:
-        status = row["作答状态"]
+        status = row["response_status"]
         if status == "timeout":
             assessed += 1
             unanswered += 1
-        elif status == "responded" and row["正确"] in ("0", "1"):
+        elif status == "responded" and row["correct"] in ("0", "1"):
             assessed += 1
-            if row["正确"] == "1":
+            if row["correct"] == "1":
                 correct += 1
-                rt = _finite_number(row["反应时"])
+                rt = _finite_number(row["rt_s"])
                 if rt is not None and rt >= 0:
                     correct_rts.append(rt)
     return TrialSummary(
@@ -68,8 +68,8 @@ def _summarize_trials(rows):
 def summarize_session(files):
     trials_by_phase = defaultdict(list)
     for row in _rows(files["trials.csv"]):
-        if row["阶段"] in PHASES:
-            trials_by_phase[row["阶段"]].append(row)
+        if row["phase"] in PHASES:
+            trials_by_phase[row["phase"]].append(row)
     trials = {
         phase: _summarize_trials(trials_by_phase[phase])
         for phase in PHASES
@@ -78,7 +78,7 @@ def summarize_session(files):
     scores = [
         score
         for row in _rows(files["intervals.csv"])
-        if row["阶段"] == "main"
-        and (score := _finite_number(row["区段得分"])) is not None
+        if row["phase"] == "main"
+        and (score := _finite_number(row["interval_points"])) is not None
     ]
     return SessionSummary(trials, sum(scores) if scores else None, len(scores))

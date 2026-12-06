@@ -175,8 +175,14 @@ def _third_practice_probe_count(meta, probe_data, *, started, completed):
     found = []
     with StringIO(probe_data.decode("utf-8-sig"), newline="") as stream:
         for row in csv.DictReader(stream):
-            if row["阶段"] == "prac3":
-                found.append((row["区段"], row["插入位置"], row["探针类型"]))
+            if row["phase"] == "prac3":
+                found.append(
+                    (
+                        row["interval_index"],
+                        row["after_interval_index"],
+                        row["probe_type"],
+                    )
+                )
     expected = [(str(interval), str(interval), kind) for interval, kind in planned]
     required = sum(interval < started for interval, _ in planned)
     reachable = sum(interval <= completed for interval, _ in planned)
@@ -197,12 +203,12 @@ def _third_practice_interval_count(meta, interval_data, probe_data):
             if (
                 started > expected
                 or started != completed + 1
-                or row["阶段"] != "prac3"
-                or row["区段"] != str(started)
-                or row["区段状态"] not in ("completed", "interrupted")
+                or row["phase"] != "prac3"
+                or row["interval_index"] != str(started)
+                or row["interval_status"] not in ("completed", "interrupted")
             ):
                 return None
-            completed += row["区段状态"] == "completed"
+            completed += row["interval_status"] == "completed"
 
     probe_counts = _third_practice_probe_count(
         meta, probe_data, started=started, completed=completed

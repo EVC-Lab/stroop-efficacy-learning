@@ -1,5 +1,6 @@
 """验证 PsychoPy 任务用合成输入写出的数据契约。"""
 
+import codecs
 import csv
 import hashlib
 import json
@@ -38,58 +39,66 @@ def read_snapshot(directory):
     for name, spec in meta["数据表"].items():
         raw = (path / name).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == spec["SHA256"]
+        assert raw.startswith(codecs.BOM_UTF8)
         reader = csv.DictReader(StringIO(raw.decode("utf-8-sig"), newline=""))
         assert reader.fieldnames == list(session_data.TABLE_FIELDS[name])
         rows = list(reader)
         assert len(rows) == spec["行数"]
-        assert all(row["会话编号"] == meta["会话编号"] for row in rows)
+        assert all(row["session_id"] == meta["会话编号"] for row in rows)
         tables[name] = rows
     return meta, tables
 
 
 def check_joins(meta, tables, expected_starts=None):
     def interval_key(row):
-        return row["会话编号"], row["阶段"], row["区段"]
+        return row["session_id"], row["phase"], row["interval_index"]
 
     intervals = {interval_key(row): row for row in tables["intervals.csv"]}
     assert len(intervals) == len(tables["intervals.csv"])
     trials_by_interval = defaultdict(list)
     for i, row in enumerate(tables["trials.csv"], start=1):
-        assert int(row["试次编号"]) == i
-        if row["阶段"] in {"main", "prac3"}:
+        assert int(row["trial_index"]) == i
+        if row["phase"] in {"main", "prac3"}:
             key = interval_key(row)
-            assert row["组块"] == intervals[key]["组块"]
+            assert row["block_index"] == intervals[key]["block_index"]
             trials_by_interval[key].append(row)
         else:
-            assert row["阶段"] in {"prac1", "prac2"} and row["区段"] == ""
-        if row["作答状态"] == "responded":
-            rt = float(row["反应时"])
-            assert 0 <= rt < float(row["可作答时长s"])
-            assert row["反应键"] and row["按键时刻s"]
-            assert int(row["过快"]) == int(rt < 0.25)
+            assert row["phase"] in {"prac1", "prac2"} and row["interval_index"] == ""
+        if row["response_status"] == "responded":
+            rt = float(row["rt_s"])
+            assert 0 <= rt < float(row["available_response_time_s"])
+            assert row["response_key"] and row["key_press_time_s"]
+            assert int(row["too_fast"]) == int(rt < 0.25)
         else:
-            assert row["反应键"] == row["反应时"] == row["过快"] == ""
-            assert row["正确"] == ("0" if row["作答状态"] == "timeout" else "")
+            assert row["response_key"] == row["rt_s"] == row["too_fast"] == ""
+            assert row["correct"] == (
+                "0" if row["response_status"] == "timeout" else ""
+            )
     for key, interval in intervals.items():
         trials = trials_by_interval[key]
-        statuses = Counter(row["作答状态"] for row in trials)
-        assert len(trials) == int(interval["试次数"])
-        assert sum(row["正确"] == "1" for row in trials) == int(interval["正确数"])
-        assert statuses["responded"] == int(interval["作答数"])
-        assert statuses["timeout"] == int(interval["截止未答数"])
+        statuses = Counter(row["response_status"] for row in trials)
+        assert len(trials) == int(interval["trial_count"])
+        assert sum(row["correct"] == "1" for row in trials) == int(
+            interval["correct_count"]
+        )
+        assert statuses["responded"] == int(interval["response_count"])
+        assert statuses["timeout"] == int(interval["timeout_count"])
     starts = random.Random(f"{meta['会话编号']}:probe-start")
     for i, probe in enumerate(tables["probes.csv"], start=1):
         interval = intervals[interval_key(probe)]
-        assert probe["区段"] == probe["插入位置"] and probe["组块"] == interval["组块"]
-        assert int(probe["探测编号"]) == i
+        assert (
+            probe["interval_index"] == probe["after_interval_index"]
+            and probe["block_index"] == interval["block_index"]
+        )
+        assert int(probe["probe_index"]) == i
         # 测试固定了滑块起点时按给定序列核对，否则沿用会话随机流。
         expected = (
             expected_starts[i - 1]
             if expected_starts is not None
             else starts.randrange(101)
         )
-        assert int(probe["滑块起点"]) == expected
-        assert 0 <= float(probe["评价值"]) <= 100
+        assert int(probe["slider_start"]) == expected
+        assert 0 <= float(probe["rating"]) <= 100
     assert meta["参数SHA256"] == session_data.parameter_hash(meta["运行参数"])
 
 
@@ -168,7 +177,22 @@ def verify_export(tmpdir):
             exp.outdir != rerun.outdir
             and first_meta["会话编号"] != rerun_meta["会话编号"]
         )
-        assert first_meta["导出版本"] == 4 and first_meta["RT单位"] == "s"
+        assert first_meta["导出版本"] == 5 and first_meta["RT单位"] == "s"
+
+        trials_file = Path(exp.outdir) / "trials.csv"
+        trials_data = trials_file.read_bytes()
+        wrong_header = trials_data.replace(b"participant_code", b"participant_id", 1)
+        bad_meta = json.loads((trials_file.parent / "meta.json").read_bytes())
+        bad_meta["数据表"]["trials.csv"]["SHA256"] = hashlib.sha256(
+            wrong_header
+        ).hexdigest()
+        files = {
+            name: (trials_file.parent / name).read_bytes()
+            for name in bad_meta["数据表"]
+        }
+        files["trials.csv"] = wrong_header
+        files["meta.json"] = json.dumps(bad_meta).encode("utf-8")
+        assert session_data.checked_snapshot(files.__getitem__) is None
         assert first_meta["批次ID"] == batch_id
         assert "批次用途" not in first_meta and "person_id" not in first_meta
         assert first_meta["会话开始时间"] == rerun_meta["会话开始时间"]
@@ -305,24 +329,24 @@ def verify_export(tmpdir):
             meta["会话编号"] == first_meta["会话编号"]
             and meta["完整区段数"] == meta["中断区段数"] == 1
         )
-        assert [row["区段状态"] for row in tables["intervals.csv"]] == [
+        assert [row["interval_status"] for row in tables["intervals.csv"]] == [
             "completed",
             "completed",
             "interrupted",
         ]
-        assert [row["组块"] for row in tables["intervals.csv"]] == ["", "1", "2"]
-        assert tables["trials.csv"][-1]["作答状态"] == "interrupted"
+        assert [row["block_index"] for row in tables["intervals.csv"]] == ["", "1", "2"]
+        assert tables["trials.csv"][-1]["response_status"] == "interrupted"
         formal_first = next(
-            row for row in tables["trials.csv"] if row["阶段"] == "main"
+            row for row in tables["trials.csv"] if row["phase"] == "main"
         )
         assert math.isclose(
-            float(formal_first["反应时"]), 0.3123456789, rel_tol=0, abs_tol=1e-10
+            float(formal_first["rt_s"]), 0.3123456789, rel_tol=0, abs_tol=1e-10
         )
-        assert tables["intervals.csv"][1]["作答数"] == "2"
-        assert tables["intervals.csv"][1]["截止未答数"] == "1"
+        assert tables["intervals.csv"][1]["response_count"] == "2"
+        assert tables["intervals.csv"][1]["timeout_count"] == "1"
         probe = tables["probes.csv"][0]
-        assert probe["探针类型"] == "efficacy"
-        assert float(probe["评价值"]) != int(probe["滑块起点"])
+        assert probe["probe_type"] == "efficacy"
+        assert float(probe["rating"]) != int(probe["slider_start"])
 
 
 def verify_third_practice(tmpdir, *, interrupt_at=None):
@@ -420,13 +444,18 @@ def verify_third_practice(tmpdir, *, interrupt_at=None):
         assert meta["第三轮练习完成"] is completed
         assert len(tables["intervals.csv"]) == expected_intervals
         assert [
-            (row["阶段"], row["区段"], row["插入位置"], row["探针类型"])
+            (
+                row["phase"],
+                row["interval_index"],
+                row["after_interval_index"],
+                row["probe_type"],
+            )
             for row in tables["probes.csv"]
         ] == expected_probes
         if expected_probes:
             first_probe = tables["probes.csv"][0]
-            assert int(first_probe["滑块起点"]) == 100
-            assert float(first_probe["评价值"]) != 100
+            assert int(first_probe["slider_start"]) == 100
+            assert float(first_probe["rating"]) != 100
 
         (exp.outdir.parent / f".registration-owner-{owner}").write_text(
             "", encoding="utf-8"

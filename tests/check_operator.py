@@ -510,9 +510,9 @@ def verify_formal_protocol(root, keyboard):
                 encoding="utf-8-sig", newline=""
             ) as stream:
                 first, second = csv.DictReader(stream)
-            assert first["区段状态"] == "completed"
-            assert second["区段状态"] == "interrupted"
-            assert second["中断阶段"] == interrupt_phase
+            assert first["interval_status"] == "completed"
+            assert second["interval_status"] == "interrupted"
+            assert second["interruption_stage"] == interrupt_phase
             assert progress().has_unfinished_attempt("prac3")
             assert "请先完成「连续作答」。" in start("main").detail
 
@@ -793,21 +793,21 @@ def verify_rehearsal_protocol(root, keyboard):
         assert meta["运行参数"] == json.loads(json.dumps(run_settings("formal")))
         assert meta["正式调度"]["来源序列"] == partial_meta["正式调度"]["来源序列"]
         with (complete.path / "intervals.csv").open(encoding="utf-8-sig") as stream:
-            assert {row["得分来源"] for row in csv.DictReader(stream)} == {
+            assert {row["reward_source"] for row in csv.DictReader(stream)} == {
                 "表现",
                 "抽取",
             }
         with (complete.path / "probes.csv").open(encoding="utf-8-sig") as stream:
             probes = list(csv.DictReader(stream))
-        assert {row["探针类型"] for row in probes} == {"efficacy", "reward"}
-        assert [int(row["插入位置"]) for row in probes] == [
+        assert {row["probe_type"] for row in probes} == {"efficacy", "reward"}
+        assert [int(row["after_interval_index"]) for row in probes] == [
             probe["区段"] for probe in meta["正式调度"]["探测题"]
         ]
-        assert [row["探针类型"] for row in probes] == [
+        assert [row["probe_type"] for row in probes] == [
             probe["类型"] for probe in meta["正式调度"]["探测题"]
         ]
         assert all(
-            0 <= int(row["滑块起点"]) <= 100 and 0 <= float(row["评价值"]) <= 100
+            0 <= int(row["slider_start"]) <= 100 and 0 <= float(row["rating"]) <= 100
             for row in probes
         )
 

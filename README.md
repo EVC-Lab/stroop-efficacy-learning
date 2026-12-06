@@ -75,7 +75,7 @@ python tests/check_timing.py --ptb-keyboard --fullscreen
 
 每次运行在归档目录的 `<模式>/<参与者编码>/<会话编号>/` 写出 `trials.csv`、`intervals.csv`、`probes.csv` 和 `meta.json`。内部演练保存在本机应用数据目录，参与者采集保存在所选项目的批次目录，快跑保存在系统临时目录。同一编码重跑有新的会话编号。单题 RT 以秒保存，并区分有效作答、截止未答与中断。元数据记录模式、时间、状态、调度、代码和参数版本、各表行数及 SHA-256。若当前文件校验失败，查找场次会标出是否有可恢复的上一份快照。
 
-[行为数据导出与分析说明](docs/behavior-analysis.md)包含字段、合表键、反馈前模型预期和 DDM 筛选。真实被试数据保存在采集端。`data/` 已由 Git 忽略。
+三张行为 CSV 使用英文表头。各列的定义见[中英数据字典](docs/behavior-data-dictionary.md)。合表键、反馈前模型预期和 DDM 筛选参见[行为数据导出与分析说明](docs/behavior-analysis.md)。真实被试数据保存在采集端。`data/` 已由 Git 忽略。
 
 ## 独立版发布
 

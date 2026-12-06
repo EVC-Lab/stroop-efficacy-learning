@@ -362,7 +362,7 @@ class ResilienceTests(unittest.TestCase):
 
     def test_summary_excludes_invalid_rts_without_changing_accuracy(self):
         trials = (
-            "阶段,作答状态,正确,反应时\n"
+            "phase,response_status,correct,rt_s\n"
             "main,responded,1,0.2\n"
             "main,responded,1,0.4\n"
             "main,responded,1,-0.5\n"
@@ -374,7 +374,7 @@ class ResilienceTests(unittest.TestCase):
             "main,interrupted,,\n"
             "legacy,responded,1,0.2\n"
         )
-        intervals = "阶段,区段得分\nmain,10\nmain,20\nmain,\nprac3,10\n"
+        intervals = "phase,interval_points\nmain,10\nmain,20\nmain,\nprac3,10\n"
         result = session_summary.summarize_session(
             {
                 "trials.csv": trials.encode("utf-8"),
@@ -428,10 +428,10 @@ class ResilienceTests(unittest.TestCase):
             "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]]},
             "第三轮练习完成": False,
         }
-        header = "阶段,区段,区段状态\n"
+        header = "phase,interval_index,interval_status\n"
         valid = (header + "prac3,1,completed\nprac3,2,interrupted\n").encode("utf-8")
         no_probes = b""
-        first_probe = "阶段,区段,插入位置,探针类型\nprac3,1,1,efficacy\n".encode()
+        first_probe = "phase,interval_index,after_interval_index,probe_type\nprac3,1,1,efficacy\n".encode()
         self.assertEqual(
             archive._third_practice_interval_count(meta, valid, first_probe), 1
         )
@@ -484,10 +484,8 @@ class ResilienceTests(unittest.TestCase):
             "运行参数": {"N_PRAC3": 2, "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]]},
             "第三轮练习完成": True,
         }
-        intervals = (
-            "阶段,区段,区段状态\nprac3,1,completed\nprac3,2,completed\n".encode()
-        )
-        probe_header = "阶段,区段,插入位置,探针类型\n"
+        intervals = "phase,interval_index,interval_status\nprac3,1,completed\nprac3,2,completed\n".encode()
+        probe_header = "phase,interval_index,after_interval_index,probe_type\n"
         complete = probe_header + "prac3,1,1,efficacy\nprac3,2,2,reward\n"
         self.assertEqual(
             archive._third_practice_interval_count(
