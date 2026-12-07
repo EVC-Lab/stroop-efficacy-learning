@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from collections import Counter
+from fractions import Fraction
 from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
@@ -21,7 +22,7 @@ from check_timing import (
     VirtualClock,
     VirtualStim,
 )  # noqa: E402
-from stroop_efficacy import archive  # noqa: E402
+from stroop_efficacy import archive, session_data  # noqa: E402
 from stroop_efficacy import experiment as task  # noqa: E402
 from stroop_efficacy import registration as registry  # noqa: E402
 from stroop_efficacy.design import CFG, run_settings  # noqa: E402
@@ -74,6 +75,18 @@ def verify_archive(root):
     assert formal == CFG
     assert fast["PRAC_WINDOWS"] == (1.0, 1.0, 1.5, 2.0, 2.0, 1.5)
     assert fast["PRAC_PROBES"] == ((2, "efficacy"), (5, "reward"))
+    assert fast["CALIBRATION_WINDOWS"] == (
+        1.0,
+        1.5,
+        2.0,
+        1.5,
+        1.0,
+        2.0,
+        1.5,
+        2.0,
+        1.0,
+        1.5,
+    )
     assert launcher.start_session(INFO, "unsupported", root).status == "startup_failed"
 
     invalid_plan = launcher.start_session(INFO, "formal", root, plan=0, stage="prac1")
@@ -316,6 +329,8 @@ def verify_formal_protocol(root, keyboard):
     interrupt_at = ""
     interval_runner = task.StroopEfficacyExp.run_interval
     original_save = task.write_snapshot
+    save_session = task.StroopEfficacyExp.save
+    replace_file = session_data._replace_snapshot_file
     formal_starts = 0
     practice_three_screens = 0
 
@@ -330,16 +345,16 @@ def verify_formal_protocol(root, keyboard):
             raise RuntimeError("QA end screen failure with invalid completed snapshot")
         if interrupt_at == "mapping" and text.startswith("看到屏幕中央的色块后"):
             exp.abort()
-        if interrupt_at == "confirmation" and text.startswith(
-            "请按字的颜色选键，尽量又快又准。"
-        ):
+        if interrupt_at == "confirmation" and len(exp.yoke.buf) == CFG["YOKE_WINDOW"]:
             assert kwargs.get("keys", ("space",)) == ("space",)
-            assert "练习" not in text
+            assert exp.outdir is None and not exp._session_directory().exists()
             exp.abort()
         return "space"
 
     def run_interval(exp, idx, window, eff_type, phase="main", practice_yoke=None):
         nonlocal formal_starts
+        if phase == "calibration" and idx == 3 and interrupt_at == "calibration":
+            exp.abort()
         if (
             phase == "prac3"
             and idx == len(exp.settings["PRAC_WINDOWS"]) - 1
@@ -365,12 +380,24 @@ def verify_formal_protocol(root, keyboard):
                     )
         if phase == "main" and idx == 0:
             formal_starts += 1
-            assert exp.total_score == 0 and list(exp.yoke.buf) == list(
-                CFG["YOKE_INIT_SCORES"]
-            )
+            assert exp.total_score == 0 and len(exp.yoke.buf) == 10
+            calibration = [
+                row for row in exp.rows_intervals if row["阶段"] == "calibration"
+            ]
+            assert list(exp.yoke.buf) == [
+                Fraction(row["正确数"]) / Fraction(str(row["窗口s"]))
+                for row in calibration
+            ]
             if interrupt_at == "confirmed":
                 exp.abort()
         return interval_runner(exp, idx, window, eff_type, phase, practice_yoke)
+
+    def fail_confirmation_metadata(source, destination):
+        if destination.name != "meta.json":
+            return replace_file(source, destination)
+        assert destination.parent.name.startswith(archive.PENDING_FORMAL_PREFIX)
+        assert all((destination.parent / name).is_file() for name in TABLE_FIELDS)
+        raise OSError("QA interrupted publication before confirmation metadata")
 
     def snapshot(outdir, tables, meta):
         if meta["采集阶段"] == "prac3":
@@ -386,13 +413,22 @@ def verify_formal_protocol(root, keyboard):
             raise OSError("QA first save failure")
         if interrupt_at == "save" and meta["会话状态"] == "completed":
             raise OSError("QA completion save failure")
-        original_save(outdir, tables, meta)
+        if interrupt_at == "confirmation_metadata" and meta["正式任务已确认"]:
+            with patch.object(
+                session_data, "_replace_snapshot_file", fail_confirmation_metadata
+            ):
+                original_save(outdir, tables, meta)
+        else:
+            original_save(outdir, tables, meta)
         if interrupt_at == "published_completion" and meta["会话状态"] == "completed":
             raise KeyboardInterrupt("QA interruption after publishing completion")
+
+    def save(exp, verbose=False):
+        save_session(exp, verbose)
         if (
             interrupt_at == "published_confirmation"
-            and meta["会话状态"] == "running"
-            and meta["正式任务已确认"]
+            and exp.session_status == "running"
+            and exp.main_confirmed
         ):
             raise OSError("QA failure after publishing confirmation")
 
@@ -426,6 +462,7 @@ def verify_formal_protocol(root, keyboard):
         patch.object(task.StroopEfficacyExp, "wait_space", wait_space),
         patch.object(task.StroopEfficacyExp, "run_interval", run_interval),
         patch.object(task, "write_snapshot", snapshot),
+        patch.object(task.StroopEfficacyExp, "save", save),
     ):
         participant = participant_progress(root, code)
         assert (
@@ -636,16 +673,37 @@ def verify_formal_protocol(root, keyboard):
         )
         assert repeat_meta["第三轮练习完成"]
 
+        interrupt_at = "calibration"
+        partial_calibration = start("main", direction="正向")
+        assert partial_calibration.status == "interrupted"
+        meta, recovered = read_session_snapshot(partial_calibration.path)
+        assert not recovered and not meta["正式任务已确认"] and meta["总分"] == 0
+        assert meta["完整区段数"] == 0 and meta["数据表"]["intervals.csv"]["行数"] == 3
+        assert not progress().has_unfinished_attempt("main") and formal_starts == 0
+
         interrupt_at = "confirmation"
         before_main = start("main", direction="正向")
         assert before_main.status == "interrupted" and before_main.path != third.path
         meta, recovered = read_session_snapshot(before_main.path)
         assert not recovered and meta["采集阶段"] == "main"
-        assert meta["数据表"]["intervals.csv"]["行数"] == 0
-        assert meta["数据表"]["trials.csv"]["行数"] == 0
+        assert meta["数据表"]["intervals.csv"]["行数"] == 10
+        assert meta["数据表"]["trials.csv"]["行数"] > 0
+        assert meta["完整区段数"] == 0 and meta["总分"] == 0
         assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
         assert not progress().has_unfinished_attempt("main") and formal_starts == 0
         assert practice_three_screens == 6
+
+        interrupt_at = "confirmation_metadata"
+        unpublished_confirmation = start("main", direction="正向")
+        assert unpublished_confirmation.status == "error"
+        assert "before confirmation metadata" in unpublished_confirmation.detail
+        assert not unpublished_confirmation.save_failed
+        meta, recovered = read_session_snapshot(unpublished_confirmation.path)
+        assert not recovered and meta["会话状态"] == "error"
+        assert not meta["正式任务已确认"] and meta["完整区段数"] == 0
+        assert meta["数据表"]["intervals.csv"]["行数"] == 10
+        assert not progress().archive_problem()
+        assert not progress().has_unfinished_attempt("main") and formal_starts == 0
 
         interrupt_at = "published_confirmation"
         failed_confirmation = start("main")
@@ -747,7 +805,8 @@ def verify_formal_protocol(root, keyboard):
     meta, recovered = read_session_snapshot(final.path)
     assert not recovered and meta["正式任务已确认"] and meta["第三轮练习完成"]
     assert "预实验" not in meta
-    assert meta["完整区段数"] == meta["数据表"]["intervals.csv"]["行数"] == 288
+    assert meta["完整区段数"] == 288
+    assert meta["数据表"]["intervals.csv"]["行数"] == 298
     assert meta["正式调度"]["来源序列"] == "B"
     assert len(meta["正式调度"]["探测题"]) == 72
     assert not ({"姓名", "性别", "出生日期"} & meta.keys())
@@ -755,7 +814,8 @@ def verify_formal_protocol(root, keyboard):
         text = file.read_text(encoding="utf-8-sig")
         assert "QA-Staged" not in text and "2001-02-03" not in text
     meta, recovered = read_session_snapshot(after_confirm.path)
-    assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 0
+    assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 10
+    assert meta["完整区段数"] == 0
 
     print(
         "Formal stage gates, archive reload, retries, and separate 288-interval runs passed."
@@ -837,10 +897,14 @@ def verify_rehearsal_protocol(root, keyboard):
         assert meta["运行参数"] == json.loads(json.dumps(run_settings("formal")))
         assert meta["正式调度"]["来源序列"] == partial_meta["正式调度"]["来源序列"]
         with (complete.path / "intervals.csv").open(encoding="utf-8-sig") as stream:
-            assert {row["reward_source"] for row in csv.DictReader(stream)} == {
-                "表现",
-                "抽取",
-            }
+            intervals = list(csv.DictReader(stream))
+        calibration, main = intervals[:10], intervals[10:]
+        assert [row["phase"] for row in calibration] == ["calibration"] * 10
+        assert [row["phase"] for row in main] == ["main"] * 288
+        assert all(
+            row["interval_points"] == row["reward_source"] == "" for row in calibration
+        )
+        assert {row["reward_source"] for row in main} == {"表现", "抽取"}
         with (complete.path / "probes.csv").open(encoding="utf-8-sig") as stream:
             probes = list(csv.DictReader(stream))
         assert {row["probe_type"] for row in probes} == {"efficacy", "reward"}

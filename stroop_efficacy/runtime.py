@@ -10,6 +10,13 @@ from pathlib import Path
 from tempfile import TemporaryFile
 
 
+from .instructions import (
+    INSTRUCTIONS_RESOURCE,
+    load_instructions,
+    verify_instruction_digest,
+)
+
+
 DATA_DIR_ENV = "STROOP_EFFICACY_DATA_DIR"
 SMOKE_REPORT_ENV = "STROOP_EFFICACY_SMOKE_REPORT"
 BUILD_INFO_NAME = "build-info.json"
@@ -143,6 +150,8 @@ def standalone_smoke_test(report_path=None):
         if not is_frozen():
             raise RuntimeError("启动自检只适用于 PyInstaller 独立包。")
         info = bundled_build_info(required=True)
+        instructions = load_instructions(bundle_root() / INSTRUCTIONS_RESOURCE)
+        verify_instruction_digest(info["module_sha256"], instructions.sha256)
         with Path(sys.executable).open("rb") as executable:
             executable_sha256 = hashlib.file_digest(executable, "sha256").hexdigest()
         root = default_archive_root()

@@ -234,10 +234,16 @@ class StudioBuildTests(unittest.TestCase):
             "launcher", encoding="utf-8"
         )
         (source / "LICENSE").write_text("license", encoding="utf-8")
+        (source / "stroop_efficacy" / "instructions.md").write_text(
+            "instruction fixture", encoding="utf-8"
+        )
         info = {
             "pyinstaller_version": "fixture",
             "psychopy_version": "2026.2.5",
-            "module_sha256": {"stroop_efficacy/sample.py": "fixture"},
+            "module_sha256": {
+                "stroop_efficacy/sample.py": "fixture",
+                "stroop_efficacy/instructions.md": "fixture",
+            },
         }
         target = next(
             tag
@@ -247,6 +253,10 @@ class StudioBuildTests(unittest.TestCase):
 
         def fake_build(payload, artifact, _work, *args):
             self.assertEqual((payload / "run.py").read_text(), "entry")
+            self.assertEqual(
+                (payload / "stroop_efficacy" / "instructions.md").read_text(),
+                "instruction fixture",
+            )
             self.assertEqual((payload / "studio-version.txt").read_text(), "2026.2.5\n")
             self.assertEqual(
                 json.loads((payload / "build-info.json").read_text(encoding="utf-8"))[

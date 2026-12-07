@@ -13,7 +13,10 @@ from time import sleep
 from zipfile import BadZipFile, ZipFile
 
 
-EXPORT_VERSION = 5
+from .instructions import INSTRUCTIONS_RESOURCE, verify_instruction_digest
+
+
+EXPORT_VERSION = 6
 RECOVERY_FILE = ".previous.zip"
 
 # Map runtime row keys to the ordered English CSV headers.
@@ -117,12 +120,14 @@ def parameter_hash(settings):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def code_version(entrypoint, *, git_timeout=2):
-    """记录入口及模块的摘要，离开 Git 仓库也可核对运行版本。"""
+def code_version(entrypoint, *, git_timeout=2, instruction_sha256=None):
+    """记录入口、模块和指导语的摘要，离开 Git 仓库也可核对运行版本。"""
     from .runtime import bundled_build_info, is_frozen
 
     build_info = bundled_build_info()
     if build_info is not None and is_frozen():
+        if instruction_sha256 is not None:
+            verify_instruction_digest(build_info["module_sha256"], instruction_sha256)
         return (
             build_info["source_commit"],
             build_info["entrypoint_sha256"],
@@ -131,19 +136,28 @@ def code_version(entrypoint, *, git_timeout=2):
 
     path = Path(entrypoint).resolve()
     task_directory = Path(__file__).resolve().parent
+    project_root = task_directory.parent
+    entrypoint_key = path.relative_to(project_root).as_posix()
     modules = sorted(
         module
-        for directory in (task_directory, task_directory.parent / "ui")
+        for directory in (task_directory, project_root / "ui")
         for module in directory.glob("*.py")
     )
     source_paths = [path, *modules]
     hashes = {
-        p.relative_to(path.parent).as_posix(): hashlib.sha256(
+        p.relative_to(project_root).as_posix(): hashlib.sha256(
             p.read_bytes()
         ).hexdigest()
         for p in source_paths
     }
-    source_hash = hashes.pop(path.name)
+    source_hash = hashes.pop(entrypoint_key)
+    hashes[INSTRUCTIONS_RESOURCE] = (
+        instruction_sha256
+        if instruction_sha256 is not None
+        else hashlib.sha256(
+            (project_root / INSTRUCTIONS_RESOURCE).read_bytes()
+        ).hexdigest()
+    )
     if build_info is not None:
         commit = build_info["source_commit"]
         if (
@@ -153,12 +167,12 @@ def code_version(entrypoint, *, git_timeout=2):
             commit += "-dirty"
         return commit, source_hash, hashes
 
-    relative_paths = [p.relative_to(path.parent).as_posix() for p in source_paths]
+    relative_paths = [entrypoint_key, *hashes]
 
     def git(*args):
         return subprocess.check_output(
             ["git", *args],
-            cwd=path.parent,
+            cwd=project_root,
             stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",

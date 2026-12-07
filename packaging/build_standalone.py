@@ -124,6 +124,8 @@ def run_pyinstaller(root, work, dist, info_path):
             str(work),
             "--add-data",
             f"{info_path}{os.pathsep}.",
+            "--add-data",
+            f"{root / 'stroop_efficacy' / 'instructions.md'}{os.pathsep}stroop_efficacy",
             "--collect-all",
             "psychopy",
             "--collect-all",

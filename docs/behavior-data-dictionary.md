@@ -1,8 +1,8 @@
 # 行为数据字典 / Behavioral data dictionary
 
-导出版本 5。三张 CSV 使用带 BOM 的 UTF-8 编码。空单元格表示无记录或不适用，`0` 是有意义的值。所有时间列以秒为单位。绝对时间戳使用 PsychoPy 日志时钟，同一会话内可相减。
+导出版本 6。三张 CSV 使用带 BOM 的 UTF-8 编码。空单元格表示无记录或不适用，`0` 是有意义的值。所有时间列以秒为单位。绝对时间戳使用 PsychoPy 日志时钟，同一会话内可相减。
 
-Export version 5. The three CSVs use UTF-8 with a BOM. Blank cells indicate missing or inapplicable values. Zero is a recorded value. All times are in seconds. Absolute timestamps use the PsychoPy logging clock and can be differenced within a session.
+Export version 6. The three CSVs use UTF-8 with a BOM. Blank cells indicate missing or inapplicable values. Zero is a recorded value. All times are in seconds. Absolute timestamps use the PsychoPy logging clock and can be differenced within a session.
 
 ## 通用字段 / Shared columns
 
@@ -11,7 +11,7 @@ Export version 5. The three CSVs use UTF-8 with a BOM. Blank cells indicate miss
 | `participant_code` | 批内参与者编号。演练和快跑使用各自的测试编号 | Participant code within a batch, or test code for a rehearsal or quick run |
 | `sequence_group` | 序列组。正向为 A，反向为 B | Sequence group. `正向` = A, `反向` = B |
 | `session_id` | 唯一会话编号，每次重跑重新生成。对应元数据的 `会话编号` | Unique ID for each attempt. Matches `会话编号` in `meta.json` |
-| `phase` | 阶段。`prac1` 为按键，`prac2` 为字色，`prac3` 为连续作答，`main` 为正式任务 | Phase. `prac1` = key mapping, `prac2` = ink color, `prac3` = continuous-response practice, `main` = main task |
+| `phase` | 阶段。`prac1` 为按键，`prac2` 为字色，`prac3` 为连续作答，`calibration` 为正式任务确认前的短练习，`main` 为正式任务 | Phase. `prac1` = key mapping, `prac2` = ink color, `prac3` = continuous-response practice, `calibration` = short practice before main-task confirmation, `main` = main task |
 | `interval_index` | 阶段内区段号，从 1 开始。独立练习试次留空 | 1-based interval number within a phase. Blank for standalone practice trials |
 | `block_index` | 正式任务组块号，从 1 开始。练习留空 | 1-based block number in the main task. Blank in practice |
 | `response_window_s` | 计划作答窗，单位秒。独立练习记录单题时限 | Scheduled response window in seconds, or the trial time limit in standalone practice. Present in trials and intervals |
@@ -23,9 +23,9 @@ Join trials and probes to intervals on `session_id + phase + interval_index`. Us
 
 ## `trials.csv`
 
-每次实际呈现的题一行，包含 `prac1` 和 `prac2` 的独立练习。会话异常结束时，已呈现但缺少对应区段记录的 `main` 和 `prac3` 试次保存在 `meta.json` 的 `异常未关联试次`。
+每次实际呈现的题一行，包含 `prac1` 和 `prac2` 的独立练习。会话异常结束时，已呈现但缺少对应区段记录的 `main`、`prac3` 和 `calibration` 试次保存在 `meta.json` 的 `异常未关联试次`。
 
-One row per presented trial, including standalone `prac1` and `prac2` practice. If the session ends with an error, presented `main` or `prac3` trials without a saved interval are stored under `异常未关联试次` in `meta.json`.
+One row per presented trial, including standalone `prac1` and `prac2` practice. If the session ends with an error, presented trials in `main`, `prac3`, or `calibration` without a saved interval are stored under `异常未关联试次` in `meta.json`.
 
 | Column | 中文含义 | Definition |
 | --- | --- | --- |
@@ -49,7 +49,9 @@ One row per presented trial, including standalone `prac1` and `prac2` practice. 
 
 ## `intervals.csv`
 
-每个完成或记录了中断的区段一行。One row per completed or recorded interrupted interval.
+每个完成或记录了中断的区段一行。短练习（`phase=calibration`）的四个反馈时间字段留空，`feedback_interrupted` 为 0。
+
+One row per completed or recorded interrupted interval. For `phase=calibration`, the four feedback timing fields are blank and `feedback_interrupted` is 0.
 
 | Column | 中文含义 | Definition |
 | --- | --- | --- |
@@ -69,7 +71,7 @@ One row per presented trial, including standalone `prac1` and `prac2` practice. 
 | `accuracy` | 答对数除以未被中断的试次数，含截止未答。分母为 0 时留空 | Proportion correct across noninterrupted trials, including timeouts. Blank with a zero denominator |
 | `congruent_proportion` | 一致试次数除以实际呈现数。分母为 0 时留空 | Proportion congruent among all presented trials. Blank with a zero denominator |
 | `efficacy_probability` | 预设的表现计分概率。逐段数值尚未确认，当前留空 | Programmed probability of performance-based scoring. Currently blank while the original values are unconfirmed |
-| `scheduled_source` | 预定积分来源。`performance` 为表现计分，`random` 为随机抽取 | Scheduled source. `performance` = performance-based, `random` = randomly sampled |
+| `scheduled_source` | 预定积分来源。`performance` 为表现计分，`random` 为随机抽取，短练习留空 | Scheduled source. `performance` = performance-based, `random` = randomly sampled. Blank in `calibration` |
 | `reward_source` | 实际积分来源。表现或抽取，未结算留空 | Actual source. `表现` = performance-based, `抽取` = randomly sampled. Blank if no points were settled |
 | `interval_points` | 本段结算积分。未结算留空，已结算 0 分保留 | Points settled for the interval. Blank if unsettled. Settled zero is recorded as 0 |
 | `interval_status` | 区段完整或中断。反馈期间中断的区段可能已结算 | `completed` or `interrupted`. An interval interrupted during feedback can have settled points |

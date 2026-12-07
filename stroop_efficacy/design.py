@@ -5,7 +5,9 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import deque
 from dataclasses import dataclass
+from fractions import Fraction
 from itertools import accumulate
+from math import floor
 
 from .study2_schedule import (
     RANDOM_FIRST_BLOCKS,
@@ -15,23 +17,10 @@ from .study2_schedule import (
 )
 
 
-# 两类滑块的题干和端点。练习与正式任务共用这一份文本，改动只在此处发生。
-PROBE_QUESTIONS = {
-    "efficacy": (
-        "你觉得目前的得分在多大程度上取决于你的作答表现？",
-        "完全不取决于作答表现",
-        "完全取决于作答表现",
-    ),
-    "reward": (
-        "你觉得自己目前获得积分的频率有多高？",
-        "从不获得积分",
-        "每段都获得积分",
-    ),
-}
-
-
 # 练习滑块的题型顺序：先问效能，再问获奖频率。正式任务按调度交替，不依此顺序。
 PRAC_PROBE_ORDER = ("efficacy", "reward")
+
+CALIBRATION_WINDOWS = (2.0, 3.0, 4.0, 3.0, 2.0, 4.0, 3.0, 4.0, 2.0, 3.0)
 
 
 def rgb255(r, g, b, alpha=None):
@@ -75,9 +64,8 @@ CFG = {
     "BREAK_EVERY": len(WINDOW_BLOCK),  # 本项目在观察到的组块边界休息；0=不休息
     # ---------- 连续计分与 yoking（2.2）----------
     "POINT_PER_CORRECT": 10,  # 每答对一次 +10 分
-    "YOKE_WINDOW": 10,  # 存最近 10 个“看表现”区段的得分
-    # 以公开日志随机先行组首段得分的十个分位点初始化（最旧在前，见 README）。
-    "YOKE_INIT_SCORES": (20, 30, 10, 20, 30, 20, 30, 10, 20, 30),
+    "YOKE_WINDOW": 10,  # 保存最近十个已结算的表现段，初始值来自短练习。
+    "CALIBRATION_WINDOWS": CALIBRATION_WINDOWS,
     # ---------- 主观探针（2.2）----------
     "SHOW_VAS_NUMBER": False,  # 量表上是否显示 0–100 数字（原文不显示）
     # ---------- 练习（原文未细写，按实验1的结构压缩）----------
@@ -102,6 +90,9 @@ def run_settings(mode):
             WINDOW_CHOICES=(1.0,),
             FB_DUR=0.5,
             PRAC_WINDOWS=tuple(window / 2 for window in settings["PRAC_WINDOWS"]),
+            CALIBRATION_WINDOWS=tuple(
+                window / 2 for window in settings["CALIBRATION_WINDOWS"]
+            ),
             PRAC_TIMEOUT=1.2,
         )
     return settings
@@ -126,7 +117,7 @@ def practice_probes(settings=CFG):
             or len(item) != 2
             or type(item[0]) is not int
             or not isinstance(item[1], str)
-            or item[1] not in PROBE_QUESTIONS
+            or item[1] not in PRAC_PROBE_ORDER
         ):
             raise ValueError("练习滑块的计划格式无法识别。")
         probes.append((item[0], item[1]))
@@ -208,24 +199,19 @@ def make_main_schedule(performance_first, probe_rng, settings=CFG):
     return MainSchedule(version, sequence, windows, sources, probes, block_ends)
 
 
-class YokeWindow(object):
-    """连续分数的 yoking 窗口（2.2）。
+class YokeWindow:
+    """按时间顺序保留区段的每秒正确题数。"""
 
-    窗口里存最近 10 个“看表现”区段的**得分**（不再是 0/1 的奖赏有无）。
-    随机区段从这个窗口抽取分数，用于匹配两类区段的得分分布。
-    每来一个“看表现”区段，它的得分入窗、最旧的一条出窗。
-    """
+    def __init__(self, n=None):
+        self.buf = deque(maxlen=CFG["YOKE_WINDOW"] if n is None else n)
 
-    def __init__(self, n=None, init=None):
-        n = CFG["YOKE_WINDOW"] if n is None else n
-        init = CFG["YOKE_INIT_SCORES"] if init is None else init
-        self.buf = deque([float(v) for v in init][-n:], maxlen=n)
+    def add(self, correct_count, window):
+        self.buf.append(Fraction(correct_count) / Fraction(str(window)))
 
-    def sample(self, rng):
-        return float(rng.choice(list(self.buf)))
-
-    def add(self, score):
-        self.buf.append(float(score))
+    def sample(self, window, rng):
+        """抽取一种速率，换算为当前窗长下的整数题数，半题进一。"""
+        rate = rng.choice(list(self.buf))
+        return floor(rate * Fraction(str(window)) + Fraction(1, 2))
 
     def mean(self):
-        return sum(self.buf) / float(len(self.buf))
+        return float(sum(self.buf) / len(self.buf))

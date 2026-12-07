@@ -106,14 +106,23 @@ def check_macos_bundle_boundary(root):
 
 
 def write_build_info(directory, version="1.2.3"):
+    instruction_bytes = (ROOT / "stroop_efficacy" / "instructions.md").read_bytes()
     info = {
         "bundle_version": version,
         "source_commit": "a" * 40,
         "entrypoint_sha256": "b" * 64,
-        "module_sha256": {"stroop_efficacy/runtime.py": "c" * 64},
+        "module_sha256": {
+            "stroop_efficacy/runtime.py": "c" * 64,
+            "stroop_efficacy/instructions.md": hashlib.sha256(
+                instruction_bytes
+            ).hexdigest(),
+        },
         "psychopy_version": "2026.2.5",
     }
     directory.mkdir(parents=True, exist_ok=True)
+    instructions = directory / "stroop_efficacy" / "instructions.md"
+    instructions.parent.mkdir(exist_ok=True)
+    instructions.write_bytes(instruction_bytes)
     (directory / runtime.BUILD_INFO_NAME).write_text(json.dumps(info), encoding="utf-8")
     return info
 
@@ -137,6 +146,21 @@ def check_frozen_metadata(root):
             info["entrypoint_sha256"],
             info["module_sha256"],
         )
+        instruction_sha256 = info["module_sha256"]["stroop_efficacy/instructions.md"]
+        assert (
+            session_data.code_version(
+                root / "missing.py", instruction_sha256=instruction_sha256
+            )[2]
+            == info["module_sha256"]
+        )
+        try:
+            session_data.code_version(
+                root / "missing.py", instruction_sha256="different"
+            )
+        except ValueError as exc:
+            assert "指导语文件的 SHA-256" in str(exc)
+        else:
+            raise AssertionError("独立包接受了与构建记录不符的指导语。")
         version = runtime.display_version(root / "missing.py")
         assert "1.2.3" in version and info["source_commit"][:12] in version
 
@@ -173,6 +197,18 @@ def check_studio_metadata(root):
             runtime.default_archive_root(environ={runtime.DATA_DIR_ENV: str(data)})
             == data.resolve()
         )
+        loaded = module_hashes["stroop_efficacy/instructions.md"]
+        instructions = module.with_name("instructions.md")
+        with instructions.open("ab") as stream:
+            stream.write(b"\n")
+        assert session_data.code_version(entrypoint, instruction_sha256=loaded) == (
+            info["source_commit"],
+            entry_hash,
+            module_hashes,
+        )
+        commit, _, new_hashes = session_data.code_version(entrypoint)
+        assert commit == info["source_commit"] + "-dirty"
+        assert new_hashes["stroop_efficacy/instructions.md"] != loaded
         module.write_text("# modified fixture", encoding="utf-8")
         commit, _, actual_hashes = session_data.code_version(entrypoint)
         assert commit == info["source_commit"] + "-dirty"
@@ -199,6 +235,18 @@ def check_smoke_test(root):
         builder.validate_smoke_report(result, info, expected)
         with patch.dict(os.environ, {runtime.SMOKE_REPORT_ENV: ""}):
             reportless = runtime.standalone_smoke_test()
+        instructions = bundle / "stroop_efficacy" / "instructions.md"
+        original = instructions.read_bytes()
+        instructions.write_bytes(original + b"\n")
+        try:
+            runtime.standalone_smoke_test(
+                report_path=report.parent / "instructions.json"
+            )
+        except RuntimeError as exc:
+            assert "指导语文件的 SHA-256" in str(exc)
+        else:
+            raise AssertionError("指导语内容不匹配时仍通过构建自检。")
+        instructions.write_bytes(original)
         executable.write_bytes(payload + b"modified")
         tampered = runtime.standalone_smoke_test(
             report_path=report.parent / "tampered.json"

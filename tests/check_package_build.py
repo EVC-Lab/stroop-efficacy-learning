@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import json
+import os
 import runpy
 import sys
 import unittest
@@ -317,6 +318,10 @@ class PackageBuildTests(unittest.TestCase):
         self.assertIn("psychtoolbox", arguments)
         self.assertEqual(arguments.count("--collect-all"), 2)
         self.assertIn("--windowed", arguments)
+        self.assertIn(
+            f"{self.root / 'stroop_efficacy' / 'instructions.md'}{os.pathsep}stroop_efficacy",
+            arguments,
+        )
 
     def test_cli_entrypoint_validates_tag_without_building(self):
         with (

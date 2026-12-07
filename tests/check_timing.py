@@ -14,6 +14,7 @@ import random
 import sys
 from collections import Counter, deque
 from contextlib import ExitStack
+from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -219,6 +220,21 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
     """Run practice and all 288 intervals at two virtual response speeds."""
     initial_random_count = schedule.sources.index("performance")
     early_scores, early_correct = [], []
+    rng = random.Random(0)
+    sample = task.YokeWindow(1)
+    sample.add(5, 4.0)
+    assert sample.sample(3.0, rng) == 4  # 3.75 题，40 分。
+    sample.add(3, 2.0)
+    assert sample.sample(3.0, rng) == 5  # 4.5 题，50 分。
+
+    def rate(row):
+        return Fraction(row["正确数"]) / Fraction(str(row["窗口s"]))
+
+    def score_for(rate_per_second, window):
+        scaled = rate_per_second * Fraction(str(window))
+        whole, remainder = divmod(scaled.numerator, scaled.denominator)
+        return 10 * (whole + (2 * remainder >= scaled.denominator))
+
     for response_time in (0.3, 0.9):
         exp.update_info(info)
         assert exp.main_schedule == schedule
@@ -289,6 +305,9 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
             patches.enter_context(
                 patch.object(exp.timed_input, "wait_for_response", side_effect=respond)
             )
+            feedbacks = patches.enter_context(
+                patch.object(exp, "_fb_interval", wraps=exp._fb_interval)
+            )
             exp.practice_free_window()
             practice_history = []
             for index, row in enumerate(exp.rows_intervals):
@@ -297,11 +316,13 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                     assert row["效能类型"] == "performance"
                     assert row["得分来源"] == "表现"
                     assert row["区段得分"] == row["正确数"] * 10
-                    practice_history.append(row["区段得分"])
+                    practice_history.append(rate(row))
                 else:
                     assert row["效能类型"] == "random"
                     assert row["得分来源"] == "抽取"
-                    assert row["区段得分"] in practice_history[-10:]
+                    assert row["区段得分"] in {
+                        score_for(item, row["窗口s"]) for item in practice_history[-10:]
+                    }
             assert [row["窗口s"] for row in exp.rows_intervals] == [2, 2, 3, 4, 4, 3]
             assert {row["效能类型"] for row in exp.rows_intervals} == {
                 "performance",
@@ -311,7 +332,8 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 row["效能类型"] for row in exp.rows_intervals
             ]
             drawn_icons.reset_mock()
-            assert list(exp.yoke.buf) == list(CFG["YOKE_INIT_SCORES"])
+            feedbacks.reset_mock()
+            assert not exp.yoke.buf
             assert exp.total_score == 0
             # 第三轮练习在第 2、5 段反馈之后各练一道滑块。
             practice_events = [
@@ -331,7 +353,65 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
             assert back == screens[0] and forward == screens[1]
 
             exp.run_main()
-            assert "共 288 个区段，期间会有休息。" in screens[-1][0]
+            calibration = [
+                row for row in exp.rows_intervals if row["阶段"] == "calibration"
+            ]
+            assert [row["窗口s"] for row in calibration] == [
+                2,
+                3,
+                4,
+                3,
+                2,
+                4,
+                3,
+                4,
+                2,
+                3,
+            ]
+            assert all(
+                row["区段状态"] == "completed"
+                and row["累计得分"] == 0
+                and row["得分来源"] == row["区段得分"] == row["效能类型"] == ""
+                and row["反馈翻屏时刻s"] is None
+                and row["反馈结束时刻s"] is None
+                and row["作答窗用时s"] == row["窗口s"]
+                for row in calibration
+            )
+            assert feedbacks.call_count == len(schedule.windows)
+            # 下一个注视点按显示刷新衔接到作答截止。
+            assert all(
+                0
+                <= following["注视翻屏时刻s"] - current["区段截止时刻s"]
+                <= exp.frame_period + 1e-9
+                for current, following in zip(calibration, calibration[1:])
+            )
+            prepare = screens[-2][0]
+            formal = screens[-1][0]
+            key_guide = exp.instructions.text("按键提示")
+            assert all(
+                cue in prepare
+                for cue in (
+                    "不计入总分",
+                    "不会显示积分",
+                    "尽量又快又准",
+                    key_guide,
+                    "「+」",
+                    "按空格开始",
+                )
+            )
+            assert "准备环节已完成" in formal
+            assert all(
+                cue in formal
+                for cue in (
+                    "正式任务",
+                    key_guide,
+                    "按表现计分",
+                    "随机计分",
+                    "滑块题",
+                    "288",
+                    "空格",
+                )
+            )
             # 检查中文长句，按键行的分隔空格不计入文字长度。
             assert all(
                 len(line.replace("    ", " ")) <= 30
@@ -358,7 +438,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
         assert meta["正式调度"]["探测题"] == [
             {"区段": i + 1, "类型": k} for i, k in main_events
         ]
-        history = deque(CFG["YOKE_INIT_SCORES"], maxlen=10)
+        history = deque((rate(row) for row in calibration), maxlen=10)
         score_rng = random.Random(f"{info['被试编号']}-{group}:score")
         cumulative = 0
         for row, window, source in zip(main_rows, schedule.windows, schedule.sources):
@@ -370,9 +450,9 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
             )
             if source == "performance":
                 expected_score = row["正确数"] * 10
-                history.append(expected_score)
+                history.append(rate(row))
             else:
-                expected_score = score_rng.choice(list(history))
+                expected_score = score_for(score_rng.choice(list(history)), window)
             cumulative += expected_score
             assert row["区段得分"] == expected_score and row["累计得分"] == cumulative
         assert list(exp.yoke.buf) == list(history)
@@ -384,7 +464,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
             [row["正确数"] for row in main_rows[: max(1, initial_random_count)]]
         )
     if initial_random_count:
-        assert early_scores[0] == early_scores[1]
+        assert early_scores[0] != early_scores[1]
     assert early_correct[0] != early_correct[1]
     print(
         f"Sequence {schedule.sequence}: practice and 288 scored intervals verified at 0.3 s and 0.9 s."
@@ -470,8 +550,10 @@ def check_interval_interruptions(exp):
         ("翻屏前按下但翻屏后读取", "反馈前"),
         ("反馈翻屏时按下", "反馈中"),
         ("反馈中", "反馈中"),
+        ("短练习区段尾部", "作答中"),
     )
     for index, (case, stage) in enumerate(cases):
+        calibration = case == "短练习区段尾部"
         n_flips = 0
         n_targets = 0
         pending_feedback = False
@@ -484,6 +566,8 @@ def check_interval_interruptions(exp):
                 exp.timed_input.keyboard.queue("escape", onset + 0.075, released=True)
             else:
                 exp.timed_input.keyboard.queue(CFG["KEYS"][ink], onset + 0.12)
+            if calibration:
+                exp.timed_input.keyboard.queue("escape", onset + 0.30, released=True)
             return onset
 
         def feedback_draw(source):
@@ -526,7 +610,7 @@ def check_interval_interruptions(exp):
         before_history = list(exp.yoke.buf)
         before_intervals = len(exp.rows_intervals)
         before_trials = len(exp.rows_trials)
-        duration = 1.4 if stage in ("作答中", "题间空屏") else 0.6
+        duration = 1.4 if stage in ("作答中", "题间空屏") and not calibration else 0.6
         with TemporaryDirectory() as directory:
             exp.outdir = directory
             with (
@@ -546,7 +630,10 @@ def check_interval_interruptions(exp):
                 patch.dict(exp.settings, {"ISI_BETWEEN": 0.25}),
             ):
                 try:
-                    exp.run_interval(36 + index, duration, "performance")
+                    if calibration:
+                        exp.run_interval(0, duration, "", phase="calibration")
+                    else:
+                        exp.run_interval(36 + index, duration, "performance")
                 except task.SessionInterrupted:
                     assert exp.session_status == "interrupted" and exp.finished_at
                 else:
@@ -599,10 +686,16 @@ def check_interval_interruptions(exp):
                     == ""
                 )
             else:
-                assert row["试次数"] == (2 if stage == "作答中" else 1)
+                assert row["试次数"] == (
+                    2 if stage == "作答中" and not calibration else 1
+                )
                 assert row["正确数"] == 1 and row["正确率"] == 1
                 assert row["作答窗用时s"] > 0
-            if stage == "作答中":
+            if calibration:
+                assert saved["phase"] == "calibration"
+                assert row["作答窗用时s"] == 0.30
+                assert trials[-1]["response_status"] == "responded"
+            elif stage == "作答中":
                 assert float(saved["congruent_proportion"]) == 0.5
                 assert float(saved["accuracy"]) == 1.0
                 assert trials[-1]["trial_interrupted"] == "1"
@@ -614,7 +707,7 @@ def check_interval_interruptions(exp):
                 assert saved["feedback_offset_s"] == f"{row['反馈结束时刻s']:.6f}"
                 assert row["作答窗用时s"] == duration
                 assert exp.total_score == before_total + 10
-                assert exp.yoke.buf[-1] == 10
+                assert exp.yoke.buf[-1] == Fraction(1) / Fraction(str(duration))
                 if case == "反馈翻屏时按下":
                     assert row["中断时刻s"] == row["反馈翻屏时刻s"]
             else:
@@ -645,7 +738,7 @@ def check_interval_interruptions(exp):
     assert not finish_calls, "Abort overwrote a terminal session state."
 
     print(
-        "UI input, both mouse APIs, and seven abort scenarios including the feedback flip boundary passed."
+        "UI input, both mouse APIs, and eight abort scenarios including the feedback flip boundary passed."
     )
 
 
@@ -910,12 +1003,14 @@ def run_intervals(args):
                 practice = scenario == "practice_timeout"
                 previous_total = exp.total_score
                 if practice:
+                    practice_yoke = task.YokeWindow()
+                    practice_yoke.add(3, 2.0)
                     interval = exp.run_interval(
                         None,
                         duration,
                         "random",
                         phase="prac3",
-                        practice_yoke=task.YokeWindow(init=[30]),
+                        practice_yoke=practice_yoke,
                     )
                 else:
                     interval = exp.run_interval(len(reports), duration, "performance")
