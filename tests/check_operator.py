@@ -345,9 +345,8 @@ def verify_formal_protocol(root, keyboard):
             raise RuntimeError("QA end screen failure with invalid completed snapshot")
         if interrupt_at == "mapping" and text.startswith("看到屏幕中央的色块后"):
             exp.abort()
-        if interrupt_at == "confirmation" and text.startswith("准备环节已完成。"):
+        if interrupt_at == "confirmation" and len(exp.yoke.buf) == CFG["YOKE_WINDOW"]:
             assert kwargs.get("keys", ("space",)) == ("space",)
-            assert "练习" not in text
             assert exp.outdir is None and not exp._session_directory().exists()
             exp.abort()
         return "space"

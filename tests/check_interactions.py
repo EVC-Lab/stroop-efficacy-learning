@@ -134,6 +134,7 @@ class ExperimentInteractionTests(unittest.TestCase):
             win=Mock(),
             settings={"FONT": "synthetic", "POINT_PER_CORRECT": 15},
             feedback_icons=icons,
+            instructions=instructions.load_instructions(),
         )
         with patch.object(experiment.visual, "TextStim") as text:
             draw = experiment.StroopEfficacyExp._prepare_feedback_legend(trial)
@@ -158,7 +159,11 @@ class ExperimentInteractionTests(unittest.TestCase):
         )
 
     def test_slider_guide_draws_both_questions_with_their_endpoints(self):
-        trial = SimpleNamespace(win=Mock(), settings={"FONT": "synthetic"})
+        trial = SimpleNamespace(
+            win=Mock(),
+            settings={"FONT": "synthetic"},
+            instructions=instructions.load_instructions(),
+        )
         with (
             patch.object(experiment.visual, "TextStim") as text,
             patch.object(experiment.visual, "Line") as line,
@@ -176,7 +181,9 @@ class ExperimentInteractionTests(unittest.TestCase):
             [
                 label
                 for kind in ("efficacy", "reward")
-                for label in design.PROBE_QUESTIONS[kind]
+                for label in trial.instructions.text(
+                    instructions.PROBE_PAGES[kind]
+                ).splitlines()
             ],
         )
         self.assertIn("用鼠标拖动圆点，也可以按 ← 或 → 调整位置。", labels[6])
@@ -188,19 +195,70 @@ class ExperimentInteractionTests(unittest.TestCase):
         self.assertEqual(circle.return_value.draw.call_count, 4)
 
     def test_markdown_instructions_preserve_lines_and_paragraphs(self):
-        page = "## 准备页\n\n```text\n第一行\n第二行\n\n另起一段\n```\n"
+        original = instructions.load_instructions()
+        name = "正式任务 · 准备环节"
+        source = (ROOT / instructions.INSTRUCTIONS_RESOURCE).read_text(encoding="utf-8")
+        heading = f"## {name}\n\n```text\n"
+        addition = "第一行\n第二行\n\n"
+        edited = source.replace(heading, heading + addition, 1)
         with TemporaryDirectory() as directory:
             path = Path(directory) / "instructions.md"
-            path.write_text(page, encoding="utf-8-sig")
-            self.assertEqual(
-                instructions.load_instructions(path),
-                {"准备页": "第一行\n第二行\n\n另起一段"},
-            )
-            path.write_text(page + "\n" + page, encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "章节重复"):
-                instructions.load_instructions(path)
-            path.write_text("# 指导语", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "没有可读取的章节"):
+            path.write_text(source, encoding="utf-8")
+            first = instructions.load_instructions(path)
+            path.write_bytes(edited.replace("\n", "\r\n").encode("utf-8-sig"))
+            second = instructions.load_instructions(path)
+            self.assertEqual(first.text(name), original.text(name))
+            self.assertEqual(second.text(name), addition + first.text(name))
+            self.assertNotEqual(first.sha256, second.sha256)
+
+    def test_malformed_instructions_report_section_before_opening_window(self):
+        pages = instructions.load_instructions().pages
+
+        def chapter(name, body):
+            return f"## {name}\n\n```text\n{body}\n```"
+
+        source = "\n\n".join(chapter(name, body) for name, body in pages.items())
+
+        def edit(name, body):
+            return source.replace(chapter(name, pages[name]), chapter(name, body), 1)
+
+        cases = (
+            (source.replace("```\n\n## 练习一", "\n\n## 练习一", 1), "按键提示.*完整"),
+            (source + "\n\n" + chapter("按键提示", "键位"), "章节重复"),
+            (
+                source.replace("## 练习三 · 上一页或开始", "## 其他", 1),
+                "缺少章节.*上一页",
+            ),
+            (edit("练习三 · 下一页", ""), "下一页.*为空"),
+            (edit("练习三 · 随机计分图例", "名称"), "随机计分图例.*2 行"),
+            (edit("练习三 · 随机计分图例", "名称\n解释\n第三行"), "随机计分图例.*2 行"),
+            (edit("效能题 · 题干和端点", "问题\n端点"), "效能题.*3 行"),
+            (edit("练习三 · 表现计分图例", "名称\n{积分} 分"), "表现计分图例.*占位符"),
+            (
+                edit("练习三 · 表现计分图例", "名称\n{每题积分 分"),
+                "表现计分图例.*大括号",
+            ),
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "instructions.md"
+            for content, expected in cases:
+                path.write_text(content, encoding="utf-8")
+                with (
+                    self.subTest(expected=expected),
+                    patch.object(experiment, "open_task_window") as window,
+                    patch.object(
+                        experiment,
+                        "load_instructions",
+                        side_effect=lambda: instructions.load_instructions(path),
+                    ),
+                    self.assertRaisesRegex(ValueError, expected),
+                ):
+                    experiment.StroopEfficacyExp(
+                        {"被试编号": "QA-01"}, entrypoint=ROOT / "run.py", mode="quick"
+                    )
+                window.assert_not_called()
+            path.write_bytes(b"\xff")
+            with self.assertRaisesRegex(ValueError, "无法读取 UTF-8 指导语文件"):
                 instructions.load_instructions(path)
 
     def test_instruction_screen_draws_extra_and_escape_interrupts(self):
@@ -320,6 +378,7 @@ class ExperimentInteractionTests(unittest.TestCase):
         probe_start_rng = Mock()
         probe_start_rng.randrange.return_value = start
         trial = SimpleNamespace(
+            instructions=instructions.load_instructions(),
             main_schedule=SimpleNamespace(block_number=lambda _: 1),
             probe_start_rng=probe_start_rng,
             probe_q=stim(),
@@ -415,7 +474,9 @@ class ExperimentInteractionTests(unittest.TestCase):
             experiment.StroopEfficacyExp.run_probe(trial, "efficacy", 3, phase="prac3")
         row = trial.rows_probes[0]
         self.assertEqual((row["阶段"], row["组块"], row["区段"]), ("prac3", "", 4))
-        question, left, right = design.PROBE_QUESTIONS["efficacy"]
+        question, left, right = trial.instructions.text(
+            instructions.PROBE_PAGES["efficacy"]
+        ).splitlines()
         self.assertEqual(trial.probe_q.text, question)
         self.assertEqual(
             (trial.probe_lab_l.text, trial.probe_lab_r.text), (left, right)

@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- 参与者指导语集中到一份 Markdown 文件，练习、正式任务和滑块预览从中读取文案。发布包随附同一份指导语。 [指导语](stroop_efficacy/instructions.md)
+- 参与者指导语集中到一份 Markdown 文件，练习、正式任务和滑块预览从中读取文案。启动场次前检查章节、占位符和图例行数，并记录本场读取的文案摘要。发布包随附同一份指导语。 [指导语](stroop_efficacy/instructions.md)
 
 - 按键练习增至 12 题，字色练习使用 16 道平衡题。连续作答练习增至六段，每种窗长各体验按表现计分和随机计分一次。第 2、5 段反馈后分别练效能和获分频率滑块，完成六段作答和两道滑块题后才记为完成。 [Issue #50](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/50)
 - 第三轮「连续作答」加入两页可前后切换的指导语。两类滑块与正式任务共用题干、端点和作答操作。 [PR #46](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/46)

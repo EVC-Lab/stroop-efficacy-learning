@@ -32,7 +32,7 @@
 
 [`design.py`](stroop_efficacy/design.py) 管理实验参数、窗长与效能调度和历史积分抽样。[`timing.py`](stroop_efficacy/timing.py) 管理 PTB 按键和截止判定。[`archive.py`](stroop_efficacy/archive.py) 管理编码和归档查询。[`registration.py`](stroop_efficacy/registration.py) 管理本地登记和发号。[`session_data.py`](stroop_efficacy/session_data.py) 保存会话文件和代码摘要。
 
-参与者看到的指导语集中在 [`instructions.md`](stroop_efficacy/instructions.md)。编辑代码块里的文案和空行，保存后重新打开程序即可预览。该文件随发布包分发，并记入会话的内容摘要。
+参与者看到的指导语集中在 [`instructions.md`](stroop_efficacy/instructions.md)。编辑代码块里的文案和空行，保存后可用源码启动一场内部演练预览。程序会在每场开始前校验章节和占位符，并记录本场实际使用的文案摘要。文件随发布包分发，完整包会核对构建时的摘要。
 
 ## 作答流程
 

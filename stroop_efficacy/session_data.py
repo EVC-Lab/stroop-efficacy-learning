@@ -13,6 +13,9 @@ from time import sleep
 from zipfile import BadZipFile, ZipFile
 
 
+from .instructions import INSTRUCTIONS_RESOURCE, verify_instruction_digest
+
+
 EXPORT_VERSION = 6
 RECOVERY_FILE = ".previous.zip"
 
@@ -117,12 +120,14 @@ def parameter_hash(settings):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def code_version(entrypoint, *, git_timeout=2):
+def code_version(entrypoint, *, git_timeout=2, instruction_sha256=None):
     """记录入口、模块和指导语的摘要，离开 Git 仓库也可核对运行版本。"""
     from .runtime import bundled_build_info, is_frozen
 
     build_info = bundled_build_info()
     if build_info is not None and is_frozen():
+        if instruction_sha256 is not None:
+            verify_instruction_digest(build_info["module_sha256"], instruction_sha256)
         return (
             build_info["source_commit"],
             build_info["entrypoint_sha256"],
@@ -136,7 +141,7 @@ def code_version(entrypoint, *, git_timeout=2):
         for directory in (task_directory, task_directory.parent / "ui")
         for module in directory.glob("*.py")
     )
-    source_paths = [path, *modules, task_directory / "instructions.md"]
+    source_paths = [path, *modules]
     hashes = {
         p.relative_to(path.parent).as_posix(): hashlib.sha256(
             p.read_bytes()
@@ -144,6 +149,13 @@ def code_version(entrypoint, *, git_timeout=2):
         for p in source_paths
     }
     source_hash = hashes.pop(path.name)
+    hashes[INSTRUCTIONS_RESOURCE] = (
+        instruction_sha256
+        if instruction_sha256 is not None
+        else hashlib.sha256(
+            (path.parent / INSTRUCTIONS_RESOURCE).read_bytes()
+        ).hexdigest()
+    )
     if build_info is not None:
         commit = build_info["source_commit"]
         if (
@@ -153,7 +165,7 @@ def code_version(entrypoint, *, git_timeout=2):
             commit += "-dirty"
         return commit, source_hash, hashes
 
-    relative_paths = [p.relative_to(path.parent).as_posix() for p in source_paths]
+    relative_paths = [path.name, *hashes]
 
     def git(*args):
         return subprocess.check_output(

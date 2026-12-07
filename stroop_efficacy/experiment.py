@@ -24,13 +24,12 @@ from .archive import (
     performance_first,
 )
 from .design import (
-    PROBE_QUESTIONS,
     YokeWindow,
     make_main_schedule,
     practice_probes,
     run_settings,
 )
-from .instructions import instruction
+from .instructions import PROBE_PAGES, load_instructions
 from .session_data import (
     EXPORT_VERSION,
     code_version,
@@ -42,8 +41,6 @@ from .session_data import (
 from .timing import TimedInput, open_timed_keyboard, resolve_frame_timing
 from .window_input import disable_window_ime
 
-
-COLOR_KEY_GUIDE = instruction("按键提示")
 
 try:  # 老接口优先：event.Mouse 方法齐全（getPressed / getPos），新版 PsychoPy 仍提供
     MouseClass = event.Mouse
@@ -175,8 +172,9 @@ class StroopEfficacyExp:
         self.finished_at = ""
         self.session_status = "running"
         self.update_info(info)
+        self.instructions = load_instructions()
         self.code_commit, self.script_hash, self.module_hashes = code_version(
-            entrypoint
+            entrypoint, instruction_sha256=self.instructions.sha256
         )
 
         # 初始化失败时，关闭已接管的资源。成功后由场次启动方正常收尾。
@@ -281,7 +279,7 @@ class StroopEfficacyExp:
         )
         self.probe_hint = visual.TextStim(
             self.win,
-            instruction("滑块确认提示"),
+            self.instructions.text("滑块确认提示"),
             font=f,
             color=(0.8, 0.8, 0.8),
             height=0.032,
@@ -743,9 +741,10 @@ class StroopEfficacyExp:
     def run_probe(self, kind, after_interval, *, phase="main"):
         """呈现一道 0–100 滑块。练习与正式任务共用题干、端点和作答操作。"""
         try:
-            q, lab_l, lab_r = PROBE_QUESTIONS[kind]
+            page = PROBE_PAGES[kind]
         except KeyError:
             raise ValueError("无法识别滑块类型。") from None
+        q, lab_l, lab_r = self.instructions.text(page).splitlines()
         interval_number = "" if after_interval is None else after_interval + 1
         block = (
             self.main_schedule.block_number(after_interval)
@@ -890,7 +889,7 @@ class StroopEfficacyExp:
 
     def _show_key_practice_instructions(self, page):
         self.wait_space(
-            instruction(page, 按键提示=COLOR_KEY_GUIDE),
+            self.instructions.text(page),
             height=0.038,
         )
 
@@ -924,21 +923,21 @@ class StroopEfficacyExp:
     def _prepare_feedback_legend(self):
         points = self.settings["POINT_PER_CORRECT"]
         font = self.settings["FONT"]
-        performance = instruction("练习三 · 表现计分图例", 每题积分=points).splitlines()
-        random_scoring = instruction("练习三 · 随机计分图例").splitlines()
         sides = (
-            ("performance", *performance, -0.28),
-            ("random", *random_scoring, 0.28),
+            ("performance", "练习三 · 表现计分图例", -0.28),
+            ("random", "练习三 · 随机计分图例", 0.28),
         )
-        labels = [
-            visual.TextStim(self.win, text, font=font, height=height, pos=(x, y))
-            for _, label, detail, x in sides
-            for text, height, y in ((label, 0.036, -0.15), (detail, 0.031, -0.22))
-        ]
+        labels = []
+        for _, page, x in sides:
+            label, detail = self.instructions.text(page, 每题积分=points).splitlines()
+            labels.extend(
+                visual.TextStim(self.win, text, font=font, height=height, pos=(x, y))
+                for text, height, y in ((label, 0.036, -0.15), (detail, 0.031, -0.22))
+            )
         labels.append(
             visual.TextStim(
                 self.win,
-                instruction("练习三 · 下一页"),
+                self.instructions.text("练习三 · 下一页"),
                 font=font,
                 height=0.036,
                 pos=(0, -0.35),
@@ -946,7 +945,7 @@ class StroopEfficacyExp:
         )
 
         def draw():
-            for source, _, _, x in sides:
+            for source, _, x in sides:
                 self.feedback_icons.draw(source, center=(x, -0.045))
             for label in labels:
                 label.draw()
@@ -973,7 +972,9 @@ class StroopEfficacyExp:
         # 预览沿用实际题干和端点，只用示意圆点表示滑块的位置。
         half_track = 0.24
         for kind, y, marker in (("efficacy", 0.235, -0.062), ("reward", 0.04, 0.067)):
-            question, left, right = PROBE_QUESTIONS[kind]
+            question, left, right = self.instructions.text(
+                PROBE_PAGES[kind]
+            ).splitlines()
             add_text(question, (0, y + 0.052), height=0.036)
             stimuli.extend(
                 (
@@ -1006,13 +1007,10 @@ class StroopEfficacyExp:
             )
         )
         add_text(
-            instruction(
-                "练习三 · 滑块操作",
-                确认提示=instruction("滑块确认提示"),
-            ),
+            self.instructions.text("练习三 · 滑块操作"),
             (0, -0.218),
         )
-        add_text(instruction("练习三 · 上一页或开始"), (0, -0.385))
+        add_text(self.instructions.text("练习三 · 上一页或开始"), (0, -0.385))
 
         def draw():
             for stimulus in stimuli:
@@ -1021,8 +1019,8 @@ class StroopEfficacyExp:
         return draw
 
     def _show_continuous_practice_instructions(self):
-        scoring = instruction("练习三 · 计分指导语")
-        probe = instruction("练习三 · 滑块指导语")
+        scoring = self.instructions.text("练习三 · 计分指导语")
+        probe = self.instructions.text("练习三 · 滑块指导语")
         # 显示第一页前准备图例和滑块预览，翻页时直接复用。
         draw_legend = self._prepare_feedback_legend()
         draw_sliders = self._prepare_slider_guide()
@@ -1067,7 +1065,7 @@ class StroopEfficacyExp:
     # ------------------------------------------------------------------ 休息
     def show_break(self, done, total):
         self.wait_space(
-            instruction(
+            self.instructions.text(
                 "组块间休息",
                 已完成区段=done,
                 总区段=total,
@@ -1079,7 +1077,7 @@ class StroopEfficacyExp:
     # ------------------------------------------------------------------ 正式任务
     def _calibrate_score_pool(self):
         self.wait_space(
-            instruction("正式任务 · 准备环节", 按键提示=COLOR_KEY_GUIDE),
+            self.instructions.text("正式任务 · 准备环节"),
             height=0.036,
         )
         task_rng = self.rng
@@ -1098,13 +1096,12 @@ class StroopEfficacyExp:
         points = self.settings["POINT_PER_CORRECT"]
         break_every = self.settings["BREAK_EVERY"]
         rest_notice = (
-            instruction("正式任务 · 有组块间休息时的提示")
+            self.instructions.text("正式任务 · 有组块间休息时的提示")
             if break_every and n > break_every
             else ""
         )
-        instructions = instruction(
+        instructions = self.instructions.text(
             "正式任务 · 开始确认",
-            按键提示=COLOR_KEY_GUIDE,
             每题积分=points,
             总区段=n,
             休息提示=rest_notice,
@@ -1147,6 +1144,6 @@ class StroopEfficacyExp:
         self.run_main()
         self.finish("completed")
         self.wait_space(
-            instruction("任务结束", 累计积分=round(self.total_score)),
+            self.instructions.text("任务结束", 累计积分=round(self.total_score)),
             height=0.045,
         )

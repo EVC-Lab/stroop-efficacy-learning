@@ -9,20 +9,12 @@ from fractions import Fraction
 from itertools import accumulate
 from math import floor
 
-from .instructions import instruction
 from .study2_schedule import (
     RANDOM_FIRST_BLOCKS,
     SCHEDULE_VERSION,
     SOURCE_COMMIT,
     WINDOW_BLOCK,
 )
-
-
-# 练习预览与实际探测共用同一组题干和端点。
-PROBE_QUESTIONS = {
-    "efficacy": tuple(instruction("效能题 · 题干和端点").splitlines()),
-    "reward": tuple(instruction("获分频率题 · 题干和端点").splitlines()),
-}
 
 
 # 练习滑块的题型顺序：先问效能，再问获奖频率。正式任务按调度交替，不依此顺序。
@@ -125,7 +117,7 @@ def practice_probes(settings=CFG):
             or len(item) != 2
             or type(item[0]) is not int
             or not isinstance(item[1], str)
-            or item[1] not in PROBE_QUESTIONS
+            or item[1] not in PRAC_PROBE_ORDER
         ):
             raise ValueError("练习滑块的计划格式无法识别。")
         probes.append((item[0], item[1]))
