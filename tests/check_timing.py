@@ -396,8 +396,10 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                     "尽量又快又准",
                     key_guide,
                     "「+」",
+                    "按空格开始",
                 )
             )
+            assert "准备环节已完成" in formal
             assert all(
                 cue in formal
                 for cue in (

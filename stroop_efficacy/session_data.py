@@ -136,24 +136,26 @@ def code_version(entrypoint, *, git_timeout=2, instruction_sha256=None):
 
     path = Path(entrypoint).resolve()
     task_directory = Path(__file__).resolve().parent
+    project_root = task_directory.parent
+    entrypoint_key = path.relative_to(project_root).as_posix()
     modules = sorted(
         module
-        for directory in (task_directory, task_directory.parent / "ui")
+        for directory in (task_directory, project_root / "ui")
         for module in directory.glob("*.py")
     )
     source_paths = [path, *modules]
     hashes = {
-        p.relative_to(path.parent).as_posix(): hashlib.sha256(
+        p.relative_to(project_root).as_posix(): hashlib.sha256(
             p.read_bytes()
         ).hexdigest()
         for p in source_paths
     }
-    source_hash = hashes.pop(path.name)
+    source_hash = hashes.pop(entrypoint_key)
     hashes[INSTRUCTIONS_RESOURCE] = (
         instruction_sha256
         if instruction_sha256 is not None
         else hashlib.sha256(
-            (path.parent / INSTRUCTIONS_RESOURCE).read_bytes()
+            (project_root / INSTRUCTIONS_RESOURCE).read_bytes()
         ).hexdigest()
     )
     if build_info is not None:
@@ -165,12 +167,12 @@ def code_version(entrypoint, *, git_timeout=2, instruction_sha256=None):
             commit += "-dirty"
         return commit, source_hash, hashes
 
-    relative_paths = [path.name, *hashes]
+    relative_paths = [entrypoint_key, *hashes]
 
     def git(*args):
         return subprocess.check_output(
             ["git", *args],
-            cwd=path.parent,
+            cwd=project_root,
             stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",

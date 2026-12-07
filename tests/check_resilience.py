@@ -305,21 +305,42 @@ class ResilienceTests(unittest.TestCase):
         module.write_text("# synthetic module\n", encoding="utf-8")
         instructions = module.with_name("instructions.md")
         instructions.write_text("synthetic instructions\n", encoding="utf-8")
+        nested_entrypoint = module.with_name("run.py")
+        nested_entrypoint.write_bytes(entrypoint.read_bytes())
+        ui = self.root / "ui"
+        ui.mkdir()
+        (ui / "operator.py").touch()
         with (
             patch.object(session_data, "__file__", str(module)),
             patch.object(runtime, "bundled_build_info", return_value=None),
             patch.object(
                 session_data.subprocess,
                 "check_output",
-                side_effect=["", "commit", " M stroop_efficacy/instructions.md"],
+                side_effect=["", "commit", " M stroop_efficacy/instructions.md"] * 2,
             ) as git,
         ):
-            commit, _, hashes = session_data.code_version(entrypoint, git_timeout=10)
+            main = session_data.code_version(entrypoint, git_timeout=10)
+            nested = session_data.code_version(nested_entrypoint, git_timeout=10)
+        commit, script_hash, hashes = nested
         self.assertEqual(commit, "commit-dirty")
-        self.assertIn("stroop_efficacy/instructions.md", hashes)
-        self.assertIn("stroop_efficacy/instructions.md", git.call_args.args[0])
+        self.assertEqual(script_hash, main[1])
         self.assertEqual(
-            [call.kwargs["timeout"] for call in git.call_args_list], [10, 10, 10]
+            set(hashes),
+            {
+                "stroop_efficacy/session_data.py",
+                "stroop_efficacy/instructions.md",
+                "ui/operator.py",
+            },
+        )
+        self.assertEqual(
+            hashes["stroop_efficacy/instructions.md"],
+            main[2]["stroop_efficacy/instructions.md"],
+        )
+        self.assertIn("stroop_efficacy/run.py", git.call_args.args[0])
+        self.assertIn("stroop_efficacy/instructions.md", git.call_args.args[0])
+        self.assertEqual(git.call_args.kwargs["cwd"], self.root.resolve())
+        self.assertEqual(
+            [call.kwargs["timeout"] for call in git.call_args_list], [10] * 6
         )
 
     def test_ambiguous_owner_marker_rejects_archive(self):
