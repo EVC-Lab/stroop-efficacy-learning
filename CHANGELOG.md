@@ -7,7 +7,8 @@
 - 奖赏探测询问当前获得积分的频率，端点为「从不获得积分」和「每段都获得积分」。 [Issue #45](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/45)
 - 实验员窗口按屏幕可用区域布局，长路径可换行。开发快跑写入独立的系统临时目录，可直接启动。 [PR #46](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/46)
 - 随机段按当前作答窗长换算历史作答速率，预计答对题数四舍五入后每题计 10 分。正式任务确认前新增 10 段无计分短练习，开始页说明这轮不显示积分，段间以注视点衔接。练习记录用于建立个人开局池。短练习在同一会话中记为 `phase=calibration`。 [Issue #47](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/47)
-- 导出格式 v6。`trials.csv`、`intervals.csv` 和 `probes.csv` 使用英文表头，场次摘要、练习进度回读和快照校验已同步。中英数据字典记录字段含义、单位和合表键。 [PR #49](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/49) · [中英数据字典](docs/behavior-data-dictionary.md)
+- 三张行为 CSV 使用英文表头，场次摘要、练习进度回读和快照校验同步更新。 [PR #49](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/49)
+- 导出格式 v6 记录任务前短练习阶段及滚动池的每秒平均正确数。短练习数据与任务确认状态在首次存档时一并发布。 [PR #52](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/52) · [中英数据字典](docs/behavior-data-dictionary.md)
 
 ## [0.1.0-beta.1](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/standalone-v0.1.0-beta.1) — 2026-12-04
 

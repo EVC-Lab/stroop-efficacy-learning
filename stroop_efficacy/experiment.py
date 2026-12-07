@@ -1099,7 +1099,6 @@ class StroopEfficacyExp:
                 self.yoke.add(row["正确数"], window)
         finally:
             self.rng = task_rng
-        self.save()
 
     def run_main(self):
         self._calibrate_score_pool()
@@ -1141,7 +1140,9 @@ class StroopEfficacyExp:
 
     # ------------------------------------------------------------------ 主流程
     def run(self):
-        self.save()
+        # 主任务的首份快照包含确认状态和短练习数据，由整个目录一并发布。
+        if self.formal_run is None or self.formal_run.stage != "main":
+            self.save()
         practices = {
             "prac1": self.practice_mapping,
             "prac2": self.practice_color_word,

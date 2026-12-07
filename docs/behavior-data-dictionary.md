@@ -23,9 +23,9 @@ Join trials and probes to intervals on `session_id + phase + interval_index`. Us
 
 ## `trials.csv`
 
-每次实际呈现的题一行，包含 `prac1` 和 `prac2` 的独立练习。会话异常结束时，已呈现但缺少对应区段记录的 `main` 和 `prac3` 试次保存在 `meta.json` 的 `异常未关联试次`。
+每次实际呈现的题一行，包含 `prac1` 和 `prac2` 的独立练习。会话异常结束时，已呈现但缺少对应区段记录的 `main`、`prac3` 和 `calibration` 试次保存在 `meta.json` 的 `异常未关联试次`。
 
-One row per presented trial, including standalone `prac1` and `prac2` practice. If the session ends with an error, presented `main` or `prac3` trials without a saved interval are stored under `异常未关联试次` in `meta.json`.
+One row per presented trial, including standalone `prac1` and `prac2` practice. If the session ends with an error, presented trials in `main`, `prac3`, or `calibration` without a saved interval are stored under `异常未关联试次` in `meta.json`.
 
 | Column | 中文含义 | Definition |
 | --- | --- | --- |
@@ -49,7 +49,9 @@ One row per presented trial, including standalone `prac1` and `prac2` practice. 
 
 ## `intervals.csv`
 
-每个完成或记录了中断的区段一行。One row per completed or recorded interrupted interval.
+每个完成或记录了中断的区段一行。短练习（`phase=calibration`）的四个反馈时间字段留空，`feedback_interrupted` 为 0。
+
+One row per completed or recorded interrupted interval. For `phase=calibration`, the four feedback timing fields are blank and `feedback_interrupted` is 0.
 
 | Column | 中文含义 | Definition |
 | --- | --- | --- |
@@ -57,7 +59,7 @@ One row per presented trial, including standalone `prac1` and `prac2` practice. 
 | `fixation_onset_s` | 注视翻屏时刻 | Timestamp of the fixation flip |
 | `interval_onset_s` | 区段作答窗开始时刻，作答窗未开始时留空 | Response window onset timestamp. Blank before onset |
 | `interval_deadline_s` | 区段原定作答截止时刻，作答窗未开始时留空 | Scheduled response deadline timestamp. Blank before response window onset |
-| `feedback_onset_s` | 反馈翻屏时刻，未翻屏或属于短练习时留空 | Feedback flip timestamp. Blank if the flip did not occur or the interval is in `calibration` |
+| `feedback_onset_s` | 反馈翻屏时刻，未翻屏时留空 | Feedback flip timestamp. Blank if the flip did not occur |
 | `feedback_offset_s` | 反馈结束时刻，未翻屏时留空 | Feedback offset timestamp. Blank if the feedback flip did not occur |
 | `feedback_delay_s` | 从作答截止到反馈翻屏的时长，未翻屏时留空 | Delay from the response deadline to the feedback flip. Blank if the flip did not occur |
 | `feedback_duration_s` | 从反馈翻屏到反馈结束的时长，未翻屏时留空 | Time from feedback flip to offset. Blank if the flip did not occur |
