@@ -13,7 +13,7 @@ from time import sleep
 from zipfile import BadZipFile, ZipFile
 
 
-EXPORT_VERSION = 5
+EXPORT_VERSION = 6
 RECOVERY_FILE = ".previous.zip"
 
 # Map runtime row keys to the ordered English CSV headers.

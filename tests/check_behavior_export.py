@@ -58,7 +58,7 @@ def check_joins(meta, tables, expected_starts=None):
     trials_by_interval = defaultdict(list)
     for i, row in enumerate(tables["trials.csv"], start=1):
         assert int(row["trial_index"]) == i
-        if row["phase"] in {"main", "prac3"}:
+        if row["phase"] in {"main", "prac3", "calibration"}:
             key = interval_key(row)
             assert row["block_index"] == intervals[key]["block_index"]
             trials_by_interval[key].append(row)
@@ -177,7 +177,7 @@ def verify_export(tmpdir):
             exp.outdir != rerun.outdir
             and first_meta["会话编号"] != rerun_meta["会话编号"]
         )
-        assert first_meta["导出版本"] == 5 and first_meta["RT单位"] == "s"
+        assert first_meta["导出版本"] == 6 and first_meta["RT单位"] == "s"
 
         trials_file = Path(exp.outdir) / "trials.csv"
         trials_data = trials_file.read_bytes()
@@ -244,8 +244,15 @@ def verify_export(tmpdir):
                 1.0,
                 "performance",
                 phase="prac3",
-                practice_yoke=task.YokeWindow(init=[]),
+                practice_yoke=task.YokeWindow(),
             )
+        with (
+            scripted_targets(("d", 0.32)),
+            patch.object(
+                exp, "make_trial_content", return_value=("red", "绿", "incongruent")
+            ),
+        ):
+            exp.run_interval(0, 3.0, "", phase="calibration")
         with (
             scripted_targets(("d", 0.3123456789), ("f", 0.26)),
             patch.object(
@@ -332,9 +339,24 @@ def verify_export(tmpdir):
         assert [row["interval_status"] for row in tables["intervals.csv"]] == [
             "completed",
             "completed",
+            "completed",
             "interrupted",
         ]
-        assert [row["block_index"] for row in tables["intervals.csv"]] == ["", "1", "2"]
+        assert [row["block_index"] for row in tables["intervals.csv"]] == [
+            "",
+            "",
+            "1",
+            "2",
+        ]
+        calibration = tables["intervals.csv"][1]
+        assert (
+            calibration["phase"] == "calibration"
+            and calibration["correct_count"] == "1"
+        )
+        assert all(
+            calibration[key] == ""
+            for key in ("scheduled_source", "reward_source", "interval_points")
+        )
         assert tables["trials.csv"][-1]["response_status"] == "interrupted"
         formal_first = next(
             row for row in tables["trials.csv"] if row["phase"] == "main"
@@ -342,8 +364,8 @@ def verify_export(tmpdir):
         assert math.isclose(
             float(formal_first["rt_s"]), 0.3123456789, rel_tol=0, abs_tol=1e-10
         )
-        assert tables["intervals.csv"][1]["response_count"] == "2"
-        assert tables["intervals.csv"][1]["timeout_count"] == "1"
+        assert tables["intervals.csv"][2]["response_count"] == "2"
+        assert tables["intervals.csv"][2]["timeout_count"] == "1"
         probe = tables["probes.csv"][0]
         assert probe["probe_type"] == "efficacy"
         assert float(probe["rating"]) != int(probe["slider_start"])

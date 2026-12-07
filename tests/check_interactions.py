@@ -227,7 +227,7 @@ class ExperimentInteractionTests(unittest.TestCase):
             assignment="auto",
             group="A",
             total_score=0,
-            yoke=SimpleNamespace(mean=lambda: 0),
+            yoke=design.YokeWindow(),
             main_schedule=design.make_main_schedule(False, random.Random(1), settings),
             code_commit="commit",
             script_hash="hash",
@@ -241,6 +241,7 @@ class ExperimentInteractionTests(unittest.TestCase):
         with patch.object(experiment, "write_snapshot") as write:
             experiment.StroopEfficacyExp.save(trial)
         metadata = write.call_args.args[2]
+        self.assertEqual(metadata["滚动池平均正确数每秒"], "")
         self.assertEqual(metadata["运行形态"], "studio")
         self.assertEqual(metadata["运行环境"]["psychopy"], psychopy.__version__)
         self.assertEqual(

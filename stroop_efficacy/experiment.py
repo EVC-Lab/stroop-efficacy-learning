@@ -189,9 +189,7 @@ class StroopEfficacyExp:
             self._initialize_window()
 
             self.response_keys = [*self.settings["KEYS"].values(), "escape"]
-            self.yoke = YokeWindow(
-                self.settings["YOKE_WINDOW"], self.settings["YOKE_INIT_SCORES"]
-            )
+            self.yoke = YokeWindow(self.settings["YOKE_WINDOW"])
             self.total_score = 0.0
             self.rows_trials = []
             self.rows_intervals = []
@@ -302,6 +300,7 @@ class StroopEfficacyExp:
         self.group = "反向" if first else "正向"
         seed = f"{self.subj}-{self.group}"
         self.rng = random.Random(seed)
+        self.calibration_rng = random.Random(f"{seed}:calibration")
         self.score_rng = random.Random(f"{seed}:score")
         self.main_schedule = make_main_schedule(
             first, random.Random(f"{seed}:probes"), self.settings
@@ -345,7 +344,10 @@ class StroopEfficacyExp:
             trials = []
             for row in self.rows_trials:
                 key = row["阶段"], row["区段"]
-                if row["阶段"] in {"main", "prac3"} and key not in saved_intervals:
+                if (
+                    row["阶段"] in {"main", "prac3", "calibration"}
+                    and key not in saved_intervals
+                ):
                     orphan_trials.append(row)
                 else:
                     trials.append(row)
@@ -384,7 +386,7 @@ class StroopEfficacyExp:
                 if scored_rows
                 else ""
             ),
-            yoking窗口均值=round(self.yoke.mean(), 2),
+            滚动池平均正确数每秒=(round(self.yoke.mean(), 4) if self.yoke.buf else ""),
             正式调度=self.main_schedule.metadata(),
             每对一次得分=self.settings["POINT_PER_CORRECT"],
             窗口长度选项=list(self.settings["WINDOW_CHOICES"]),
@@ -519,18 +521,22 @@ class StroopEfficacyExp:
 
     # ------------------------------------------------------------------ 区段反馈
     def _fb_interval(self, score, eff_type, deadline):
-        """在固定作答窗结束后显示本段积分和计分来源图标。"""
+        """在固定作答窗结束后显示计分反馈或中性提示。"""
         if deadline is None or not isfinite(deadline):
             raise ValueError("区段反馈需要有限的作答截止时刻。")
-        if score > 0:
-            self.fb_score.text = "+%d 分" % int(round(score))
+        if score is None:
+            self.fb_score.text = "本段结束"
+            self.fb_score.setColor((0.8, 0.8, 0.8))
+        elif score > 0:
+            self.fb_score.text = "+%d 分" % score
             self.fb_score.setColor((0.5, 1.0, 0.5))
         else:
             self.fb_score.text = "+0 分"
             self.fb_score.setColor((0.8, 0.8, 0.8))
         self.fb_score.draw()
 
-        self.feedback_icons.draw(eff_type)
+        if score is not None:
+            self.feedback_icons.draw(eff_type)
 
         escape_at = self.timed_input.wait_until_or_escape(deadline)
         if escape_at is not None:
@@ -655,17 +661,19 @@ class StroopEfficacyExp:
             ):
                 break
 
-        # 3) 计分（2.2）：表现区段 = 真实得分；随机区段 = 从 yoking 窗口抽
+        # 表现段按本段正确数计分，随机段按历史速率换算，校准段只显示结束提示。
+        points_per_correct = self.settings["POINT_PER_CORRECT"]
         practice = practice_yoke is not None
         history = practice_yoke if practice else self.yoke
         feedback_on = feedback_off = None
         score, source = None, ""
         if escape_at is None:
             if eff_type == "performance":
-                score = float(n_correct * self.settings["POINT_PER_CORRECT"])
+                score = n_correct * points_per_correct
                 source = "表现"
-            else:
-                score = history.sample(self.rng if practice else self.score_rng)
+            elif eff_type == "random":
+                rng = self.rng if practice else self.score_rng
+                score = history.sample(window, rng) * points_per_correct
                 source = "抽取"
             feedback_on, feedback_off, escape_at = self._fb_interval(
                 score, eff_type, deadline
@@ -678,10 +686,12 @@ class StroopEfficacyExp:
 
         feedback_shown = feedback_on is not None
         # 保留已经发生的反馈翻屏记录，按 Esc 的实际时刻决定积分是否结算。
-        score_awarded = feedback_shown and interrupt_stage != "反馈前"
+        score_awarded = (
+            score is not None and feedback_shown and interrupt_stage != "反馈前"
+        )
         if score_awarded:
             if eff_type == "performance":
-                history.add(score)
+                history.add(n_correct, window)
             if not practice:
                 self.total_score += score
 
@@ -1044,7 +1054,7 @@ class StroopEfficacyExp:
     def practice_free_window(self):
         self._show_continuous_practice_instructions()
         probes = dict(practice_probes(self.settings))
-        history = YokeWindow(self.settings["YOKE_WINDOW"], init=[])
+        history = YokeWindow(self.settings["YOKE_WINDOW"])
         windows = self.settings["PRAC_WINDOWS"]
         for i, window in enumerate(windows):
             eff_type = "performance" if i % 2 == 0 else "random"
@@ -1071,7 +1081,28 @@ class StroopEfficacyExp:
         )
 
     # ------------------------------------------------------------------ 正式任务
+    def _calibrate_score_pool(self):
+        self.wait_space(
+            "正式开始前，我们再做一小段练习，熟悉作答节奏。\n\n"
+            "请按字的颜色选键，尽量又快又准。\n"
+            f"{COLOR_KEY_GUIDE}\n\n"
+            "请在每个区段内连续作答。\n"
+            "练习结束后，屏幕会提示你开始正式任务。\n\n"
+            "按空格开始练习。",
+            height=0.036,
+        )
+        task_rng = self.rng
+        self.rng = self.calibration_rng
+        try:
+            for index, window in enumerate(self.settings["CALIBRATION_WINDOWS"]):
+                row = self.run_interval(index, window, "", phase="calibration")
+                self.yoke.add(row["正确数"], window)
+        finally:
+            self.rng = task_rng
+        self.save()
+
     def run_main(self):
+        self._calibrate_score_pool()
         schedule = self.main_schedule
         n = len(schedule.windows)
         points = self.settings["POINT_PER_CORRECT"]

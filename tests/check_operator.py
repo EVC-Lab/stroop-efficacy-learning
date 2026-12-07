@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from collections import Counter
+from fractions import Fraction
 from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
@@ -74,6 +75,18 @@ def verify_archive(root):
     assert formal == CFG
     assert fast["PRAC_WINDOWS"] == (1.0, 1.0, 1.5, 2.0, 2.0, 1.5)
     assert fast["PRAC_PROBES"] == ((2, "efficacy"), (5, "reward"))
+    assert fast["CALIBRATION_WINDOWS"] == (
+        1.0,
+        1.5,
+        2.0,
+        1.5,
+        1.0,
+        2.0,
+        1.5,
+        2.0,
+        1.0,
+        1.5,
+    )
     assert launcher.start_session(INFO, "unsupported", root).status == "startup_failed"
 
     invalid_plan = launcher.start_session(INFO, "formal", root, plan=0, stage="prac1")
@@ -340,6 +353,8 @@ def verify_formal_protocol(root, keyboard):
 
     def run_interval(exp, idx, window, eff_type, phase="main", practice_yoke=None):
         nonlocal formal_starts
+        if phase == "calibration" and idx == 3 and interrupt_at == "calibration":
+            exp.abort()
         if (
             phase == "prac3"
             and idx == len(exp.settings["PRAC_WINDOWS"]) - 1
@@ -365,9 +380,14 @@ def verify_formal_protocol(root, keyboard):
                     )
         if phase == "main" and idx == 0:
             formal_starts += 1
-            assert exp.total_score == 0 and list(exp.yoke.buf) == list(
-                CFG["YOKE_INIT_SCORES"]
-            )
+            assert exp.total_score == 0 and len(exp.yoke.buf) == 10
+            calibration = [
+                row for row in exp.rows_intervals if row["阶段"] == "calibration"
+            ]
+            assert list(exp.yoke.buf) == [
+                Fraction(row["正确数"]) / Fraction(str(row["窗口s"]))
+                for row in calibration
+            ]
             if interrupt_at == "confirmed":
                 exp.abort()
         return interval_runner(exp, idx, window, eff_type, phase, practice_yoke)
@@ -636,13 +656,22 @@ def verify_formal_protocol(root, keyboard):
         )
         assert repeat_meta["第三轮练习完成"]
 
+        interrupt_at = "calibration"
+        partial_calibration = start("main", direction="正向")
+        assert partial_calibration.status == "interrupted"
+        meta, recovered = read_session_snapshot(partial_calibration.path)
+        assert not recovered and not meta["正式任务已确认"] and meta["总分"] == 0
+        assert meta["完整区段数"] == 0 and meta["数据表"]["intervals.csv"]["行数"] == 3
+        assert not progress().has_unfinished_attempt("main") and formal_starts == 0
+
         interrupt_at = "confirmation"
         before_main = start("main", direction="正向")
         assert before_main.status == "interrupted" and before_main.path != third.path
         meta, recovered = read_session_snapshot(before_main.path)
         assert not recovered and meta["采集阶段"] == "main"
-        assert meta["数据表"]["intervals.csv"]["行数"] == 0
-        assert meta["数据表"]["trials.csv"]["行数"] == 0
+        assert meta["数据表"]["intervals.csv"]["行数"] == 10
+        assert meta["数据表"]["trials.csv"]["行数"] > 0
+        assert meta["完整区段数"] == 0 and meta["总分"] == 0
         assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
         assert not progress().has_unfinished_attempt("main") and formal_starts == 0
         assert practice_three_screens == 6
@@ -747,7 +776,8 @@ def verify_formal_protocol(root, keyboard):
     meta, recovered = read_session_snapshot(final.path)
     assert not recovered and meta["正式任务已确认"] and meta["第三轮练习完成"]
     assert "预实验" not in meta
-    assert meta["完整区段数"] == meta["数据表"]["intervals.csv"]["行数"] == 288
+    assert meta["完整区段数"] == 288
+    assert meta["数据表"]["intervals.csv"]["行数"] == 298
     assert meta["正式调度"]["来源序列"] == "B"
     assert len(meta["正式调度"]["探测题"]) == 72
     assert not ({"姓名", "性别", "出生日期"} & meta.keys())
@@ -755,7 +785,8 @@ def verify_formal_protocol(root, keyboard):
         text = file.read_text(encoding="utf-8-sig")
         assert "QA-Staged" not in text and "2001-02-03" not in text
     meta, recovered = read_session_snapshot(after_confirm.path)
-    assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 0
+    assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 10
+    assert meta["完整区段数"] == 0
 
     print(
         "Formal stage gates, archive reload, retries, and separate 288-interval runs passed."
@@ -837,10 +868,14 @@ def verify_rehearsal_protocol(root, keyboard):
         assert meta["运行参数"] == json.loads(json.dumps(run_settings("formal")))
         assert meta["正式调度"]["来源序列"] == partial_meta["正式调度"]["来源序列"]
         with (complete.path / "intervals.csv").open(encoding="utf-8-sig") as stream:
-            assert {row["reward_source"] for row in csv.DictReader(stream)} == {
-                "表现",
-                "抽取",
-            }
+            intervals = list(csv.DictReader(stream))
+        calibration, main = intervals[:10], intervals[10:]
+        assert [row["phase"] for row in calibration] == ["calibration"] * 10
+        assert [row["phase"] for row in main] == ["main"] * 288
+        assert all(
+            row["interval_points"] == row["reward_source"] == "" for row in calibration
+        )
+        assert {row["reward_source"] for row in main} == {"表现", "抽取"}
         with (complete.path / "probes.csv").open(encoding="utf-8-sig") as stream:
             probes = list(csv.DictReader(stream))
         assert {row["probe_type"] for row in probes} == {"efficacy", "reward"}
