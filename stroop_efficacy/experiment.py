@@ -1082,13 +1082,15 @@ class StroopEfficacyExp:
     # ------------------------------------------------------------------ 正式任务
     def _calibrate_score_pool(self):
         self.wait_space(
-            "正式开始前，我们再做一小段练习，熟悉作答节奏。\n\n"
-            "请按字的颜色选键，尽量又快又准。\n"
-            f"{COLOR_KEY_GUIDE}\n\n"
-            "请在每个区段内连续作答。\n"
-            "这轮练习不显示积分。\n"
-            "练习结束后，屏幕会提示你开始正式任务。\n\n"
-            "按空格开始练习。",
+            "正式任务开始前，请先做一轮简短的连续作答，\n"
+            "进入作答状态。\n\n"
+            "这一轮不计入总分，屏幕也不会显示积分。\n"
+            "请像正式任务一样，认真判断每个字的颜色，\n"
+            "尽量又快又准地按键作答。\n\n"
+            f"{COLOR_KEY_GUIDE}\n"
+            "每个区段开始前会出现「+」。\n"
+            "字出现后，请连续作答。\n\n"
+            "按空格开始。",
             height=0.036,
         )
         task_rng = self.rng
@@ -1110,15 +1112,16 @@ class StroopEfficacyExp:
         if break_every and n > break_every:
             interval_summary += "，期间会有休息"
         instructions = (
-            "请按字的颜色选键，尽量又快又准。\n"
+            "准备环节已完成。接下来是正式任务。\n\n"
+            "请继续按字的颜色选键，尽量又快又准。\n"
             f"{COLOR_KEY_GUIDE}\n\n"
-            "请在每个区段内连续作答。\n"
-            "每段结束后会显示本段得分，图标会告诉你这一段是怎么计分的。\n"
+            "每段结束后，屏幕会显示本段得分。\n"
+            "得分下方的图标会告诉你这一段是怎么计分的。\n"
             f"按表现计分时，每答对一题得 {points} 分。\n"
             "随机计分时，积分由系统抽取，与本段作答无关。\n\n"
             "有时会出现一道滑块题，请按你此刻的判断作答。\n\n"
-            f"{interval_summary}。\n"
-            "按空格开始。"
+            f"正式任务{interval_summary}。\n"
+            "按空格开始正式任务。"
         )
         self.wait_space(instructions, height=0.036)
         if self.formal_run is not None:

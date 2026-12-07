@@ -385,9 +385,24 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 <= exp.frame_period + 1e-9
                 for current, following in zip(calibration, calibration[1:])
             )
-            assert screens[-2][0].startswith("正式开始前，我们再做一小段练习")
-            assert "这轮练习不显示积分。" in screens[-2][0]
-            assert "共 288 个区段，期间会有休息。" in screens[-1][0]
+            prepare_intro, effort, cues, prepare_start = screens[-2][0].split("\n\n")
+            assert prepare_intro.startswith("正式任务开始前")
+            assert "不计入总分" in effort and "认真判断" in effort
+            assert "尽量又快又准" in effort and "不会显示积分" in effort
+            assert task.COLOR_KEY_GUIDE in cues and "「+」" in cues
+            assert prepare_start == "按空格开始。"
+
+            transition, response, scoring, probe, task_start = screens[-1][0].split(
+                "\n\n"
+            )
+            assert transition == "准备环节已完成。接下来是正式任务。"
+            assert task.COLOR_KEY_GUIDE in response
+            assert "按表现计分" in scoring and "随机计分" in scoring
+            assert "滑块题" in probe
+            assert (
+                task_start
+                == "正式任务共 288 个区段，期间会有休息。\n按空格开始正式任务。"
+            )
             # 检查中文长句，按键行的分隔空格不计入文字长度。
             assert all(
                 len(line.replace("    ", " ")) <= 30
