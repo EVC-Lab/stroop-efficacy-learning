@@ -57,7 +57,7 @@ One row per presented trial, including standalone `prac1` and `prac2` practice. 
 | `fixation_onset_s` | 注视翻屏时刻 | Timestamp of the fixation flip |
 | `interval_onset_s` | 区段作答窗开始时刻，作答窗未开始时留空 | Response window onset timestamp. Blank before onset |
 | `interval_deadline_s` | 区段原定作答截止时刻，作答窗未开始时留空 | Scheduled response deadline timestamp. Blank before response window onset |
-| `feedback_onset_s` | 反馈或短练习结束提示的翻屏时刻，未翻屏时留空 | Flip timestamp for feedback or the neutral practice cue. Blank if the flip did not occur |
+| `feedback_onset_s` | 反馈翻屏时刻，未翻屏或属于短练习时留空 | Feedback flip timestamp. Blank if the flip did not occur or the interval is in `calibration` |
 | `feedback_offset_s` | 反馈结束时刻，未翻屏时留空 | Feedback offset timestamp. Blank if the feedback flip did not occur |
 | `feedback_delay_s` | 从作答截止到反馈翻屏的时长，未翻屏时留空 | Delay from the response deadline to the feedback flip. Blank if the flip did not occur |
 | `feedback_duration_s` | 从反馈翻屏到反馈结束的时长，未翻屏时留空 | Time from feedback flip to offset. Blank if the flip did not occur |

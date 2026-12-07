@@ -372,12 +372,21 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
                 row["区段状态"] == "completed"
                 and row["累计得分"] == 0
                 and row["得分来源"] == row["区段得分"] == row["效能类型"] == ""
+                and row["反馈翻屏时刻s"] is None
+                and row["反馈结束时刻s"] is None
+                and row["作答窗用时s"] == row["窗口s"]
                 for row in calibration
             )
+            assert feedbacks.call_count == len(schedule.windows)
+            # 下一个注视点按显示刷新衔接到作答截止。
             assert all(
-                call.args[:2] == (None, "") for call in feedbacks.call_args_list[:10]
+                0
+                <= following["注视翻屏时刻s"] - current["区段截止时刻s"]
+                <= exp.frame_period + 1e-9
+                for current, following in zip(calibration, calibration[1:])
             )
             assert screens[-2][0].startswith("正式开始前，我们再做一小段练习")
+            assert "这轮练习不显示积分。" in screens[-2][0]
             assert "共 288 个区段，期间会有休息。" in screens[-1][0]
             # 检查中文长句，按键行的分隔空格不计入文字长度。
             assert all(
@@ -517,8 +526,10 @@ def check_interval_interruptions(exp):
         ("翻屏前按下但翻屏后读取", "反馈前"),
         ("反馈翻屏时按下", "反馈中"),
         ("反馈中", "反馈中"),
+        ("短练习区段尾部", "作答中"),
     )
     for index, (case, stage) in enumerate(cases):
+        calibration = case == "短练习区段尾部"
         n_flips = 0
         n_targets = 0
         pending_feedback = False
@@ -531,6 +542,8 @@ def check_interval_interruptions(exp):
                 exp.timed_input.keyboard.queue("escape", onset + 0.075, released=True)
             else:
                 exp.timed_input.keyboard.queue(CFG["KEYS"][ink], onset + 0.12)
+            if calibration:
+                exp.timed_input.keyboard.queue("escape", onset + 0.30, released=True)
             return onset
 
         def feedback_draw(source):
@@ -573,7 +586,7 @@ def check_interval_interruptions(exp):
         before_history = list(exp.yoke.buf)
         before_intervals = len(exp.rows_intervals)
         before_trials = len(exp.rows_trials)
-        duration = 1.4 if stage in ("作答中", "题间空屏") else 0.6
+        duration = 1.4 if stage in ("作答中", "题间空屏") and not calibration else 0.6
         with TemporaryDirectory() as directory:
             exp.outdir = directory
             with (
@@ -593,7 +606,10 @@ def check_interval_interruptions(exp):
                 patch.dict(exp.settings, {"ISI_BETWEEN": 0.25}),
             ):
                 try:
-                    exp.run_interval(36 + index, duration, "performance")
+                    if calibration:
+                        exp.run_interval(0, duration, "", phase="calibration")
+                    else:
+                        exp.run_interval(36 + index, duration, "performance")
                 except task.SessionInterrupted:
                     assert exp.session_status == "interrupted" and exp.finished_at
                 else:
@@ -646,10 +662,16 @@ def check_interval_interruptions(exp):
                     == ""
                 )
             else:
-                assert row["试次数"] == (2 if stage == "作答中" else 1)
+                assert row["试次数"] == (
+                    2 if stage == "作答中" and not calibration else 1
+                )
                 assert row["正确数"] == 1 and row["正确率"] == 1
                 assert row["作答窗用时s"] > 0
-            if stage == "作答中":
+            if calibration:
+                assert saved["phase"] == "calibration"
+                assert row["作答窗用时s"] == 0.30
+                assert trials[-1]["response_status"] == "responded"
+            elif stage == "作答中":
                 assert float(saved["congruent_proportion"]) == 0.5
                 assert float(saved["accuracy"]) == 1.0
                 assert trials[-1]["trial_interrupted"] == "1"
@@ -692,7 +714,7 @@ def check_interval_interruptions(exp):
     assert not finish_calls, "Abort overwrote a terminal session state."
 
     print(
-        "UI input, both mouse APIs, and seven abort scenarios including the feedback flip boundary passed."
+        "UI input, both mouse APIs, and eight abort scenarios including the feedback flip boundary passed."
     )
 
 

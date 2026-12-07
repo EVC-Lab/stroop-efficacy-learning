@@ -521,13 +521,10 @@ class StroopEfficacyExp:
 
     # ------------------------------------------------------------------ 区段反馈
     def _fb_interval(self, score, eff_type, deadline):
-        """在固定作答窗结束后显示计分反馈或中性提示。"""
+        """在固定作答窗结束后显示计分反馈。"""
         if deadline is None or not isfinite(deadline):
             raise ValueError("区段反馈需要有限的作答截止时刻。")
-        if score is None:
-            self.fb_score.text = "本段结束"
-            self.fb_score.setColor((0.8, 0.8, 0.8))
-        elif score > 0:
+        if score > 0:
             self.fb_score.text = "+%d 分" % score
             self.fb_score.setColor((0.5, 1.0, 0.5))
         else:
@@ -535,8 +532,7 @@ class StroopEfficacyExp:
             self.fb_score.setColor((0.8, 0.8, 0.8))
         self.fb_score.draw()
 
-        if score is not None:
-            self.feedback_icons.draw(eff_type)
+        self.feedback_icons.draw(eff_type)
 
         escape_at = self.timed_input.wait_until_or_escape(deadline)
         if escape_at is not None:
@@ -661,17 +657,22 @@ class StroopEfficacyExp:
             ):
                 break
 
-        # 表现段按本段正确数计分，随机段按历史速率换算，校准段只显示结束提示。
+        # 表现段按本段正确数计分，随机段按历史速率换算。
         points_per_correct = self.settings["POINT_PER_CORRECT"]
         practice = practice_yoke is not None
         history = practice_yoke if practice else self.yoke
         feedback_on = feedback_off = None
         score, source = None, ""
-        if escape_at is None:
+        if escape_at is None and phase == "calibration":
+            # 等到固定作答窗结束，下一次翻屏由下一段注视点或确认页触发。
+            escape_at = self.timed_input.wait_until_or_escape(deadline)
+            if escape_at is not None:
+                interrupt_stage = "作答中"
+        elif escape_at is None:
             if eff_type == "performance":
                 score = n_correct * points_per_correct
                 source = "表现"
-            elif eff_type == "random":
+            else:
                 rng = self.rng if practice else self.score_rng
                 score = history.sample(window, rng) * points_per_correct
                 source = "抽取"
@@ -686,9 +687,7 @@ class StroopEfficacyExp:
 
         feedback_shown = feedback_on is not None
         # 保留已经发生的反馈翻屏记录，按 Esc 的实际时刻决定积分是否结算。
-        score_awarded = (
-            score is not None and feedback_shown and interrupt_stage != "反馈前"
-        )
+        score_awarded = feedback_shown and interrupt_stage != "反馈前"
         if score_awarded:
             if eff_type == "performance":
                 history.add(n_correct, window)
@@ -1087,6 +1086,7 @@ class StroopEfficacyExp:
             "请按字的颜色选键，尽量又快又准。\n"
             f"{COLOR_KEY_GUIDE}\n\n"
             "请在每个区段内连续作答。\n"
+            "这轮练习不显示积分。\n"
             "练习结束后，屏幕会提示你开始正式任务。\n\n"
             "按空格开始练习。",
             height=0.036,

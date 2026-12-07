@@ -355,7 +355,15 @@ def verify_export(tmpdir):
         )
         assert all(
             calibration[key] == ""
-            for key in ("scheduled_source", "reward_source", "interval_points")
+            for key in (
+                "scheduled_source",
+                "reward_source",
+                "interval_points",
+                "feedback_onset_s",
+                "feedback_offset_s",
+                "feedback_delay_s",
+                "feedback_duration_s",
+            )
         )
         assert tables["trials.csv"][-1]["response_status"] == "interrupted"
         formal_first = next(

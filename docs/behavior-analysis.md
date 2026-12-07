@@ -19,7 +19,7 @@
 | `probes.csv` | 一次已确认的滑块报告 | `session_id + probe_index` 唯一。也有该报告之前区段的 `phase` 和 `interval_index`。`phase` 为 `main` 或 `prac3` |
 | `meta.json` | 一场会话的当前记录 | `会话编号` 对应同目录三张表的 `session_id` |
 
-正式区段使用 `phase=main`，区段编号在会话内从 1 连续编号。组块号和末段位置来自该会话的 `正式调度`，区段号跨组块连续。练习 `prac1`、`prac2` 的单题独立呈现，`interval_index` 留空。`prac3` 和 `calibration` 的区段号各从 1 开始。正式任务会话开头的 10 段短练习记为 `phase=calibration`，记录作答、窗长及结束提示时刻，`scheduled_source`、`reward_source`、`interval_points` 和 `block_index` 留空。累计积分为 0，且没有滑块报告。`prac3` 在第 2、5 段反馈之后各有一道滑块练习，在 `probes.csv` 中记 `phase=prac3`、`interval_index` 为该报告之前的练习区段号、`block_index` 留空，`probe_index` 在各会话内从 1 开始。用 `运行模式` 排除快跑和内部演练。正式分析再按研究团队登记的批次 ID 和任务版本选取会话。
+正式区段使用 `phase=main`，区段编号在会话内从 1 连续编号。组块号和末段位置来自该会话的 `正式调度`，区段号跨组块连续。练习 `prac1`、`prac2` 的单题独立呈现，`interval_index` 留空。`prac3` 和 `calibration` 的区段号各从 1 开始。正式任务会话开头的 10 段短练习记为 `phase=calibration`，记录作答、窗长和注视时刻，计分、反馈和组块字段留空。累计积分为 0，且没有滑块报告。`prac3` 在第 2、5 段反馈之后各有一道滑块练习，在 `probes.csv` 中记 `phase=prac3`、`interval_index` 为该报告之前的练习区段号、`block_index` 留空，`probe_index` 在各会话内从 1 开始。用 `运行模式` 排除快跑和内部演练。正式分析再按研究团队登记的批次 ID 和任务版本选取会话。
 
 对 `main`、`prac3`、`calibration` 的试次及练习、正式探测，分别以 `session_id + phase + interval_index` 左连接到区段表，检查关联为多对一，再核对组块。`prac1`、`prac2` 的独立单题保留在试次表，区段关联留空属于正常情况。与元数据关联时，将 CSV 的 `session_id` 对应到 `meta.json` 的 `会话编号`。用批次 ID 和 `participant_code` 识别同批参与者的重复场次。会话异常结束时，已呈现但缺少对应区段记录的 `main`、`prac3` 和 `calibration` 试次保存在 `meta.json` 的 `异常未关联试次`。区段层分析使用能关联到区段的试次。
 
