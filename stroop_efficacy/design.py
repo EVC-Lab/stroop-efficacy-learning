@@ -9,6 +9,7 @@ from fractions import Fraction
 from itertools import accumulate
 from math import floor
 
+from .instructions import instruction
 from .study2_schedule import (
     RANDOM_FIRST_BLOCKS,
     SCHEDULE_VERSION,
@@ -17,18 +18,10 @@ from .study2_schedule import (
 )
 
 
-# 两类滑块的题干和端点。练习与正式任务共用这一份文本，改动只在此处发生。
+# 练习预览与实际探测共用同一组题干和端点。
 PROBE_QUESTIONS = {
-    "efficacy": (
-        "你觉得目前的得分在多大程度上取决于你的作答表现？",
-        "完全不取决于作答表现",
-        "完全取决于作答表现",
-    ),
-    "reward": (
-        "你觉得自己目前获得积分的频率有多高？",
-        "从不获得积分",
-        "每段都获得积分",
-    ),
+    "efficacy": tuple(instruction("效能题 · 题干和端点").splitlines()),
+    "reward": tuple(instruction("获分频率题 · 题干和端点").splitlines()),
 }
 
 

@@ -110,10 +110,18 @@ def write_build_info(directory, version="1.2.3"):
         "bundle_version": version,
         "source_commit": "a" * 40,
         "entrypoint_sha256": "b" * 64,
-        "module_sha256": {"stroop_efficacy/runtime.py": "c" * 64},
+        "module_sha256": {
+            "stroop_efficacy/runtime.py": "c" * 64,
+            "stroop_efficacy/instructions.md": hashlib.sha256(
+                b"instructions"
+            ).hexdigest(),
+        },
         "psychopy_version": "2026.2.5",
     }
     directory.mkdir(parents=True, exist_ok=True)
+    instructions = directory / "stroop_efficacy" / "instructions.md"
+    instructions.parent.mkdir(exist_ok=True)
+    instructions.write_bytes(b"instructions")
     (directory / runtime.BUILD_INFO_NAME).write_text(json.dumps(info), encoding="utf-8")
     return info
 
@@ -199,6 +207,17 @@ def check_smoke_test(root):
         builder.validate_smoke_report(result, info, expected)
         with patch.dict(os.environ, {runtime.SMOKE_REPORT_ENV: ""}):
             reportless = runtime.standalone_smoke_test()
+        instructions = bundle / "stroop_efficacy" / "instructions.md"
+        instructions.write_bytes(b"modified")
+        try:
+            runtime.standalone_smoke_test(
+                report_path=report.parent / "instructions.json"
+            )
+        except RuntimeError as exc:
+            assert "指导语文件的 SHA-256" in str(exc)
+        else:
+            raise AssertionError("指导语内容不匹配时仍通过构建自检。")
+        instructions.write_bytes(b"instructions")
         executable.write_bytes(payload + b"modified")
         tampered = runtime.standalone_smoke_test(
             report_path=report.parent / "tampered.json"

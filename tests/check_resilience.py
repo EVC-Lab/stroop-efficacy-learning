@@ -303,17 +303,21 @@ class ResilienceTests(unittest.TestCase):
         module = self.root / "stroop_efficacy" / "session_data.py"
         module.parent.mkdir()
         module.write_text("# synthetic module\n", encoding="utf-8")
+        instructions = module.with_name("instructions.md")
+        instructions.write_text("synthetic instructions\n", encoding="utf-8")
         with (
             patch.object(session_data, "__file__", str(module)),
             patch.object(runtime, "bundled_build_info", return_value=None),
             patch.object(
                 session_data.subprocess,
                 "check_output",
-                side_effect=["", "commit", " M run.py"],
+                side_effect=["", "commit", " M stroop_efficacy/instructions.md"],
             ) as git,
         ):
-            commit, _, _ = session_data.code_version(entrypoint, git_timeout=10)
+            commit, _, hashes = session_data.code_version(entrypoint, git_timeout=10)
         self.assertEqual(commit, "commit-dirty")
+        self.assertIn("stroop_efficacy/instructions.md", hashes)
+        self.assertIn("stroop_efficacy/instructions.md", git.call_args.args[0])
         self.assertEqual(
             [call.kwargs["timeout"] for call in git.call_args_list], [10, 10, 10]
         )

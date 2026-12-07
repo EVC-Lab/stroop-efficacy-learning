@@ -32,6 +32,8 @@
 
 [`design.py`](stroop_efficacy/design.py) 管理实验参数、窗长与效能调度和历史积分抽样。[`timing.py`](stroop_efficacy/timing.py) 管理 PTB 按键和截止判定。[`archive.py`](stroop_efficacy/archive.py) 管理编码和归档查询。[`registration.py`](stroop_efficacy/registration.py) 管理本地登记和发号。[`session_data.py`](stroop_efficacy/session_data.py) 保存会话文件和代码摘要。
 
+参与者看到的指导语集中在 [`instructions.md`](stroop_efficacy/instructions.md)。编辑代码块里的文案和空行，保存后重新打开程序即可预览。该文件随发布包分发，并记入会话的内容摘要。
+
 ## 作答流程
 
 判断字色，忽略字义。红、绿、蓝、黄分别按 **D、F、J、K**。例如，用绿色写的“红”应按 F。

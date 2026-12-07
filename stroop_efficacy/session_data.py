@@ -118,7 +118,7 @@ def parameter_hash(settings):
 
 
 def code_version(entrypoint, *, git_timeout=2):
-    """记录入口及模块的摘要，离开 Git 仓库也可核对运行版本。"""
+    """记录入口、模块和指导语的摘要，离开 Git 仓库也可核对运行版本。"""
     from .runtime import bundled_build_info, is_frozen
 
     build_info = bundled_build_info()
@@ -136,7 +136,7 @@ def code_version(entrypoint, *, git_timeout=2):
         for directory in (task_directory, task_directory.parent / "ui")
         for module in directory.glob("*.py")
     )
-    source_paths = [path, *modules]
+    source_paths = [path, *modules, task_directory / "instructions.md"]
     hashes = {
         p.relative_to(path.parent).as_posix(): hashlib.sha256(
             p.read_bytes()

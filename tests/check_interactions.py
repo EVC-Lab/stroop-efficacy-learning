@@ -5,12 +5,13 @@ import sys
 import random
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from stroop_efficacy import design, experiment, timing  # noqa: E402
+from stroop_efficacy import design, experiment, instructions, timing  # noqa: E402
 from stroop_efficacy.formal_progress import FormalRun  # noqa: E402
 
 
@@ -185,6 +186,22 @@ class ExperimentInteractionTests(unittest.TestCase):
         self.assertEqual(circle.call_count, 2)
         self.assertEqual(line.return_value.draw.call_count, 6)
         self.assertEqual(circle.return_value.draw.call_count, 4)
+
+    def test_markdown_instructions_preserve_lines_and_paragraphs(self):
+        page = "## 准备页\n\n```text\n第一行\n第二行\n\n另起一段\n```\n"
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "instructions.md"
+            path.write_text(page, encoding="utf-8-sig")
+            self.assertEqual(
+                instructions.load_instructions(path),
+                {"准备页": "第一行\n第二行\n\n另起一段"},
+            )
+            path.write_text(page + "\n" + page, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "章节重复"):
+                instructions.load_instructions(path)
+            path.write_text("# 指导语", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "没有可读取的章节"):
+                instructions.load_instructions(path)
 
     def test_instruction_screen_draws_extra_and_escape_interrupts(self):
         trial = SimpleNamespace(
