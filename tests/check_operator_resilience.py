@@ -90,7 +90,9 @@ class OperatorResilienceTests(unittest.TestCase):
         self.assertFalse(controls.start.isEnabled())
 
         with patch.object(
-            QtWidgets.QInputDialog, "getItem", return_value=("B · 首段按表现计分", True)
+            QtWidgets.QInputDialog,
+            "getItem",
+            return_value=("B · 首段按表现计分", True),
         ):
             with patch.object(
                 rehearsal, "create_rehearsal", side_effect=OSError("write failed")

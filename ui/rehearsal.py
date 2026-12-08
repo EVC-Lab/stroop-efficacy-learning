@@ -7,6 +7,7 @@ from stroop_efficacy.formal_progress import formal_progress
 from stroop_efficacy.rehearsal import (
     create_rehearsal,
     list_rehearsals,
+    rehearsal_direction,
     require_rehearsal_owner,
 )
 
@@ -121,7 +122,7 @@ class RehearsalControls(QtWidgets.QWidget):
         except (OSError, ValueError):
             self.show_unavailable("无法核对演练记录。请检查保存目录。")
             return None
-        sequence = "B" if performance_first(code) else "A"
+        sequence = "B" if performance_first(code, rehearsal_direction(code)) else "A"
         self.set_status(
             f"效能序列 {sequence}\n"
             + progress.summary(
@@ -138,6 +139,7 @@ class RehearsalControls(QtWidgets.QWidget):
         progress = self.update_progress()
         if progress is None:
             return
-        info = {"被试编号": self.records.currentData(), "漂移方向": "自动"}
+        code = self.records.currentData()
+        info = {"被试编号": code, "漂移方向": rehearsal_direction(code)}
         self.run_stage(info, progress, choose_stage)
         self.update_progress()
