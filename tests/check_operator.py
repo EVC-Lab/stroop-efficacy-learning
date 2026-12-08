@@ -35,6 +35,7 @@ from stroop_efficacy.formal_progress import (  # noqa: E402
 from stroop_efficacy.rehearsal import (  # noqa: E402
     create_rehearsal,
     list_rehearsals,
+    rehearsal_direction,
     require_rehearsal_owner,
 )
 from stroop_efficacy.runtime import DATA_DIR_ENV  # noqa: E402
@@ -827,8 +828,15 @@ def verify_rehearsal_protocol(root, keyboard):
     mode = archive.REHEARSAL_MODE
     pilot_batch, formal_batch = root / "pilot-01", root / "formal-01"
     assert not list_rehearsals(pilot_batch)
-    code = create_rehearsal(pilot_batch)
-    (pilot_batch / mode / "R-20010101-000000-00000000").touch()
+    try:
+        create_rehearsal(pilot_batch, "auto")
+    except ValueError as exc:
+        assert "A 或 B" in str(exc)
+    else:
+        raise AssertionError("Accepted an invalid rehearsal sequence.")
+    code = create_rehearsal(pilot_batch, "A")
+    assert code.endswith("-A") and rehearsal_direction(code) == "正向"
+    (pilot_batch / mode / "R-20010101-000000-00000000-A").touch()
     (pilot_batch / mode / ".pending-rehearsal").mkdir()
     assert list_rehearsals(pilot_batch) == [code]
     interrupt_main = True
@@ -839,9 +847,11 @@ def verify_rehearsal_protocol(root, keyboard):
             exp.abort()
         return interval_runner(exp, idx, window, eff_type, phase, practice_yoke)
 
-    def start(stage, *, retry=None, plan=1, value=code, new_plan=False):
+    def start(
+        stage, *, retry=None, plan=1, value=code, new_plan=False, direction="自动"
+    ):
         return launcher.start_session(
-            {**INFO, "被试编号": value},
+            {"被试编号": value, "漂移方向": direction},
             mode,
             pilot_batch,
             plan=plan,
@@ -858,7 +868,7 @@ def verify_rehearsal_protocol(root, keyboard):
         assert "新建演练" in start("prac1", value="R-NOT-CREATED").detail
         assert (
             "无法核对该演练记录"
-            in start("prac1", value="R-20010101-000000-00000001").detail
+            in start("prac1", value="R-20010101-000000-00000001-A").detail
         )
         assert "新建演练" in start("prac1", plan=2, new_plan=True).detail
         with lock_formal_run(pilot_batch, code, 1, mode=mode):
@@ -877,10 +887,12 @@ def verify_rehearsal_protocol(root, keyboard):
             assert f"请先完成「{label}」" in start("main").detail
             assert start(stage).status == "completed"
 
-        partial = start("main")
+        partial = start("main", direction="反向")
         assert partial.status == "interrupted"
         partial_meta, recovered = read_session_snapshot(partial.path)
         assert not recovered and partial_meta["正式任务已确认"]
+        assert partial_meta["正式调度"]["来源序列"] == "A"
+        assert partial_meta["序列分配方式"] == "manual"
         assert partial_meta["完整区段数"] == 1
         assert "确认重跑" in start("main").detail
         interrupt_main = False
@@ -919,9 +931,16 @@ def verify_rehearsal_protocol(root, keyboard):
             for row in probes
         )
 
-        fresh = create_rehearsal(pilot_batch)
+        fresh = create_rehearsal(pilot_batch, "B")
         assert fresh != code and set(list_rehearsals(pilot_batch)) == {code, fresh}
+        assert fresh.endswith("-B") and rehearsal_direction(fresh) == "反向"
         assert "请先完成「按键」" in start("main", value=fresh).detail
+        first_practice = start("prac1", value=fresh, direction="正向")
+        assert first_practice.status == "completed"
+        fresh_meta, recovered = read_session_snapshot(first_practice.path)
+        assert not recovered and fresh_meta["正式调度"]["来源序列"] == "B"
+        assert fresh_meta["序列分配方式"] == "manual"
+
         assert formal_progress(pilot_batch, code, 1, mode=mode).completed["main"]
 
         for batch in (pilot_batch, formal_batch):
@@ -1306,8 +1325,10 @@ def verify_studio_dialogs(root, first_code):
     ):
         if mode == archive.REHEARSAL_MODE:
             owner = require_rehearsal_owner(root, code)
+            direction = rehearsal_direction(code)
         else:
             owner = registry.require_registered_code(root, code, prepare_archive=True)
+            direction = "自动"
         path = root / mode / code / archive.new_session_id(plan)
         path.mkdir(parents=True)
         saved_tables = {name: [] for name in TABLE_FIELDS}
@@ -1335,7 +1356,9 @@ def verify_studio_dialogs(root, first_code):
                     "PRAC_PROBES": CFG["PRAC_PROBES"],
                 },
                 "正式调度": {
-                    "来源序列": "B" if archive.performance_first(code) else "A"
+                    "来源序列": "B"
+                    if archive.performance_first(code, direction)
+                    else "A"
                 },
             },
         )
@@ -1720,14 +1743,34 @@ def verify_studio_dialogs(root, first_code):
                             not practice_check.isEnabled()
                             and not task_check.isEnabled()
                         )
-                        button(controls, "新建演练").click()
+                        with patch.object(
+                            QtWidgets.QInputDialog, "getItem", return_value=("", False)
+                        ):
+                            button(controls, "新建演练").click()
+                        assert records.currentData() is None
+                        with patch.object(
+                            QtWidgets.QInputDialog,
+                            "getItem",
+                            return_value=("A · 首段随机计分", True),
+                        ):
+                            button(controls, "新建演练").click()
                         rehearsal_code = records.currentData()
+                        assert "效能序列 A" in progress.text()
                         assert rehearsal_code and rehearsal_code.startswith("R-")
                         assert practice_check.isEnabled() and not task_check.isEnabled()
                         action = "练习检测"
                     elif action == "rehearsal_resume":
                         assert "内部演练 · 已完成" in result.toPlainText()
                         assert "颜色与按键 · 已完成 1 次" in progress.text()
+                        existing_progress = progress.text()
+                        record_count = records.count()
+                        with patch.object(
+                            QtWidgets.QInputDialog, "getItem", return_value=("", False)
+                        ):
+                            button(controls, "新建演练").click()
+                        assert records.currentData() == rehearsal_code
+                        assert progress.text() == existing_progress
+                        assert records.count() == record_count
                         area = widget.work_area()
                         area.setHeight(350)
                         folder = button(widget, "打开场次目录")
@@ -1748,8 +1791,14 @@ def verify_studio_dialogs(root, first_code):
                             )
                         widget.fit_content()
                         app.processEvents()
-                        button(controls, "新建演练").click()
+                        with patch.object(
+                            QtWidgets.QInputDialog,
+                            "getItem",
+                            return_value=("B · 首段按表现计分", True),
+                        ):
+                            button(controls, "新建演练").click()
                         assert records.currentData() != rehearsal_code
+                        assert "效能序列 B" in progress.text()
                         assert "颜色与按键 · 尚未完成" in progress.text()
                         disclosure.click()
                         assert not controls.isVisible()
@@ -1758,6 +1807,7 @@ def verify_studio_dialogs(root, first_code):
                         assert "颜色与按键 · 已完成 1 次" in progress.text()
                         reopened = operator_ui.RehearsalControls(root, None)
                         reopened.reload(select=rehearsal_code)
+                        assert "效能序列 A" in reopened.status.text()
                         assert "颜色与按键 · 已完成 1 次" in reopened.status.text()
                         action = None
                     elif action == "rehearsal_task":
@@ -2091,7 +2141,7 @@ def verify_studio_dialogs(root, first_code):
         ]
         assert formal_launches[-2:] == [
             (
-                {**INFO, "被试编号": rehearsal_code},
+                {"被试编号": rehearsal_code, "漂移方向": "正向"},
                 archive.REHEARSAL_MODE,
                 {"plan": 1, "stage": stage, "retry": None, "new_plan": False},
             )

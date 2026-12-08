@@ -8,19 +8,27 @@ from tempfile import TemporaryDirectory
 from .archive import ARCHIVE_OWNER_PREFIX, REHEARSAL_MODE, archive_owner, new_session_id
 
 
-_REHEARSAL_CODE = re.compile(r"R-\d{8}-\d{6}-[0-9A-F]{8}")
+_REHEARSAL_CODE = re.compile(r"R-\d{8}-\d{6}-[0-9A-F]{8}-[AB]")
+_DIRECTIONS = {"A": "正向", "B": "反向"}
 
 
-def create_rehearsal(root):
+def create_rehearsal(root, sequence):
+    if sequence not in _DIRECTIONS:
+        raise ValueError("请选择效能序列 A 或 B。")
     directory = Path(root) / REHEARSAL_MODE
     directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    code = f"R-{stamp}-{new_session_id()[:8].upper()}"
+    code = f"R-{stamp}-{new_session_id()[:8].upper()}-{sequence}"
     with TemporaryDirectory(prefix=".pending-", dir=directory) as staging:
         archive = Path(staging)
         (archive / f"{ARCHIVE_OWNER_PREFIX}{new_session_id()}").touch(mode=0o600)
         archive.rename(directory / code)
     return code
+
+
+def rehearsal_direction(code):
+    """从已校验的演练编号读取手选序列。"""
+    return _DIRECTIONS[code[-1]]
 
 
 def list_rehearsals(root):

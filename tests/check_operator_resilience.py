@@ -62,7 +62,12 @@ class OperatorResilienceTests(unittest.TestCase):
             dialog.resize(dialog.minimumWidth(), dialog.minimumHeight())
             self.app.processEvents()
             empty_height = dialog.height()
-            self.button(dialog, "新建演练").click()
+            with patch.object(
+                QtWidgets.QInputDialog,
+                "getItem",
+                return_value=("A · 首段随机计分", True),
+            ):
+                self.button(dialog, "新建演练").click()
             self.app.processEvents()
             status = dialog.findChild(QtWidgets.QLabel, "rehearsal_progress")
             self.assertIn("下一步", status.text())
@@ -85,12 +90,16 @@ class OperatorResilienceTests(unittest.TestCase):
         self.assertFalse(controls.start.isEnabled())
 
         with patch.object(
-            rehearsal, "create_rehearsal", side_effect=OSError("write failed")
+            QtWidgets.QInputDialog,
+            "getItem",
+            return_value=("B · 首段按表现计分", True),
         ):
+            with patch.object(
+                rehearsal, "create_rehearsal", side_effect=OSError("write failed")
+            ):
+                controls.new_record()
+            self.assertIn("无法新建演练", controls.status.text())
             controls.new_record()
-        self.assertIn("无法新建演练", controls.status.text())
-
-        controls.new_record()
         self.assertTrue(controls.practice.isEnabled())
         reopened = rehearsal.RehearsalControls(self.root, launch)
         reopened.reload()

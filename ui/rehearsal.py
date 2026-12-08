@@ -2,11 +2,12 @@
 
 from PyQt6 import QtCore, QtWidgets
 
-from stroop_efficacy.archive import REHEARSAL_MODE, performance_first
+from stroop_efficacy.archive import REHEARSAL_MODE
 from stroop_efficacy.formal_progress import formal_progress
 from stroop_efficacy.rehearsal import (
     create_rehearsal,
     list_rehearsals,
+    rehearsal_direction,
     require_rehearsal_owner,
 )
 
@@ -82,8 +83,18 @@ class RehearsalControls(QtWidgets.QWidget):
         open_folder(directory, self)
 
     def new_record(self):
+        options = {"A · 首段随机计分": "A", "B · 首段按表现计分": "B"}
+        choice, accepted = QtWidgets.QInputDialog.getItem(
+            self,
+            "新建演练",
+            "请选择效能序列",
+            list(options),
+            editable=False,
+        )
+        if not accepted:
+            return
         try:
-            code = create_rehearsal(self.root)
+            code = create_rehearsal(self.root, options[choice])
         except OSError:
             self.set_status("无法新建演练。请检查保存目录后重试。")
             return
@@ -111,7 +122,7 @@ class RehearsalControls(QtWidgets.QWidget):
         except (OSError, ValueError):
             self.show_unavailable("无法核对演练记录。请检查保存目录。")
             return None
-        sequence = "B" if performance_first(code) else "A"
+        sequence = code[-1]
         self.set_status(
             f"效能序列 {sequence}\n"
             + progress.summary(
@@ -128,6 +139,7 @@ class RehearsalControls(QtWidgets.QWidget):
         progress = self.update_progress()
         if progress is None:
             return
-        info = {"被试编号": self.records.currentData(), "漂移方向": "自动"}
+        code = self.records.currentData()
+        info = {"被试编号": code, "漂移方向": rehearsal_direction(code)}
         self.run_stage(info, progress, choose_stage)
         self.update_progress()

@@ -20,7 +20,7 @@ from stroop_efficacy.formal_progress import (
     participant_progress,
 )
 from stroop_efficacy.registration import require_registered_code
-from stroop_efficacy.rehearsal import require_rehearsal_owner
+from stroop_efficacy.rehearsal import rehearsal_direction, require_rehearsal_owner
 from stroop_efficacy.timing import open_timed_keyboard
 from ui.collection import CollectionSettings
 from ui.operator import run_operator_panel
@@ -111,6 +111,7 @@ def start_session(
                     "每次内部演练只有一个计划场次。请通过「新建演练」另开。"
                 )
             owner = require_rehearsal_owner(archive_root, code)
+            info["漂移方向"] = rehearsal_direction(code)
         else:
             if batch is not None:
                 archive_root = batch.root
