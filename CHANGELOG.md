@@ -2,6 +2,10 @@
 
 ## 未发布
 
+## [0.1.0-beta.3](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/standalone-v0.1.0-beta.3) — 2026-12-08
+
+内部验证版，便于分别核验 A、B 两条计分来源序列。
+
 - 新建内部演练时可以选择 A 或 B 序列。同一场演练的练习、任务和重跑沿用该序列。 [现场验收 #7](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/7)
 
 ## [0.1.0-beta.2](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/standalone-v0.1.0-beta.2) — 2026-12-08
