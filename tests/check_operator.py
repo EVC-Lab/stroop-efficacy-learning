@@ -836,7 +836,7 @@ def verify_rehearsal_protocol(root, keyboard):
         raise AssertionError("Accepted an invalid rehearsal sequence.")
     code = create_rehearsal(pilot_batch, "A")
     assert code.endswith("-A") and rehearsal_direction(code) == "正向"
-    (pilot_batch / mode / "R-20010101-000000-00000000").touch()
+    (pilot_batch / mode / "R-20010101-000000-00000000-A").touch()
     (pilot_batch / mode / ".pending-rehearsal").mkdir()
     assert list_rehearsals(pilot_batch) == [code]
     interrupt_main = True
@@ -868,7 +868,7 @@ def verify_rehearsal_protocol(root, keyboard):
         assert "新建演练" in start("prac1", value="R-NOT-CREATED").detail
         assert (
             "无法核对该演练记录"
-            in start("prac1", value="R-20010101-000000-00000001").detail
+            in start("prac1", value="R-20010101-000000-00000001-A").detail
         )
         assert "新建演练" in start("prac1", plan=2, new_plan=True).detail
         with lock_formal_run(pilot_batch, code, 1, mode=mode):
@@ -941,13 +941,6 @@ def verify_rehearsal_protocol(root, keyboard):
         assert not recovered and fresh_meta["正式调度"]["来源序列"] == "B"
         assert fresh_meta["序列分配方式"] == "manual"
 
-        auto_code = "R-20010101-000000-00000006"
-        prepare_synthetic_archive(pilot_batch, mode, auto_code)
-        automatic = start("prac1", value=auto_code, direction="正向")
-        assert automatic.status == "completed"
-        auto_meta, recovered = read_session_snapshot(automatic.path)
-        assert not recovered and auto_meta["正式调度"]["来源序列"] == "B"
-        assert auto_meta["序列分配方式"] == "auto"
         assert formal_progress(pilot_batch, code, 1, mode=mode).completed["main"]
 
         for batch in (pilot_batch, formal_batch):

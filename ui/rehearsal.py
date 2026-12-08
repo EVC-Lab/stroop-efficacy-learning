@@ -2,7 +2,7 @@
 
 from PyQt6 import QtCore, QtWidgets
 
-from stroop_efficacy.archive import REHEARSAL_MODE, performance_first
+from stroop_efficacy.archive import REHEARSAL_MODE
 from stroop_efficacy.formal_progress import formal_progress
 from stroop_efficacy.rehearsal import (
     create_rehearsal,
@@ -122,7 +122,7 @@ class RehearsalControls(QtWidgets.QWidget):
         except (OSError, ValueError):
             self.show_unavailable("无法核对演练记录。请检查保存目录。")
             return None
-        sequence = "B" if performance_first(code, rehearsal_direction(code)) else "A"
+        sequence = code[-1]
         self.set_status(
             f"效能序列 {sequence}\n"
             + progress.summary(
