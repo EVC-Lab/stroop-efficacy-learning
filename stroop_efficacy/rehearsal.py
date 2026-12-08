@@ -11,11 +11,15 @@ from .archive import ARCHIVE_OWNER_PREFIX, REHEARSAL_MODE, archive_owner, new_se
 _REHEARSAL_CODE = re.compile(r"R-\d{8}-\d{6}-[0-9A-F]{8}")
 
 
-def create_rehearsal(root):
+def create_rehearsal(root, sequence):
+    if sequence not in ("A", "B"):
+        raise ValueError("请选择效能序列 A 或 B。")
     directory = Path(root) / REHEARSAL_MODE
     directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    code = f"R-{stamp}-{new_session_id()[:8].upper()}"
+    # 演练编号沿用末位数字奇数 A、偶数 B 的规则。
+    digit = "1" if sequence == "A" else "2"
+    code = f"R-{stamp}-{new_session_id()[:7].upper()}{digit}"
     with TemporaryDirectory(prefix=".pending-", dir=directory) as staging:
         archive = Path(staging)
         (archive / f"{ARCHIVE_OWNER_PREFIX}{new_session_id()}").touch(mode=0o600)

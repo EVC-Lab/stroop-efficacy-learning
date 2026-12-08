@@ -111,6 +111,7 @@ def start_session(
                     "每次内部演练只有一个计划场次。请通过「新建演练」另开。"
                 )
             owner = require_rehearsal_owner(archive_root, code)
+            info["漂移方向"] = "反向" if performance_first(code) else "正向"
         else:
             if batch is not None:
                 archive_root = batch.root

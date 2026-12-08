@@ -82,8 +82,18 @@ class RehearsalControls(QtWidgets.QWidget):
         open_folder(directory, self)
 
     def new_record(self):
+        options = {"A · 首段随机计分": "A", "B · 首段按表现计分": "B"}
+        choice, accepted = QtWidgets.QInputDialog.getItem(
+            self,
+            "新建演练",
+            "请选择效能序列",
+            list(options),
+            editable=False,
+        )
+        if not accepted:
+            return
         try:
-            code = create_rehearsal(self.root)
+            code = create_rehearsal(self.root, options[choice])
         except OSError:
             self.set_status("无法新建演练。请检查保存目录后重试。")
             return

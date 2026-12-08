@@ -517,7 +517,10 @@ def verify_local_modes_without_project(settings, root):
 
     def drive(dialog):
         dialog.findChild(QtWidgets.QToolButton, "rehearsal_toggle").click()
-        button(dialog, "新建演练").click()
+        with patch.object(
+            QtWidgets.QInputDialog, "getItem", return_value=("A · 首段随机计分", True)
+        ):
+            button(dialog, "新建演练").click()
         records = dialog.findChild(QtWidgets.QComboBox, "rehearsal_record")
         assert records.currentData().startswith("R-")
         directory_button = button(dialog, "打开演练目录")
