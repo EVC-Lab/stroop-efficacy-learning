@@ -1755,7 +1755,7 @@ class StudioDialogTests(unittest.TestCase):
                 "颜色与按键  正确率 50.0%（2/4） · 错答 1 · 超时未答 1"
                 " · 正确反应时中位数 400 ms" in result.toPlainText()
             )
-            assert "completed_interval_count" not in result.toPlainText()
+            assert "完整区段数" not in result.toPlainText()
             assert not start.isEnabled() and not choice.isVisible()
             choose_practice(panel, "字色", hint="请先完成「字色」。")
             refresh_code()

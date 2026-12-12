@@ -85,7 +85,7 @@ def _build_metadata(build):
 
 
 def prepare_snapshot(session, *, keyboard_backend, studio_environment=None):
-    """Return the three unmodified runtime tables and their export metadata."""
+    """Prepare three export tables and move orphan trials into metadata."""
     trials, orphans = _partition_trials(
         session.rows_trials, session.rows_intervals, session.session_status
     )
