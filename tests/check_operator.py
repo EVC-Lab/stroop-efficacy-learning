@@ -5,13 +5,16 @@ import csv
 import json
 import os
 import sys
+import unittest
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from PyQt6 import QtCore, QtTest, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run as launcher  # noqa: E402
@@ -1228,183 +1231,315 @@ def verify_startup_checks(root):
         assert not list((path / "quick" / CODE).iterdir())
 
 
-def verify_studio_dialogs(root, first_code):
-    """在真实 Qt 事件循环中验证同一窗口连续开场、失败后重试与关闭。"""
-    from PyQt6 import QtCore, QtTest, QtWidgets
-
-    operator_ui.ensureQtApp()
-    app = QtWidgets.QApplication.instance()
-    entries = archive.list_sessions(root, CODE)
-    completed = next(entry for entry in entries if entry.status == "completed")
-    cases = iter(("startup_failed", "interrupted", "completed", "completed"))
-    formal_code = issue_code(root, "QA-UI-Formal")
-    repair_code = issue_code(root, "QA-UI-Repair")
-    registered_in_ui = f"S{int(repair_code[1:]) + 1:03d}"
-    identity_before = registry.Identity("合成界面登记 Junior", "其他", "2000-02-29")
-    identity_after = registry.Identity("合成更正", "女", "2000-03-01")
-    actions = iter(
-        [
-            ("实验员登记", "new_registration"),
-            ("参与者登记", "registration_fill"),
-            ("实验员登记", "registration_created"),
-            ("参与者资料", "profile_readonly"),
-            ("参与者资料", "registration_correct"),
-            ("核对全部资料更正", "确认更正"),
-            ("参与者资料", "registration_stale"),
-            ("核对更新后的原登记", "确认原登记"),
-            ("参与者资料", "registration_retry"),
-            ("核对更正后的匹配记录", "返回更正"),
-            ("参与者资料", "registration_confirm"),
-            ("核对更正后的匹配记录", "确认是不同参与者"),
-            ("实验员登记", "profile_saved"),
-            ("参与者资料", "profile_updated"),
-            ("实验员登记", "formal_initial"),
-            ("选择练习", "mapping_retry"),
-            ("实验员登记", "formal_second"),
-            ("选择练习", "字色"),
-            ("实验员登记", "formal_before_third"),
-            ("选择练习", "连续作答"),
-            ("实验员登记", "formal_third_interrupted"),
-            ("选择练习", "third_retry"),
-            ("实验员登记", "formal_third_complete"),
-            ("选择练习", "连续作答"),
-            ("实验员登记", "formal_ready"),
-            ("实验员登记", "formal_resume"),
-            ("实验员登记", "formal_retry"),
-            ("确认重跑", "返回修改"),
-            ("实验员登记", "formal_completed"),
-            ("确认安排复测", "确认并开始练习"),
-            ("实验员登记", "formal_retest"),
-            ("实验员登记", "formal_ambiguous"),
-            ("实验员登记", "formal_damaged"),
-            ("查找场次", "repair_snapshot"),
-            ("实验员登记", "formal_repaired"),
-            ("实验员登记", "rehearsal_new"),
-            ("选择练习", "mapping_only"),
-            ("实验员登记", "rehearsal_resume"),
-            ("实验员登记", "rehearsal_task"),
-            ("实验员登记", "rehearsal_history"),
-            ("查找场次", "rehearsal_records"),
-            ("实验员登记", "expand_development"),
-            ("实验员登记", "device"),
-            ("实验员登记", "history"),
-            ("查找场次", "filter"),
-            ("实验员登记", "quick_cancel"),
-            ("确认启动", "返回修改"),
-            ("实验员登记", "启动快跑"),
-            ("确认启动", "确认启动"),
-            ("实验员登记", "failed"),
-            ("确认启动", "确认启动"),
-            ("实验员登记", "interrupted"),
-            ("确认启动", "确认启动"),
-            ("实验员登记", "next"),
-            ("确认启动", "确认启动"),
-            ("实验员登记", "close"),
-        ]
-    )
-    pending = next(actions)
-    errors = []
-    launches = []
-    quick_confirmations = []
-    quick_paths = []
-    panel = None
-    rehearsal_code = None
-
-    formal_launches = []
-    third_attempts = iter(("interrupted", "completed", "interrupted"))
-
-    def record_formal(
-        plan,
-        stage,
-        status,
-        *,
-        confirmed=False,
-        code=formal_code,
-        mode="formal",
-        trials=(),
-    ):
-        if mode == archive.REHEARSAL_MODE:
-            owner = require_rehearsal_owner(root, code)
-            direction = rehearsal_direction(code)
-        else:
-            owner = registry.require_registered_code(root, code, prepare_archive=True)
-            direction = "自动"
-        path = root / mode / code / archive.new_session_id(plan)
-        path.mkdir(parents=True)
-        saved_tables = {name: [] for name in TABLE_FIELDS}
-        saved_tables["trials.csv"] = trials
-        saved_tables.update(synthetic_third_practice_tables(stage, status))
-        write_snapshot(
-            path,
-            saved_tables.items(),
-            {
-                "会话编号": path.name,
-                "被试编号": code,
-                "运行模式": mode,
-                "会话状态": status,
-                "计划采集场次": plan,
-                "采集阶段": stage,
-                archive.SESSION_OWNER_FIELD: archive.session_owner_tag(
-                    owner, path.name
-                ),
-                "第三轮练习完成": stage == "main"
-                or stage == "prac3"
-                and status == "completed",
-                "正式任务已确认": confirmed,
-                "运行参数": {
-                    "PRAC_WINDOWS": CFG["PRAC_WINDOWS"],
-                    "PRAC_PROBES": CFG["PRAC_PROBES"],
-                },
-                "正式调度": {
-                    "来源序列": "B"
-                    if archive.performance_first(code, direction)
-                    else "A"
-                },
+def record_stage(
+    root,
+    code,
+    plan,
+    stage,
+    status,
+    *,
+    confirmed=False,
+    mode="formal",
+    trials=(),
+):
+    if mode == archive.REHEARSAL_MODE:
+        owner = require_rehearsal_owner(root, code)
+        direction = rehearsal_direction(code)
+    else:
+        owner = registry.require_registered_code(root, code, prepare_archive=True)
+        direction = "自动"
+    path = root / mode / code / archive.new_session_id(plan)
+    path.mkdir(parents=True)
+    saved_tables = {name: [] for name in TABLE_FIELDS}
+    saved_tables["trials.csv"] = trials
+    saved_tables.update(synthetic_third_practice_tables(stage, status))
+    write_snapshot(
+        path,
+        saved_tables.items(),
+        {
+            "会话编号": path.name,
+            "被试编号": code,
+            "运行模式": mode,
+            "会话状态": status,
+            "计划采集场次": plan,
+            "采集阶段": stage,
+            archive.SESSION_OWNER_FIELD: archive.session_owner_tag(owner, path.name),
+            "第三轮练习完成": stage == "main"
+            or stage == "prac3"
+            and status == "completed",
+            "正式任务已确认": confirmed,
+            "运行参数": {
+                "PRAC_WINDOWS": CFG["PRAC_WINDOWS"],
+                "PRAC_PROBES": CFG["PRAC_PROBES"],
             },
-        )
-        return path
+            "正式调度": {
+                "来源序列": "B" if archive.performance_first(code, direction) else "A"
+            },
+        },
+    )
+    return path
 
-    record_formal(1, "prac1", "completed", code=repair_code)
-    repair_meta = record_formal(1, "prac2", "completed", code=repair_code) / "meta.json"
-    repair_data = repair_meta.read_bytes()
-    record_formal(1, "prac3", "completed", code=repair_code)
-    repair_meta.write_text("{", encoding="utf-8")
 
-    def start_session(info, mode, **kwargs):
-        if mode == "quick":
-            quick_archive = kwargs["archive_root"]
-            assert quick_archive.parent == root / "temp"
-            launches.append((info, mode))
-            status = next(cases)
-            if status == "startup_failed":
-                return launcher.SessionResult(status, detail="PTB unavailable")
-            code = info["被试编号"]
-            path = quick_archive / "quick" / code / archive.new_session_id()
-            path.mkdir(parents=True)
-            write_snapshot(
-                path,
-                [(name, []) for name in TABLE_FIELDS],
-                {
-                    "会话编号": path.name,
-                    "被试编号": code,
-                    "运行模式": mode,
-                    "会话状态": status,
-                    "完整区段数": 12 if status == "completed" else 0,
-                },
+def record_quick(quick_root, code, status, *, started_at=""):
+    path = quick_root / code / archive.new_session_id()
+    path.mkdir(parents=True)
+    write_snapshot(
+        path,
+        [(name, []) for name in TABLE_FIELDS],
+        {
+            "会话编号": path.name,
+            "被试编号": code,
+            "运行模式": "quick",
+            "会话状态": status,
+            "会话开始时间": started_at,
+            "完整区段数": 12 if status == "completed" else 0,
+        },
+    )
+    return path
+
+
+def button(widget, text):
+    for child in widget.findChildren(QtWidgets.QPushButton):
+        if child.text().replace("&", "") == text:
+            return child
+    raise AssertionError(f"{widget.windowTitle()!r}: missing button {text!r}")
+
+
+def drive_modal(title, open_dialog, interact):
+    """Run one interaction inside Qt's nested exec(), propagating failures to the test."""
+    errors = []
+    opened = False
+
+    def drive():
+        nonlocal opened
+        opened = True
+        dialog = QtWidgets.QApplication.activeModalWidget()
+        try:
+            assert dialog is not None and title in dialog.windowTitle(), (
+                title,
+                dialog.windowTitle() if dialog else None,
             )
-            quick_paths.append(path)
-            return launcher.SessionResult(status, path)
-        formal_launches.append((info, mode, kwargs))
-        stage = kwargs["stage"]
+            interact(dialog)
+            assert not dialog.isVisible(), f"{title}: dialog did not close"
+        except BaseException as error:
+            errors.append(error)
+            if dialog is not None:
+                dialog.reject()
+
+    # An unexpectedly disabled trigger must not leave a callback for the next test.
+    timer = QtCore.QTimer()
+    timer.setSingleShot(True)
+    timer.timeout.connect(drive)
+    timer.start(0)
+    try:
+        open_dialog()
+    finally:
+        timer.stop()
+    if errors:
+        raise errors[0]
+    assert opened, f"{title}: dialog did not open"
+
+
+def open_modal(parent, label, title, interact):
+    drive_modal(title, button(parent, label).click, interact)
+
+
+def check_panel(panel):
+    assert QtWidgets.QApplication.activeModalWidget() is panel
+    assert panel.isEnabled() and not panel.isMinimized()
+    assert panel.findChild(QtWidgets.QTabBar, "collection_mode_tabs") is None
+    return panel.findChild(QtWidgets.QLineEdit, "participant_code")
+
+
+def select_registered_code(panel, code, *, check_unknown=False):
+    def select(dialog):
+        search = dialog.findChild(QtWidgets.QLineEdit, "registration_code_search")
+        candidates = dialog.findChild(QtWidgets.QListWidget, "registration_candidates")
+        if check_unknown:
+            for unknown in ("S999", "QA-UNKNOWN"):
+                search.setText(unknown)
+                button(dialog, "查找编号").click()
+                assert candidates.count() == 0
+                assert not button(dialog, "使用所选登记").isVisible()
+        search.setText(code.lower())
+        search.setFocus()
+        QtTest.QTest.keyClick(search, QtCore.Qt.Key.Key_Return)
+        assert candidates.count() == 1 and code in candidates.item(0).text()
+        button(dialog, "使用所选登记").click()
+
+    open_modal(panel, "登记参与者", "参与者登记", select)
+    assert check_panel(panel).text() == code
+
+
+def choose_practice(panel, stage, *, hint="", rehearsal=False):
+    def choose(dialog):
+        assert button(dialog, "返回").isEnabled()
+        assert button(dialog, "按键").isEnabled()
+        assert button(dialog, "字色").isEnabled() == (stage != "按键")
+        assert button(dialog, "连续作答").isEnabled() == (stage == "连续作答")
+        hints = [label.text() for label in dialog.findChildren(QtWidgets.QLabel)]
+        assert hints == ([hint] if hint else []), hints
+        button(dialog, stage).click()
+
+    open_modal(panel, "练习检测" if rehearsal else "练习", "选择练习", choose)
+    check_panel(panel)
+
+
+def progress_text(panel):
+    stage_view = panel.findChild(QtWidgets.QWidget, "formal_progress")
+    return "\n".join(
+        label.text()
+        for label in stage_view.findChildren(QtWidgets.QLabel)
+        if not label.isHidden()
+    )
+
+
+def check_panel_layout(panel):
+    app = QtWidgets.QApplication.instance()
+    field = check_panel(panel)
+    toggle = panel.findChild(QtWidgets.QToolButton, "development_toggle")
+    devices = button(panel, "设备检查")
+    quick_start = button(panel, "启动快跑")
+    assert toggle.isVisible() and not toggle.isChecked()
+    assert toggle.y() > devices.y()
+    assert not quick_start.isVisible()
+    app.processEvents()
+    panel.resize(panel.width(), panel.height() + 40)
+    upper_controls = (
+        field,
+        panel.findChild(QtWidgets.QWidget, "formal_progress"),
+        button(panel, "开始任务"),
+        devices,
+        toggle,
+    )
+
+    def registration_geometry():
+        return [
+            QtCore.QRect(control.mapTo(panel, QtCore.QPoint()), control.size())
+            for control in upper_controls
+        ]
+
+    upper_geometry = registration_geometry()
+    collapsed_height = panel.height()
+    app.setActiveWindow(panel)
+    devices.setFocus()
+    QtTest.QTest.keyClick(devices, QtCore.Qt.Key.Key_Tab)
+    rehearsal_toggle = panel.findChild(QtWidgets.QToolButton, "rehearsal_toggle")
+    assert rehearsal_toggle.hasFocus() and not rehearsal_toggle.isChecked()
+    QtTest.QTest.keyClick(rehearsal_toggle, QtCore.Qt.Key.Key_Tab)
+    assert toggle.hasFocus()
+    QtTest.QTest.keyClick(toggle, QtCore.Qt.Key.Key_Space)
+    assert toggle.isChecked() and quick_start.isVisible()
+    assert panel.height() > collapsed_height
+    assert registration_geometry() == upper_geometry
+    toggle.click()
+    assert not quick_start.isVisible() and panel.height() == collapsed_height
+    assert registration_geometry() == upper_geometry
+
+
+def check_small_work_area(panel):
+    app = QtWidgets.QApplication.instance()
+    area = panel.work_area()
+    area.setHeight(350)
+    folder = button(panel, "打开场次目录")
+    scroller = panel.findChild(QtWidgets.QScrollArea)
+    with patch.object(panel, "work_area", return_value=area):
+        panel.fit_content()
+        app.processEvents()
+        assert area.contains(panel.frameGeometry())
+        assert scroller.verticalScrollBar().maximum() > 0
+        assert scroller.horizontalScrollBar().maximum() == 0
+        scroller.ensureWidgetVisible(folder)
+        viewport = scroller.viewport()
+        assert viewport.rect().contains(
+            QtCore.QRect(folder.mapTo(viewport, QtCore.QPoint()), folder.size())
+        )
+    panel.fit_content()
+    app.processEvents()
+
+
+class StudioDialogTests(unittest.TestCase):
+    """每个场景使用独立登记表、存档、窗口和超时保护。"""
+
+    @classmethod
+    def setUpClass(cls):
+        operator_ui.ensureQtApp()
+        cls.app = QtWidgets.QApplication.instance()
+
+    def setUp(self):
+        temporary = TemporaryDirectory(prefix="stroop-studio-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.launches = []
+        self.check_devices = Mock(return_value="设备检查通过。")
+        self.open_folder = Mock()
+
+    def run_panel(self, interact, *, start_session=None):
+        errors = []
+
+        def launch(info, mode, **kwargs):
+            self.launches.append((info, mode, kwargs))
+            try:
+                assert start_session is not None, f"Unexpected launch: {mode}"
+                return start_session(info, mode, **kwargs)
+            except BaseException as error:
+                # Do not let exceptions escape a Qt slot.
+                errors.append(error)
+                return launcher.SessionResult("startup_failed")
+
+        def show():
+            operator_ui.run_operator_panel(
+                self.root,
+                start_session=launch,
+                check_devices=self.check_devices,
+                version="QA-version",
+            )
+
+        def drive(panel):
+            check_panel(panel)
+            interact(panel)
+            check_panel(panel)
+            panel.close()
+
+        def timeout():
+            modal = self.app.activeModalWidget()
+            errors.append(
+                TimeoutError(
+                    f"{self.id()}: {modal.windowTitle() if modal else 'no dialog'}"
+                )
+            )
+            for dialog in self.app.topLevelWidgets():
+                if isinstance(dialog, QtWidgets.QDialog):
+                    dialog.reject()
+
+        watchdog = QtCore.QTimer()
+        watchdog.setSingleShot(True)
+        watchdog.timeout.connect(timeout)
+        watchdog.start(10000)
+        with (
+            patch.object(operator_ui, "open_folder", self.open_folder),
+            patch.object(
+                operator_ui, "gettempdir", return_value=str(self.root / "temp")
+            ),
+        ):
+            try:
+                drive_modal("实验员登记", show, drive)
+            finally:
+                watchdog.stop()
+                if errors:
+                    raise errors[0]
+
+    def start_stage(self, info, mode, *, stage, plan, retry, new_plan):
         status = "interrupted" if stage == "main" else "completed"
         if stage == "prac3":
-            status = next(third_attempts)
+            status = next(self.third_attempts)
         early_practice_exit = stage == "prac3" and status == "interrupted"
-        path = record_formal(
-            kwargs["plan"],
+        path = record_stage(
+            self.root,
+            info["被试编号"],
+            plan,
             stage,
             status,
-            code=info["被试编号"],
             mode=mode,
             trials=[
                 dict(阶段=stage, 作答状态=response, 正确=correct, 反应时=rt)
@@ -1420,735 +1555,541 @@ def verify_studio_dialogs(root, first_code):
         )
         return launcher.SessionResult(status, path)
 
-    def button(widget, text):
-        return next(
-            child
-            for child in widget.findChildren(QtWidgets.QPushButton)
-            if child.text().replace("&", "") == text
-        )
+    def test_registration(self):
+        before = registry.Identity("合成界面登记 Junior", "其他", "2000-02-29")
+        after = registry.Identity("合成更正", "女", "2000-03-01")
+        code = "S001"
 
-    def close_all():
-        for dialog in app.topLevelWidgets():
-            dialog.close()
+        def fill(dialog):
+            name = dialog.findChild(QtWidgets.QLineEdit, "registration_name")
+            sex = dialog.findChild(QtWidgets.QComboBox, "registration_sex")
+            birth = dialog.findChild(QtWidgets.QLineEdit, "registration_birthday")
+            status = dialog.findChild(QtWidgets.QLabel, "registration_status")
+            name.setFocus()
+            QtTest.QTest.keyClick(name, QtCore.Qt.Key.Key_Return)
+            assert "请输入姓名" in status.text()
+            sex.setCurrentIndex(sex.findData(before.sex))
+            birth.setText(before.birthday)
+            name.setText("合" * 65)
+            button(dialog, "核对登记").click()
+            assert "最多 64 字" in status.text()
+            name.setText(before.name.replace(" ", " " * 70))
+            birth.setFocus()
+            QtTest.QTest.keyClick(birth, QtCore.Qt.Key.Key_Return)
+            assert button(dialog, "登记并发号").isVisible()
+            button(dialog, "登记并发号").click()
 
-    def select_registered_code(panel, code, *, check_unknown=False):
-        selection_errors = []
-
-        def select():
-            dialog = app.activeModalWidget()
-            try:
-                assert dialog.windowTitle() == "参与者登记"
-                search = dialog.findChild(
-                    QtWidgets.QLineEdit, "registration_code_search"
-                )
-                candidates = dialog.findChild(
-                    QtWidgets.QListWidget, "registration_candidates"
-                )
-                if check_unknown:
-                    for unknown in ("S999", "QA-UNKNOWN"):
-                        search.setText(unknown)
-                        button(dialog, "查找编号").click()
-                        assert candidates.count() == 0
-                        assert not button(dialog, "使用所选登记").isVisible()
-                search.setText(code.lower())
-                search.setFocus()
-                QtTest.QTest.keyClick(search, QtCore.Qt.Key.Key_Return)
-                assert candidates.count() == 1 and code in candidates.item(0).text()
-                button(dialog, "使用所选登记").click()
-            except Exception as exc:
-                selection_errors.append(exc)
-                if dialog is not None:
-                    dialog.reject()
-
-        QtCore.QTimer.singleShot(0, select)
-        button(panel, "登记参与者").click()
-        if selection_errors:
-            raise selection_errors[0]
-        assert panel.findChild(QtWidgets.QLineEdit, "participant_code").text() == code
-
-    def tick():
-        nonlocal pending, panel, rehearsal_code
-        title, action = pending
-        widget = app.activeModalWidget()
-        if widget is None or title not in widget.windowTitle():
-            QtCore.QTimer.singleShot(40, tick)
-            return
-        try:
-            if title == "实验员登记":
-                if panel is None:
-                    panel = widget
-                assert widget is panel and not widget.isMinimized()
-                field = widget.findChild(QtWidgets.QLineEdit, "participant_code")
-                assert (
-                    widget.findChild(QtWidgets.QTabBar, "collection_mode_tabs") is None
-                )
-                quick_start = button(widget, "启动快跑")
-                result = widget.findChild(QtWidgets.QTextEdit, "session_result")
-                if action in {
-                    "new_registration",
-                    "registration_created",
-                    "profile_saved",
-                }:
-                    direction = widget.findChild(
-                        QtWidgets.QComboBox, "sequence_assignment"
-                    )
-                    profile = button(widget, "查看资料")
-                    if action == "new_registration":
-                        assert field.isReadOnly() and not profile.isEnabled()
-                        QtTest.QTest.keyClicks(field, registered_in_ui.lower())
-                        assert (
-                            not field.text() and not button(widget, "练习").isEnabled()
-                        )
-                        direction.setCurrentIndex(direction.findData("反向"))
-                        action = "登记参与者"
-                    elif action == "registration_created":
-                        assert field.text() == registered_in_ui
-                        assert direction.currentData() == "自动"
-                        assert (
-                            button(widget, "练习").isEnabled() and profile.isEnabled()
-                        )
-                        QtTest.QTest.keyClicks(field, "S999")
-                        assert field.text() == registered_in_ui
-                        direction.setCurrentIndex(direction.findData("反向"))
-                        action = "查看资料"
-                    else:
-                        assert field.text() == registered_in_ui and profile.isEnabled()
-                        assert direction.currentData() == "反向"
-                        action = "查看资料"
-                elif action.startswith("formal_"):
-                    plan_choice = widget.findChild(
-                        QtWidgets.QComboBox, "formal_plan_choice"
-                    )
-                    stage_view = widget.findChild(QtWidgets.QWidget, "formal_progress")
-                    formal_start = button(widget, "开始任务")
-                    retest = button(widget, "安排复测")
-
-                    def progress_text():
-                        return "\n".join(
-                            label.text()
-                            for label in stage_view.findChildren(QtWidgets.QLabel)
-                            if not label.isHidden()
-                        )
-
-                    def refresh_code():
-                        select_registered_code(widget, first_code)
-                        assert not formal_start.isEnabled()
-                        select_registered_code(widget, formal_code)
-
-                    if action == "formal_initial":
-                        assert field.text() == registered_in_ui
-                        direction = widget.findChild(
-                            QtWidgets.QComboBox, "sequence_assignment"
-                        )
-                        assert direction.currentData() == "反向"
-                        direction.setCurrentIndex(direction.findData("自动"))
-                        updated_records = registry.find_registrations(
-                            root, identity_after
-                        )
-                        assert {record.code for record in updated_records} == {
-                            registered_in_ui,
-                            f"S{int(registered_in_ui[1:]) + 1:03d}",
-                        }
-                        assert all(
-                            record.identity == identity_after
-                            for record in updated_records
-                        )
-                        assert widget.findChild(
-                            QtWidgets.QTextEdit, "archive_path"
-                        ).toPlainText() == str(root)
-                        toggle = widget.findChild(
-                            QtWidgets.QToolButton, "development_toggle"
-                        )
-                        devices = button(widget, "设备检查")
-                        assert toggle.isVisible() and not toggle.isChecked()
-                        assert toggle.y() > devices.y()
-                        assert not quick_start.isVisible()
-                        record_formal(1, "prac1", "interrupted")
-                        select_registered_code(widget, formal_code, check_unknown=True)
-                        app.processEvents()
-                        widget.resize(widget.width(), widget.height() + 40)
-                        upper_controls = (
-                            field,
-                            stage_view,
-                            formal_start,
-                            devices,
-                            toggle,
-                        )
-
-                        def registration_geometry():
-                            return [
-                                QtCore.QRect(
-                                    control.mapTo(widget, QtCore.QPoint()),
-                                    control.size(),
-                                )
-                                for control in upper_controls
-                            ]
-
-                        upper_geometry = registration_geometry()
-                        collapsed_height = widget.height()
-                        app.setActiveWindow(widget)
-                        devices.setFocus()
-                        QtTest.QTest.keyClick(devices, QtCore.Qt.Key.Key_Tab)
-                        rehearsal_toggle = widget.findChild(
-                            QtWidgets.QToolButton, "rehearsal_toggle"
-                        )
-                        assert (
-                            rehearsal_toggle.hasFocus()
-                            and not rehearsal_toggle.isChecked()
-                        )
-                        QtTest.QTest.keyClick(rehearsal_toggle, QtCore.Qt.Key.Key_Tab)
-                        assert toggle.hasFocus()
-                        QtTest.QTest.keyClick(toggle, QtCore.Qt.Key.Key_Space)
-                        expanded_height = widget.height()
-                        assert toggle.isChecked() and quick_start.isVisible()
-                        assert expanded_height > collapsed_height
-                        assert registration_geometry() == upper_geometry
-                        toggle.click()
-                        assert (
-                            not quick_start.isVisible()
-                            and widget.height() == collapsed_height
-                        )
-                        assert registration_geometry() == upper_geometry
-                        assert field.text() == formal_code
-                        assert (
-                            "第 1 场" in progress_text()
-                            and "在「练习」中选择「按键」" in progress_text()
-                        )
-                        assert not plan_choice.isVisible() and not retest.isVisible()
-                        assert not formal_start.isEnabled()
-                        action = "练习"
-                    elif action == "formal_second":
-                        assert "颜色与按键 · 已完成 1 次" in progress_text()
-                        assert (
-                            "颜色与按键  正确率 50.0%（2/4） · 错答 1 · 超时未答 1"
-                            " · 正确反应时中位数 400 ms" in result.toPlainText()
-                        )
-                        assert "完整区段数" not in result.toPlainText()
-                        assert (
-                            not formal_start.isEnabled() and not plan_choice.isVisible()
-                        )
-                        action = "练习"
-                    elif action == "formal_before_third":
-                        refresh_code()
-                        assert not formal_start.isEnabled()
-                        assert "判断字色 · 已完成 1 次" in progress_text()
-                        assert "在「练习」中选择「连续作答」" in progress_text()
-                        assert not plan_choice.isVisible()
-                        action = "练习"
-                    elif action == "formal_third_interrupted":
-                        assert not formal_start.isEnabled()
-                        assert "连续作答与来源反馈 · 有未完成记录" in progress_text()
-                        assert (
-                            "连续作答与来源反馈  暂无可评估作答" in result.toPlainText()
-                        )
-                        action = "练习"
-                    elif action == "formal_third_complete":
-                        assert formal_start.isEnabled()
-                        assert "连续作答与来源反馈 · 已完成" in progress_text()
-                        assert (
-                            "连续作答与来源反馈  正确率 50.0%" in result.toPlainText()
-                        )
-                        action = "练习"
-                    elif action == "formal_ready":
-                        assert "已中断" in result.toPlainText()
-                        assert "连续作答与来源反馈 · 已完成" in progress_text()
-                        assert formal_start.isEnabled()
-                        action = "开始任务"
-                    elif action == "formal_resume":
-                        assert "第 1 场" in progress_text()
-                        assert (
-                            "进入正式任务确认页" in progress_text()
-                            and formal_start.isEnabled()
-                        )
-                        action = "开始任务"
-                    elif action == "formal_retry":
-                        record_formal(1, "main", "interrupted", confirmed=True)
-                        direction = widget.findChild(
-                            QtWidgets.QComboBox, "sequence_assignment"
-                        )
-                        direction.setCurrentIndex(direction.findData("正向"))
-                        assert (
-                            not formal_start.isEnabled()
-                            and "请选择序列 B" in progress_text()
-                        )
-                        direction.setCurrentIndex(direction.findData("自动"))
-                        assert formal_start.isEnabled()
-                        action = "开始任务"
-                    elif action == "formal_completed":
-                        record_formal(1, "main", "completed", confirmed=True)
-                        refresh_code()
-                        assert "正式任务 · 已完成" in progress_text()
-                        assert retest.isVisible() and not formal_start.isEnabled()
-                        assert not plan_choice.isVisible()
-                        action = "安排复测"
-                    elif action == "formal_retest":
-                        assert "第 2 场" in progress_text()
-                        assert "颜色与按键 · 已完成 1 次" in progress_text()
-                        assert not retest.isVisible() and not plan_choice.isVisible()
-                        action = None
-                    elif action == "formal_ambiguous":
-                        record_formal(3, "prac1", "completed")
-                        refresh_code()
-                        assert (
-                            plan_choice.isVisible()
-                            and plan_choice.currentData() is None
-                        )
-                        assert "有多个场次待处理" in progress_text()
-                        assert (
-                            not button(widget, "练习").isEnabled()
-                            and not formal_start.isEnabled()
-                        )
-                        plan_choice.setCurrentIndex(plan_choice.findData(3))
-                        assert "第 3 场" in progress_text()
-                        assert (
-                            button(widget, "练习").isEnabled()
-                            and not formal_start.isEnabled()
-                        )
-                        action = None
-                    elif action == "formal_damaged":
-                        select_registered_code(widget, repair_code)
-                        assert "无法校验" in progress_text()
-                        assert (
-                            not formal_start.isEnabled()
-                            and not button(widget, "练习").isEnabled()
-                        )
-                        action = "查找场次"
-                    elif action == "formal_repaired":
-                        assert field.text() == repair_code
-                        assert "判断字色 · 已完成 1 次" in progress_text()
-                        assert (
-                            formal_start.isEnabled()
-                            and button(widget, "练习").isEnabled()
-                        )
-                        action = None
-                elif action.startswith("rehearsal_"):
-                    controls = widget.findChild(QtWidgets.QWidget, "rehearsal_controls")
-                    disclosure = widget.findChild(
-                        QtWidgets.QToolButton, "rehearsal_toggle"
-                    )
-                    records = controls.findChild(
-                        QtWidgets.QComboBox, "rehearsal_record"
-                    )
-                    progress = controls.findChild(
-                        QtWidgets.QLabel, "rehearsal_progress"
-                    )
-                    practice_check = button(controls, "练习检测")
-                    task_check = button(controls, "任务检测")
-                    assert field.text() == repair_code
-                    if action == "rehearsal_new":
-                        assert not controls.isVisible() and not disclosure.isChecked()
-                        disclosure.click()
-                        assert controls.isVisible() and not quick_start.isVisible()
-                        assert (
-                            not practice_check.isEnabled()
-                            and not task_check.isEnabled()
-                        )
-                        with patch.object(
-                            QtWidgets.QInputDialog, "getItem", return_value=("", False)
-                        ):
-                            button(controls, "新建演练").click()
-                        assert records.currentData() is None
-                        with patch.object(
-                            QtWidgets.QInputDialog,
-                            "getItem",
-                            return_value=("A · 首段随机计分", True),
-                        ):
-                            button(controls, "新建演练").click()
-                        rehearsal_code = records.currentData()
-                        assert "效能序列 A" in progress.text()
-                        assert rehearsal_code and rehearsal_code.startswith("R-")
-                        assert practice_check.isEnabled() and not task_check.isEnabled()
-                        action = "练习检测"
-                    elif action == "rehearsal_resume":
-                        assert "内部演练 · 已完成" in result.toPlainText()
-                        assert "颜色与按键 · 已完成 1 次" in progress.text()
-                        existing_progress = progress.text()
-                        record_count = records.count()
-                        with patch.object(
-                            QtWidgets.QInputDialog, "getItem", return_value=("", False)
-                        ):
-                            button(controls, "新建演练").click()
-                        assert records.currentData() == rehearsal_code
-                        assert progress.text() == existing_progress
-                        assert records.count() == record_count
-                        area = widget.work_area()
-                        area.setHeight(350)
-                        folder = button(widget, "打开场次目录")
-                        scroller = widget.findChild(QtWidgets.QScrollArea)
-                        with patch.object(widget, "work_area", return_value=area):
-                            widget.fit_content()
-                            app.processEvents()
-                            assert area.contains(widget.frameGeometry())
-                            assert scroller.verticalScrollBar().maximum() > 0
-                            assert scroller.horizontalScrollBar().maximum() == 0
-                            scroller.ensureWidgetVisible(folder)
-                            viewport = scroller.viewport()
-                            assert viewport.rect().contains(
-                                QtCore.QRect(
-                                    folder.mapTo(viewport, QtCore.QPoint()),
-                                    folder.size(),
-                                )
-                            )
-                        widget.fit_content()
-                        app.processEvents()
-                        with patch.object(
-                            QtWidgets.QInputDialog,
-                            "getItem",
-                            return_value=("B · 首段按表现计分", True),
-                        ):
-                            button(controls, "新建演练").click()
-                        assert records.currentData() != rehearsal_code
-                        assert "效能序列 B" in progress.text()
-                        assert "颜色与按键 · 尚未完成" in progress.text()
-                        disclosure.click()
-                        assert not controls.isVisible()
-                        disclosure.click()
-                        records.setCurrentIndex(records.findData(rehearsal_code))
-                        assert "颜色与按键 · 已完成 1 次" in progress.text()
-                        reopened = operator_ui.RehearsalControls(root, None)
-                        reopened.reload(select=rehearsal_code)
-                        assert "效能序列 A" in reopened.status.text()
-                        assert "颜色与按键 · 已完成 1 次" in reopened.status.text()
-                        action = None
-                    elif action == "rehearsal_task":
-                        for stage in ("prac2", "prac3"):
-                            record_formal(
-                                1,
-                                stage,
-                                "completed",
-                                code=rehearsal_code,
-                                mode=archive.REHEARSAL_MODE,
-                            )
-                        controls.update_progress()
-                        assert task_check.isEnabled()
-                        action = "任务检测"
-                    else:
-                        assert "内部演练 · 已中断" in result.toPlainText()
-                        disclosure.click()
-                        assert not controls.isVisible()
-                        action = "查找场次"
-                elif action == "expand_development":
-                    assert button(widget, "练习").isVisible()
-                    select_registered_code(widget, first_code)
-                    assert not button(widget, "开始任务").isEnabled()
-                    toggle = widget.findChild(
-                        QtWidgets.QToolButton, "development_toggle"
-                    )
-                    assert not quick_start.isVisible()
-                    toggle.click()
-                    assert quick_start.isVisible() and quick_start.isEnabled()
-                    action = None
-                elif action == "device":
-                    action = "设备检查"
-                elif action == "history":
-                    path = widget.findChild(
-                        QtWidgets.QTextEdit, "development_archive_path"
-                    )
-                    quick_root = Path(path.toPlainText())
-                    assert (
-                        quick_root.name == "quick"
-                        and quick_root.parent.parent == root / "temp"
-                    )
-                    copytree(root / "quick" / CODE, quick_root / CODE)
-                    action = "查找场次"
-                elif action == "quick_cancel":
-                    assert field.text() == first_code
-                    action = "启动快跑"
-                elif action == "failed":
-                    assert (
-                        "启动失败" in result.toPlainText()
-                        and "PTB unavailable" in result.toPlainText()
-                    )
-                    assert field.text() == first_code
-                    select_registered_code(widget, formal_code)
-                    direction = widget.findChild(
-                        QtWidgets.QComboBox, "sequence_assignment"
-                    )
-                    direction.setCurrentIndex(direction.findData("正向"))
-                    action = "启动快跑"
-                elif action == "interrupted":
-                    assert (
-                        "已中断" in result.toPlainText() and field.text() == formal_code
-                    )
-                    assert "当前快照已校验" in result.toPlainText()
-                    action = "启动快跑"
-                elif action in {"next", "close"}:
-                    assert (
-                        "已完成" in result.toPlainText()
-                        and "当前快照已校验" in result.toPlainText()
-                    )
-                    assert (
-                        "完整区段数  12" in result.toPlainText()
-                        and field.text() == formal_code
-                    )
-                    assert str(quick_paths[-1]) in result.toPlainText()
-                    direction = widget.findChild(
-                        QtWidgets.QComboBox, "sequence_assignment"
-                    )
-                    assert direction.currentData() == "正向"
-                    if action == "next":
-                        button(widget, "打开场次目录").click()
-                        action = "启动快跑"
-                    else:
-                        QtTest.QTest.keyClick(widget, QtCore.Qt.Key.Key_Escape)
-                        assert widget.isVisible()
-            if title in ("参与者登记", "参与者资料"):
-                name = widget.findChild(QtWidgets.QLineEdit, "registration_name")
-                sex = widget.findChild(QtWidgets.QComboBox, "registration_sex")
-                birth = widget.findChild(QtWidgets.QLineEdit, "registration_birthday")
-                status = widget.findChild(QtWidgets.QLabel, "registration_status")
-                if action in {"profile_readonly", "profile_updated"}:
-                    record = (
-                        identity_before
-                        if action == "profile_readonly"
-                        else identity_after
-                    )
-                    assert (
-                        name.isReadOnly() and birth.isReadOnly() and not sex.isEnabled()
-                    )
-                    assert (name.text(), sex.currentData(), birth.text()) == (
-                        record.name,
-                        record.sex,
-                        record.birthday,
-                    )
-                    assert registered_in_ui in status.text()
-                    action = "更正资料" if action == "profile_readonly" else "关闭"
-                elif action in {
-                    "registration_stale",
-                    "registration_retry",
-                    "registration_confirm",
-                }:
-                    assert (name.text(), sex.currentData(), birth.text()) == (
-                        identity_after.name,
-                        identity_after.sex,
-                        identity_after.birthday,
-                    )
-                    if action == "registration_stale":
-                        assert not button(widget, "保存更正").isEnabled()
-                        action = "重新核对原登记"
-                    else:
-                        assert button(widget, "保存更正").isEnabled()
-                        if action == "registration_retry":
-                            registry.register_participant(
-                                root, identity_after, reviewed=()
-                            )
-                        action = "保存更正"
-                elif action == "registration_correct":
-                    assert registered_in_ui in status.text()
-                    assert name.text() == identity_before.name
-                    name.setText(identity_after.name)
-                    sex.setCurrentIndex(sex.findData(identity_after.sex))
-                    birth.setText(identity_after.birthday)
-                    existing = registry.find_registrations(root, identity_before)
-                    registry.correct_registration(
-                        root,
-                        existing[0],
-                        registry.Identity(
-                            identity_before.name, identity_before.sex, "2000-02-28"
-                        ),
-                        reviewed=(),
-                    )
-                    action = "保存更正"
-                else:
-                    name.setFocus()
-                    QtTest.QTest.keyClick(name, QtCore.Qt.Key.Key_Return)
-                    assert "请输入姓名" in status.text()
-                    sex.setCurrentIndex(sex.findData(identity_before.sex))
-                    birth.setText(identity_before.birthday)
-                    assert action == "registration_fill"
-                    name.setText("合" * 65)
-                    button(widget, "核对登记").click()
-                    assert "最多 64 字" in status.text()
-                    name.setText(identity_before.name.replace(" ", " " * 70))
-                    birth.setFocus()
-                    QtTest.QTest.keyClick(birth, QtCore.Qt.Key.Key_Return)
-                    assert button(widget, "登记并发号").isVisible()
-                    action = "登记并发号"
-            if title == "核对更新后的原登记":
-                assert (
-                    registered_in_ui in widget.text() and "2000-02-28" in widget.text()
-                )
-            if title in ("核对更正后的匹配记录", "核对全部资料更正"):
-                assert identity_before.name in widget.informativeText()
-                assert identity_after.name in widget.informativeText()
-                assert registered_in_ui in widget.informativeText()
-            if title == "选择练习":
-                assert button(widget, "返回").isEnabled()
-                assert button(widget, "按键").isEnabled()
-                mapping_only = action in ("mapping_only", "mapping_retry")
-                assert button(widget, "字色").isEnabled() == (not mapping_only)
-                retrying = action == "third_retry"
-                assert button(widget, "连续作答").isEnabled() == (
-                    action in ("连续作答", "third_retry")
-                )
-                hints = [
-                    label.text() for label in widget.findChildren(QtWidgets.QLabel)
-                ]
-                expected_hints = {
-                    "mapping_only": ["请先完成「按键」。"],
-                    "mapping_retry": ["「按键」上次未完成，本次从头开始。"],
-                    "字色": ["请先完成「字色」。"],
-                    "连续作答": [],
-                    "third_retry": ["「连续作答」上次未完成，本次从头开始。"],
-                }
-                assert hints == expected_hints[action]
-                if mapping_only:
-                    action = "按键"
-                elif retrying:
-                    action = "连续作答"
-            if title == "确认重跑":
-                assert f"{formal_code} · 第 1 场" in widget.text()
-                assert "从首段重新开始" in widget.informativeText()
-            if title == "确认安排复测":
-                assert f"{formal_code} · 新建第 2 场" in widget.text()
-                assert "从练习 1" in widget.informativeText()
-            if title == "查找场次" and action == "repair_snapshot":
-                table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
-                assert {
-                    table.item(row, 3).text() for row in range(table.rowCount())
-                } == {"当前快照已校验", "无可校验快照"}
-                repair_meta.write_bytes(repair_data)
-                button(widget, "查找").click()
-                action = "返回登记"
-            elif title == "查找场次" and action == "rehearsal_records":
-                search = widget.findChild(QtWidgets.QLineEdit, "archive_code")
-                search.setText(rehearsal_code)
-                mode = widget.findChild(QtWidgets.QComboBox, "archive_mode_filter")
-                mode.setCurrentIndex(mode.findData(archive.REHEARSAL_MODE))
-                button(widget, "查找").click()
-                table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
-                assert table.rowCount() == 4
-                assert all(
-                    table.item(row, 1).text() == "内部演练"
-                    and table.item(row, 3).text() == "当前快照已校验"
-                    for row in range(table.rowCount())
-                )
-                action = "返回登记"
-            elif title == "查找场次":
-                search = widget.findChild(QtWidgets.QLineEdit, "archive_code")
-                search.setText(CODE.lower())
-                button(widget, "查找").click()
-                table = widget.findChild(QtWidgets.QTableWidget, "archive_sessions")
-                assert table.rowCount() == len(entries) == 3
-                mode = widget.findChild(QtWidgets.QComboBox, "archive_mode_filter")
-                mode.setCurrentIndex(mode.findData("formal"))
-                button(widget, "查找").click()
-                assert table.rowCount() == 1 and table.item(0, 1).text() == "参与者采集"
-                assert table.item(0, 3).text() == "归属待核对"
-                assert table.item(0, 4).text() == "—"
-                assert any(
-                    "请核对登记表与场次数据是否来自同一份备份。" in label.text()
-                    for label in widget.findChildren(QtWidgets.QLabel)
-                )
-                assert button(widget, "打开场次目录").isEnabled()
-                saved = widget.findChild(QtWidgets.QComboBox, "archive_snapshot_filter")
-                saved.setCurrentIndex(saved.findData("owner_unverified"))
-                button(widget, "查找").click()
-                assert table.rowCount() == 1
-                mode.setCurrentIndex(mode.findData("quick"))
-                saved.setCurrentIndex(saved.findData("current"))
-                date = widget.findChild(QtWidgets.QDateEdit, "archive_date")
-                widget.findChild(QtWidgets.QCheckBox, "archive_use_date").setChecked(
-                    True
-                )
-                date.setDate(
-                    QtCore.QDate.fromString(completed.started_at[:10], "yyyy-MM-dd")
-                )
-                button(widget, "查找").click()
-                assert table.rowCount() >= 1 and table.item(0, 1).text() == "快跑"
-                saved.setCurrentIndex(saved.findData("unreadable"))
-                button(widget, "查找").click()
-                assert table.rowCount() == 0
-                action = "返回登记"
-            if title == "确认启动":
-                quick_code = widget.text().split(" · ", 1)[0]
-                assert (
-                    quick_code.startswith("QA-")
-                    and archive.participant_code(quick_code) == quick_code
-                )
-                quick_confirmations.append(quick_code)
-                direction = panel.findChild(
-                    QtWidgets.QComboBox, "sequence_assignment"
-                ).currentData()
-                sequence = (
-                    "B" if archive.performance_first(quick_code, direction) else "A"
-                )
-                assert f"效能序列 {sequence}" in widget.text()
-                temporary_path = panel.findChild(
-                    QtWidgets.QTextEdit, "development_archive_path"
-                )
-                assert str(Path(temporary_path.toPlainText()) / quick_code) in (
-                    widget.informativeText()
-                )
-                assert "快跑" in widget.text()
-                assert "12 个区段，仅供检查流程" in widget.informativeText()
-            pending = next(actions, None)
-            if pending:
-                QtCore.QTimer.singleShot(40, tick)
-            if action == "close":
-                widget.close()
-            elif action:
-                button(widget, action).click()
-        except Exception as exc:
-            errors.append(exc)
-            close_all()
-
-    def close_stalled_dialogs():
-        errors.append(RuntimeError(f"Timed out waiting for {pending}"))
-        close_all()
-
-    watchdog = QtCore.QTimer()
-    watchdog.setSingleShot(True)
-    watchdog.timeout.connect(close_stalled_dialogs)
-    watchdog.start(10000)
-    QtCore.QTimer.singleShot(40, tick)
-    with (
-        patch.object(operator_ui, "open_folder") as open_folder,
-        patch.object(operator_ui, "gettempdir", return_value=str(root / "temp")),
-        patch.object(launcher, "check_devices", return_value="设备检查通过。") as check,
-    ):
-        operator_ui.run_operator_panel(
-            root, start_session=start_session, check_devices=check, version="QA-version"
-        )
-        watchdog.stop()
-        if errors:
-            raise errors[0]
-        assert pending is None
-        assert len(quick_confirmations) == len(set(quick_confirmations)) == 5
-        assert not (quick_paths[0].parents[1] / quick_confirmations[0]).exists()
-        assert launches == [
-            ({"被试编号": code, "漂移方向": direction}, "quick")
-            for code, direction in zip(
-                quick_confirmations[1:], ("自动", "正向", "正向", "正向"), strict=True
+        def check_profile(dialog, record):
+            name = dialog.findChild(QtWidgets.QLineEdit, "registration_name")
+            sex = dialog.findChild(QtWidgets.QComboBox, "registration_sex")
+            birth = dialog.findChild(QtWidgets.QLineEdit, "registration_birthday")
+            status = dialog.findChild(QtWidgets.QLabel, "registration_status")
+            assert name.isReadOnly() and birth.isReadOnly() and not sex.isEnabled()
+            assert (name.text(), sex.currentData(), birth.text()) == (
+                record.name,
+                record.sex,
+                record.birthday,
             )
-        ]
-        assert formal_launches[:-2] == [
+            assert code in status.text()
+            return name, sex, birth, status
+
+        def confirm_original(dialog):
+            assert code in dialog.text() and "2000-02-28" in dialog.text()
+            button(dialog, "确认原登记").click()
+
+        def correct(dialog):
+            name, sex, birth, status = check_profile(dialog, before)
+            button(dialog, "更正资料").click()
+            assert code in status.text() and name.text() == before.name
+            name.setText(after.name)
+            sex.setCurrentIndex(sex.findData(after.sex))
+            birth.setText(after.birthday)
+
+            def check_draft(*, can_save):
+                assert (name.text(), sex.currentData(), birth.text()) == (
+                    after.name,
+                    after.sex,
+                    after.birthday,
+                )
+                assert button(dialog, "保存更正").isEnabled() == can_save
+
+            def save(title, decision):
+                def compare(message):
+                    assert before.name in message.informativeText()
+                    assert after.name in message.informativeText()
+                    assert code in message.informativeText()
+                    button(message, decision).click()
+
+                open_modal(dialog, "保存更正", title, compare)
+
+            # A concurrent edit must require a fresh review without losing the draft.
+            existing = registry.find_registrations(self.root, before)
+            registry.correct_registration(
+                self.root,
+                existing[0],
+                registry.Identity(before.name, before.sex, "2000-02-28"),
+                reviewed=(),
+            )
+            save("核对全部资料更正", "确认更正")
+            check_draft(can_save=False)
+            open_modal(dialog, "重新核对原登记", "核对更新后的原登记", confirm_original)
+            check_draft(can_save=True)
+            registry.register_participant(self.root, after, reviewed=())
+            save("核对更正后的匹配记录", "返回更正")
+            check_draft(can_save=True)
+            save("核对更正后的匹配记录", "确认是不同参与者")
+
+        def updated(dialog):
+            check_profile(dialog, after)
+            button(dialog, "关闭").click()
+
+        def interact(panel):
+            field = check_panel(panel)
+            profile = button(panel, "查看资料")
+            direction = panel.findChild(QtWidgets.QComboBox, "sequence_assignment")
+            assert field.isReadOnly() and not profile.isEnabled()
+            QtTest.QTest.keyClicks(field, code.lower())
+            assert not field.text() and not button(panel, "练习").isEnabled()
+            direction.setCurrentIndex(direction.findData("反向"))
+            open_modal(panel, "登记参与者", "参与者登记", fill)
+            assert field.text() == code and direction.currentData() == "自动"
+            assert button(panel, "练习").isEnabled() and profile.isEnabled()
+            QtTest.QTest.keyClicks(field, "S999")
+            assert field.text() == code
+            direction.setCurrentIndex(direction.findData("反向"))
+            open_modal(panel, "查看资料", "参与者资料", correct)
+            assert field.text() == code and profile.isEnabled()
+            assert direction.currentData() == "反向"
+            open_modal(panel, "查看资料", "参与者资料", updated)
+            assert field.text() == code and direction.currentData() == "反向"
+            direction.setCurrentIndex(direction.findData("自动"))
+
+        self.run_panel(interact)
+        updated_records = registry.find_registrations(self.root, after)
+        assert {record.code for record in updated_records} == {code, "S002"}
+        assert all(record.identity == after for record in updated_records)
+
+    def test_formal(self):
+        """同一窗口完成三轮练习、中断与重试、正式启动、复测和多场次选择。"""
+        first = issue_code(self.root, "QA-UI-First")
+        code = issue_code(self.root, "QA-UI-Formal")
+        self.third_attempts = iter(("interrupted", "completed", "interrupted"))
+        record_stage(self.root, code, 1, "prac1", "interrupted")
+
+        def cancel_retry(dialog):
+            assert f"{code} · 第 1 场" in dialog.text()
+            assert "从首段重新开始" in dialog.informativeText()
+            button(dialog, "返回修改").click()
+
+        def confirm_retest(dialog):
+            assert f"{code} · 新建第 2 场" in dialog.text()
+            assert "从练习 1" in dialog.informativeText()
+            button(dialog, "确认并开始练习").click()
+
+        def interact(panel):
+            choice = panel.findChild(QtWidgets.QComboBox, "formal_plan_choice")
+            start = button(panel, "开始任务")
+            retest = button(panel, "安排复测")
+            result = panel.findChild(QtWidgets.QTextEdit, "session_result")
+
+            def refresh_code():
+                select_registered_code(panel, first)
+                assert not start.isEnabled()
+                select_registered_code(panel, code)
+
+            assert panel.findChild(
+                QtWidgets.QTextEdit, "archive_path"
+            ).toPlainText() == str(self.root)
+            select_registered_code(panel, code, check_unknown=True)
+            check_panel_layout(panel)
+            assert check_panel(panel).text() == code
+            assert "第 1 场" in progress_text(panel)
+            assert "在「练习」中选择「按键」" in progress_text(panel)
+            assert not choice.isVisible() and not retest.isVisible()
+            assert not start.isEnabled()
+
+            choose_practice(panel, "按键", hint="「按键」上次未完成，本次从头开始。")
+            assert "颜色与按键 · 已完成 1 次" in progress_text(panel)
+            assert (
+                "颜色与按键  正确率 50.0%（2/4） · 错答 1 · 超时未答 1"
+                " · 正确反应时中位数 400 ms" in result.toPlainText()
+            )
+            assert "完整区段数" not in result.toPlainText()
+            assert not start.isEnabled() and not choice.isVisible()
+            choose_practice(panel, "字色", hint="请先完成「字色」。")
+            refresh_code()
+            assert not start.isEnabled()
+            assert "判断字色 · 已完成 1 次" in progress_text(panel)
+            assert "在「练习」中选择「连续作答」" in progress_text(panel)
+            assert not choice.isVisible()
+
+            choose_practice(panel, "连续作答")
+            assert not start.isEnabled()
+            assert "连续作答与来源反馈 · 有未完成记录" in progress_text(panel)
+            assert "连续作答与来源反馈  暂无可评估作答" in result.toPlainText()
+            choose_practice(
+                panel, "连续作答", hint="「连续作答」上次未完成，本次从头开始。"
+            )
+            assert start.isEnabled()
+            assert "连续作答与来源反馈 · 已完成" in progress_text(panel)
+            assert "连续作答与来源反馈  正确率 50.0%" in result.toPlainText()
+            choose_practice(panel, "连续作答")
+            assert "已中断" in result.toPlainText()
+            assert "连续作答与来源反馈 · 已完成" in progress_text(panel)
+            assert start.isEnabled()
+
+            start.click()
+            check_panel(panel)
+            assert "第 1 场" in progress_text(panel)
+            assert "进入正式任务确认页" in progress_text(panel) and start.isEnabled()
+            start.click()
+            check_panel(panel)
+            record_stage(self.root, code, 1, "main", "interrupted", confirmed=True)
+            direction = panel.findChild(QtWidgets.QComboBox, "sequence_assignment")
+            direction.setCurrentIndex(direction.findData("正向"))
+            assert not start.isEnabled() and "请选择序列 B" in progress_text(panel)
+            direction.setCurrentIndex(direction.findData("自动"))
+            assert start.isEnabled()
+            open_modal(panel, "开始任务", "确认重跑", cancel_retry)
+
+            record_stage(self.root, code, 1, "main", "completed", confirmed=True)
+            refresh_code()
+            assert "正式任务 · 已完成" in progress_text(panel)
+            assert retest.isVisible() and not start.isEnabled()
+            assert not choice.isVisible()
+            open_modal(panel, "安排复测", "确认安排复测", confirm_retest)
+            check_panel(panel)
+            assert "第 2 场" in progress_text(panel)
+            assert "颜色与按键 · 已完成 1 次" in progress_text(panel)
+            assert not retest.isVisible() and not choice.isVisible()
+
+            record_stage(self.root, code, 3, "prac1", "completed")
+            refresh_code()
+            assert choice.isVisible() and choice.currentData() is None
+            assert "有多个场次待处理" in progress_text(panel)
+            assert not button(panel, "练习").isEnabled() and not start.isEnabled()
+            choice.setCurrentIndex(choice.findData(3))
+            assert "第 3 场" in progress_text(panel)
+            assert button(panel, "练习").isEnabled() and not start.isEnabled()
+
+        self.run_panel(interact, start_session=self.start_stage)
+        assert self.launches == [
             (
-                {**INFO, "被试编号": formal_code},
+                {**INFO, "被试编号": code},
                 "formal",
-                {"plan": plan, "stage": stage, "retry": retry, "new_plan": new_plan},
+                {"plan": plan, "stage": stage, "retry": None, "new_plan": new_plan},
             )
-            for plan, stage, retry, new_plan in (
-                (1, "prac1", None, False),
-                (1, "prac2", None, False),
-                (1, "prac3", None, False),
-                (1, "prac3", None, False),
-                (1, "prac3", None, False),
-                (1, "main", None, False),
-                (1, "main", None, False),
-                (2, "prac1", None, True),
+            for plan, stage, new_plan in (
+                (1, "prac1", False),
+                (1, "prac2", False),
+                (1, "prac3", False),
+                (1, "prac3", False),
+                (1, "prac3", False),
+                (1, "main", False),
+                (1, "main", False),
+                (2, "prac1", True),
             )
         ]
-        assert formal_launches[-2:] == [
+
+    def test_repair(self):
+        code = issue_code(self.root, "QA-UI-Repair")
+        record_stage(self.root, code, 1, "prac1", "completed")
+        meta = record_stage(self.root, code, 1, "prac2", "completed") / "meta.json"
+        data = meta.read_bytes()
+        record_stage(self.root, code, 1, "prac3", "completed")
+        meta.write_text("{", encoding="utf-8")
+
+        def repair(dialog):
+            table = dialog.findChild(QtWidgets.QTableWidget, "archive_sessions")
+            assert {table.item(row, 3).text() for row in range(table.rowCount())} == {
+                "当前快照已校验",
+                "无可校验快照",
+            }
+            meta.write_bytes(data)
+            button(dialog, "查找").click()
+            assert table.rowCount() == 3
+            assert all(
+                table.item(row, 3).text() == "当前快照已校验" for row in range(3)
+            )
+            button(dialog, "返回登记").click()
+
+        def interact(panel):
+            select_registered_code(panel, code)
+            start = button(panel, "开始任务")
+            practice = button(panel, "练习")
+            assert "无法校验" in progress_text(panel)
+            assert not start.isEnabled() and not practice.isEnabled()
+            open_modal(panel, "查找场次", "查找场次", repair)
+            assert check_panel(panel).text() == code
+            assert "判断字色 · 已完成 1 次" in progress_text(panel)
+            assert start.isEnabled() and practice.isEnabled()
+
+        self.run_panel(interact)
+
+    def test_rehearsal(self):
+        participant = issue_code(self.root, "QA-UI-Participant")
+
+        def history(dialog):
+            search = dialog.findChild(QtWidgets.QLineEdit, "archive_code")
+            search.setText(self.rehearsal_code)
+            mode = dialog.findChild(QtWidgets.QComboBox, "archive_mode_filter")
+            mode.setCurrentIndex(mode.findData(archive.REHEARSAL_MODE))
+            button(dialog, "查找").click()
+            table = dialog.findChild(QtWidgets.QTableWidget, "archive_sessions")
+            assert table.rowCount() == 4
+            assert all(
+                table.item(row, 1).text() == "内部演练"
+                and table.item(row, 3).text() == "当前快照已校验"
+                for row in range(table.rowCount())
+            )
+            button(dialog, "返回登记").click()
+
+        def interact(panel):
+            select_registered_code(panel, participant)
+            result = panel.findChild(QtWidgets.QTextEdit, "session_result")
+            controls = panel.findChild(QtWidgets.QWidget, "rehearsal_controls")
+            disclosure = panel.findChild(QtWidgets.QToolButton, "rehearsal_toggle")
+            records = controls.findChild(QtWidgets.QComboBox, "rehearsal_record")
+            progress = controls.findChild(QtWidgets.QLabel, "rehearsal_progress")
+            practice_check = button(controls, "练习检测")
+            task_check = button(controls, "任务检测")
+
+            def create(selection=""):
+                with patch.object(
+                    QtWidgets.QInputDialog,
+                    "getItem",
+                    return_value=(selection, bool(selection)),
+                ):
+                    button(controls, "新建演练").click()
+
+            assert not controls.isVisible() and not disclosure.isChecked()
+            disclosure.click()
+            assert controls.isVisible() and not button(panel, "启动快跑").isVisible()
+            assert not practice_check.isEnabled() and not task_check.isEnabled()
+            create()
+            assert records.currentData() is None
+            create("A · 首段随机计分")
+            self.rehearsal_code = records.currentData()
+            assert "效能序列 A" in progress.text()
+            assert self.rehearsal_code and self.rehearsal_code.startswith("R-")
+            assert practice_check.isEnabled() and not task_check.isEnabled()
+            assert check_panel(panel).text() == participant
+            choose_practice(panel, "按键", hint="请先完成「按键」。", rehearsal=True)
+            assert check_panel(panel).text() == participant
+            assert "内部演练 · 已完成" in result.toPlainText()
+            assert "颜色与按键 · 已完成 1 次" in progress.text()
+            existing_progress = progress.text()
+            record_count = records.count()
+            create()
+            assert records.currentData() == self.rehearsal_code
+            assert progress.text() == existing_progress
+            assert records.count() == record_count
+            check_small_work_area(panel)
+            create("B · 首段按表现计分")
+            assert records.currentData() != self.rehearsal_code
+            assert "效能序列 B" in progress.text()
+            assert "颜色与按键 · 尚未完成" in progress.text()
+            disclosure.click()
+            assert not controls.isVisible()
+            disclosure.click()
+            records.setCurrentIndex(records.findData(self.rehearsal_code))
+            assert "颜色与按键 · 已完成 1 次" in progress.text()
+            reopened = operator_ui.RehearsalControls(self.root, None)
+            reopened.reload(select=self.rehearsal_code)
+            assert "效能序列 A" in reopened.status.text()
+            assert "颜色与按键 · 已完成 1 次" in reopened.status.text()
+
+            assert check_panel(panel).text() == participant
+            for stage in ("prac2", "prac3"):
+                record_stage(
+                    self.root,
+                    self.rehearsal_code,
+                    1,
+                    stage,
+                    "completed",
+                    mode=archive.REHEARSAL_MODE,
+                )
+            controls.update_progress()
+            assert task_check.isEnabled()
+            task_check.click()
+            assert check_panel(panel).text() == participant
+            assert "内部演练 · 已中断" in result.toPlainText()
+            disclosure.click()
+            assert not controls.isVisible()
+            open_modal(panel, "查找场次", "查找场次", history)
+
+        self.run_panel(interact, start_session=self.start_stage)
+        assert self.launches == [
             (
-                {"被试编号": rehearsal_code, "漂移方向": "正向"},
+                {"被试编号": self.rehearsal_code, "漂移方向": "正向"},
                 archive.REHEARSAL_MODE,
                 {"plan": 1, "stage": stage, "retry": None, "new_plan": False},
             )
             for stage in ("prac1", "main")
         ]
-        check.assert_called_once()
-        assert open_folder.call_args.args[0] == quick_paths[-2]
+
+    def test_history(self):
+        # Deliberately mix a foreign formal snapshot with this panel's quick records.
+        foreign = self.root / "foreign"
+        code = issue_code(foreign, "QA-UI-Foreign")
+        record_stage(foreign, code, 1, "prac1", "error")
+        copytree(foreign / "formal", self.root / "formal")
+        started = "2026-04-14T09:00:00+08:00"
+
+        def filter_sessions(dialog):
+            search = dialog.findChild(QtWidgets.QLineEdit, "archive_code")
+            search.setText(code.lower())
+            button(dialog, "查找").click()
+            table = dialog.findChild(QtWidgets.QTableWidget, "archive_sessions")
+            assert table.rowCount() == 3
+            mode = dialog.findChild(QtWidgets.QComboBox, "archive_mode_filter")
+            mode.setCurrentIndex(mode.findData("formal"))
+            button(dialog, "查找").click()
+            assert table.rowCount() == 1 and table.item(0, 1).text() == "参与者采集"
+            assert table.item(0, 3).text() == "归属待核对"
+            assert table.item(0, 4).text() == "—"
+            assert any(
+                "请核对登记表与场次数据是否来自同一份备份。" in label.text()
+                for label in dialog.findChildren(QtWidgets.QLabel)
+            )
+            assert button(dialog, "打开场次目录").isEnabled()
+            saved = dialog.findChild(QtWidgets.QComboBox, "archive_snapshot_filter")
+            saved.setCurrentIndex(saved.findData("owner_unverified"))
+            button(dialog, "查找").click()
+            assert table.rowCount() == 1
+            mode.setCurrentIndex(mode.findData("quick"))
+            saved.setCurrentIndex(saved.findData("current"))
+            date = dialog.findChild(QtWidgets.QDateEdit, "archive_date")
+            dialog.findChild(QtWidgets.QCheckBox, "archive_use_date").setChecked(True)
+            date.setDate(QtCore.QDate.fromString(started[:10], "yyyy-MM-dd"))
+            button(dialog, "查找").click()
+            assert table.rowCount() == 1 and table.item(0, 1).text() == "快跑"
+            assert table.item(0, 5).text() == started
+            saved.setCurrentIndex(saved.findData("unreadable"))
+            button(dialog, "查找").click()
+            assert table.rowCount() == 0
+            button(dialog, "返回登记").click()
+
+        def interact(panel):
+            panel.findChild(QtWidgets.QToolButton, "development_toggle").click()
+            path = panel.findChild(QtWidgets.QTextEdit, "development_archive_path")
+            quick_root = Path(path.toPlainText())
+            assert (
+                quick_root.name == "quick"
+                and quick_root.parent.parent == self.root / "temp"
+            )
+            record_quick(quick_root, code, "completed", started_at=started)
+            record_quick(
+                quick_root, code, "interrupted", started_at="2026-04-15T09:00:00+08:00"
+            )
+            open_modal(panel, "查找场次", "查找场次", filter_sessions)
+
+        self.run_panel(interact)
+
+    def test_quick(self):
+        first = issue_code(self.root, "QA-UI-First")
+        formal_code = issue_code(self.root, "QA-UI-Formal")
+        cases = iter(("startup_failed", "interrupted", "completed", "completed"))
+        confirmations = []
+        paths = []
+
+        def start_quick(info, mode, *, archive_root):
+            assert mode == "quick" and archive_root.parent == self.root / "temp"
+            status = next(cases)
+            if status == "startup_failed":
+                return launcher.SessionResult(status, detail="PTB unavailable")
+            path = record_quick(archive_root / "quick", info["被试编号"], status)
+            paths.append(path)
+            return launcher.SessionResult(status, path)
+
+        def interact(panel):
+            field = check_panel(panel)
+            result = panel.findChild(QtWidgets.QTextEdit, "session_result")
+            direction = panel.findChild(QtWidgets.QComboBox, "sequence_assignment")
+            temporary_path = panel.findChild(
+                QtWidgets.QTextEdit, "development_archive_path"
+            )
+            quick_start = button(panel, "启动快跑")
+
+            def launch(decision="确认启动"):
+                def confirm(dialog):
+                    code = dialog.text().split(" · ", 1)[0]
+                    assert (
+                        code.startswith("QA-")
+                        and archive.participant_code(code) == code
+                    )
+                    confirmations.append(code)
+                    sequence = (
+                        "B"
+                        if archive.performance_first(code, direction.currentData())
+                        else "A"
+                    )
+                    assert f"效能序列 {sequence}" in dialog.text()
+                    assert (
+                        str(Path(temporary_path.toPlainText()) / code)
+                        in dialog.informativeText()
+                    )
+                    assert "快跑" in dialog.text()
+                    assert "12 个区段，仅供检查流程" in dialog.informativeText()
+                    button(dialog, decision).click()
+
+                open_modal(panel, "启动快跑", "确认启动", confirm)
+                check_panel(panel)
+
+            def check_completed():
+                assert (
+                    "已完成" in result.toPlainText()
+                    and "当前快照已校验" in result.toPlainText()
+                )
+                assert (
+                    "完整区段数  12" in result.toPlainText()
+                    and field.text() == formal_code
+                )
+                assert str(paths[-1]) in result.toPlainText()
+                assert direction.currentData() == "正向"
+
+            assert button(panel, "练习").isVisible()
+            select_registered_code(panel, first)
+            assert not button(panel, "开始任务").isEnabled()
+            toggle = panel.findChild(QtWidgets.QToolButton, "development_toggle")
+            assert not quick_start.isVisible()
+            toggle.click()
+            assert quick_start.isVisible() and quick_start.isEnabled()
+            button(panel, "设备检查").click()
+            assert check_panel(panel).text() == first
+            launch("返回修改")
+            assert not self.launches
+            launch()
+            assert (
+                "启动失败" in result.toPlainText()
+                and "PTB unavailable" in result.toPlainText()
+            )
+            assert field.text() == first
+            select_registered_code(panel, formal_code)
+            direction.setCurrentIndex(direction.findData("正向"))
+            launch()
+            assert "已中断" in result.toPlainText() and field.text() == formal_code
+            assert "当前快照已校验" in result.toPlainText()
+            launch()
+            check_completed()
+            button(panel, "打开场次目录").click()
+            launch()
+            check_completed()
+            QtTest.QTest.keyClick(panel, QtCore.Qt.Key.Key_Escape)
+            assert panel.isVisible()
+
+        self.run_panel(interact, start_session=start_quick)
+        assert len(confirmations) == len(set(confirmations)) == 5
+        assert not (paths[0].parents[1] / confirmations[0]).exists()
+        assert [(info, mode) for info, mode, _ in self.launches] == [
+            ({"被试编号": code, "漂移方向": direction}, "quick")
+            for code, direction in zip(
+                confirmations[1:], ("自动", "正向", "正向", "正向"), strict=True
+            )
+        ]
+        self.check_devices.assert_called_once()
+        self.open_folder.assert_called_once()
+        assert self.open_folder.call_args.args[0] == paths[-2]
 
 
 if __name__ == "__main__":
@@ -2156,16 +2097,31 @@ if __name__ == "__main__":
         raise RuntimeError("Run without Python optimization.")
     parser = argparse.ArgumentParser()
     parser.add_argument("--studio-ui", action="store_true")
+    parser.add_argument(
+        "--ui-scenario",
+        choices=[
+            name.removeprefix("test_")
+            for name in unittest.defaultTestLoader.getTestCaseNames(StudioDialogTests)
+        ],
+        help="Run just one isolated Qt scenario, without the archive protocol suite.",
+    )
     arguments = parser.parse_args()
-    with TemporaryDirectory(prefix="stroop-operator-archive-") as directory:
-        root = Path(directory)
-        verify_registration(root / "registration-qa")
-        root = root / "operator-data"
-        first_code = issue_code(root, "QA-UI-First")
-        verify_archive(root)
-        verify_snapshot_states(root)
-        verify_formal_archive_warnings(root / "archive-warnings")
-        verify_startup_checks(root)
-        if arguments.studio_ui:
-            verify_studio_dialogs(root, first_code)
+    if not arguments.ui_scenario:
+        with TemporaryDirectory(prefix="stroop-operator-archive-") as directory:
+            root = Path(directory)
+            verify_registration(root / "registration-qa")
+            root = root / "operator-data"
+            verify_archive(root)
+            verify_snapshot_states(root)
+            verify_formal_archive_warnings(root / "archive-warnings")
+            verify_startup_checks(root)
+    if arguments.studio_ui or arguments.ui_scenario:
+        if arguments.ui_scenario:
+            suite = unittest.TestSuite(
+                [StudioDialogTests(f"test_{arguments.ui_scenario}")]
+            )
+        else:
+            suite = unittest.defaultTestLoader.loadTestsFromTestCase(StudioDialogTests)
+        if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+            raise SystemExit(1)
     print("Operator checks passed.")

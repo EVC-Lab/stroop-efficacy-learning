@@ -9,6 +9,7 @@ import os
 import random
 from collections import Counter, defaultdict
 from contextlib import ExitStack
+from copy import deepcopy
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
@@ -27,8 +28,9 @@ from check_timing import (
 from run import ENTRYPOINT
 from stroop_efficacy import archive, session_data
 from stroop_efficacy.archive import SESSION_OWNER_FIELD
-from stroop_efficacy.design import CFG
+from stroop_efficacy.design import CFG, YokeWindow, make_main_schedule, run_settings
 from stroop_efficacy.formal_progress import FormalRun
+from stroop_efficacy.session_export import prepare_snapshot
 
 
 def read_snapshot(directory):
@@ -119,6 +121,82 @@ def virtual_display(clock):
         Circle=VirtualStim,
     )
     return visual, window
+
+
+def verify_error_snapshot():
+    """计分后区段落表前出错，区段分和刺激数使用不同的统计范围。"""
+    settings = run_settings("formal")
+    session = SimpleNamespace(
+        session_id="p1-" + "1" * 32,
+        subj="QA-ERROR",
+        mode="formal",
+        session_status="error",
+        started_at="start",
+        finished_at="end",
+        assignment="auto",
+        group="正向",
+        formal_run=FormalRun(1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
+        main_confirmed=True,
+        settings=settings,
+        main_schedule=make_main_schedule(False, random.Random(1), settings),
+        yoke=YokeWindow(),
+        total_score=30,
+        build_info={"bundle_version": "1.2.3"},
+        code_commit="commit",
+        script_hash="hash",
+        module_hashes={},
+        refresh_hz=60,
+        frame_period=1 / 60,
+        rows_intervals=[
+            dict(阶段="calibration", 区段=3),
+            dict(
+                阶段="main",
+                区段=1,
+                区段得分=10,
+                试次数=1,
+                区段状态="completed",
+                中断阶段="",
+            ),
+            dict(
+                阶段="main",
+                区段=2,
+                区段得分=0,
+                试次数=1,
+                区段状态="completed",
+                中断阶段="",
+            ),
+        ],
+        rows_trials=[
+            dict(阶段="prac1", 区段=""),
+            dict(阶段="calibration", 区段=3),
+            dict(阶段="main", 区段=1, 墨色="red", 词="绿", 反应键="d"),
+            dict(阶段="main", 区段=2, 墨色="red", 词="绿", 反应键=""),
+            dict(阶段="main", 区段=3, 墨色="red", 词="绿", 反应键="d"),
+            dict(阶段="main", 区段=3, 墨色="red", 词="绿", 反应键="d"),
+        ],
+        rows_probes=[],
+    )
+    before = deepcopy(vars(session))
+    tables, meta = prepare_snapshot(session, keyboard_backend="ptb")
+    assert tuple(name for name, _ in tables) == (
+        "intervals.csv",
+        "trials.csv",
+        "probes.csv",
+    )
+    assert dict(tables)["trials.csv"] == before["rows_trials"][:4]
+    assert meta["异常未关联试次"] == before["rows_trials"][4:]
+    assert meta["区段数"] == 2 and meta["总分"] == 10 and meta["平均每区段得分"] == 5
+    assert meta["正式刺激呈现计数"]["red"]["绿"] == 4
+    assert meta["正式刺激作答计数"]["red"]["绿"] == 3
+    assert meta["版本"] == "stroop-efficacy-standalone-1.2.3" and "运行环境" not in meta
+    for key in (
+        "rows_intervals",
+        "rows_trials",
+        "rows_probes",
+        "settings",
+        "total_score",
+    ):
+        assert getattr(session, key) == before[key]
 
 
 def verify_export(tmpdir):
@@ -551,6 +629,7 @@ if __name__ == "__main__":
         raise RuntimeError(
             "Run without Python optimization so export assertions remain enabled."
         )
+    verify_error_snapshot()
     with TemporaryDirectory() as directory:
         verify_export(Path(directory))
         verify_third_practice(Path(directory) / "third-practice")

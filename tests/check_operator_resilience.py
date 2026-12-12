@@ -11,8 +11,75 @@ from PyQt6 import QtCore, QtTest, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from stroop_efficacy.archive import ArchiveEntry  # noqa: E402
+from stroop_efficacy.formal_progress import FormalProgress, ParticipantProgress  # noqa: E402
 from stroop_efficacy.registration import RegistrationError  # noqa: E402
 from ui import common, operator, rehearsal, session_browser, session_result  # noqa: E402
+
+
+class FormalPreviewTests(unittest.TestCase):
+    """Exercise real plan gates without Qt widgets, an event loop or file I/O."""
+
+    @staticmethod
+    def preview(plans, *, selected=None, direction="自动"):
+        return operator.formal_preview(
+            ParticipantProgress(plans),
+            "S002",
+            direction,
+            selected=selected,
+            start_label="开始任务",
+        )
+
+    def test_new_participant_starts_at_first_practice(self):
+        preview = self.preview({})
+        self.assertEqual(
+            (preview.plan, preview.choices, preview.next_retest), (1, (), None)
+        )
+        self.assertIn("第 1 场 · 效能序列 B", preview.summary)
+        self.assertIn("在「练习」中选择「按键」", preview.summary)
+        self.assertTrue(preview.can_practice)
+        self.assertFalse(preview.can_start)
+
+    def test_multiple_plans_need_a_current_explicit_selection(self):
+        ready = FormalProgress()
+        ready.completed.update(["prac1", "prac2", "prac3"])
+        plans = {3: ready, 1: FormalProgress()}
+        for selected in (None, 2):
+            with self.subTest(selected=selected):
+                preview = self.preview(plans, selected=selected)
+                self.assertEqual(preview.choices, (1, 3))
+                self.assertIsNone(preview.plan)
+                self.assertIsNone(preview.progress)
+                self.assertIsNone(preview.next_retest)
+                self.assertFalse(preview.can_start or preview.can_practice)
+                self.assertIn("多个场次", preview.summary)
+        preview = self.preview(plans, selected=3)
+        self.assertIs(preview.progress, ready)
+        self.assertEqual((preview.plan, preview.choices), (3, (1, 3)))
+        self.assertTrue(preview.can_practice and preview.can_start)
+        self.assertIn("选择「开始任务」", preview.summary)
+
+    def test_only_matching_sequence_can_restart_confirmed_main(self):
+        progress = FormalProgress(attempted={"main"}, confirmed_sequences={"B"})
+        blocked = self.preview({2: progress}, direction="正向")
+        self.assertIn("请选择序列 B", blocked.summary)
+        self.assertFalse(blocked.can_start or blocked.can_practice)
+        allowed = self.preview({2: progress}, direction="反向")
+        self.assertTrue(allowed.can_start)
+        self.assertFalse(allowed.can_practice)
+        self.assertIn("核对并确认重跑", allowed.summary)
+
+    def test_retest_requires_every_plan_to_be_verified(self):
+        completed = FormalProgress()
+        completed.completed["main"] = 1
+        plans = {2: completed, 1: FormalProgress(unreadable_plan=True)}
+        blocked = self.preview(plans, selected=2)
+        self.assertEqual(blocked.plan, 1)
+        self.assertIn("无法校验", blocked.summary)
+        self.assertIsNone(blocked.next_retest)
+        self.assertFalse(blocked.can_start or blocked.can_practice)
+        preview = self.preview({2: completed})
+        self.assertEqual((preview.plan, preview.next_retest), (2, 3))
+        self.assertFalse(preview.can_start or preview.can_practice)
 
 
 class OperatorResilienceTests(unittest.TestCase):
