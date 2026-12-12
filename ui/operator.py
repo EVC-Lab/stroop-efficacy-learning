@@ -356,23 +356,30 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         if last_path is None:
             lines.append("本场没有可校验的存档。")
         else:
-            entry = describe_session(
-                last_path, code, mode, include_summary=mode in STAGED_MODES
-            )
-            lines += [
-                f"会话编号  {entry.session_id}",
-                f"保存状态  {SNAPSHOT_STATUS[entry.snapshot]}",
-            ]
-            if stage not in PRACTICE_STAGES:
-                lines.append(f"完整区段数  {entry.completed}")
-            lines += performance_lines(
-                entry,
-                stage,
-                completed=result.status == "completed" and not result.save_failed,
-            )
+            try:
+                entry = describe_session(
+                    last_path, code, mode, include_summary=mode in STAGED_MODES
+                )
+            except OSError:
+                lines += [
+                    f"会话编号  {last_path.name}",
+                    "保存状态  暂无法核验。请检查保存位置后在「查找场次」重试。",
+                ]
+            else:
+                lines += [
+                    f"会话编号  {entry.session_id}",
+                    f"保存状态  {SNAPSHOT_STATUS[entry.snapshot]}",
+                ]
+                if stage not in PRACTICE_STAGES:
+                    lines.append(f"完整区段数  {entry.completed}")
+                lines += performance_lines(
+                    entry,
+                    stage,
+                    completed=result.status == "completed" and not result.save_failed,
+                )
             lines.append(f"保存位置  {last_path}")
             if result.save_failed:
-                lines.append("结束时的保存失败。上方状态仅反映当前可读取的记录。")
+                lines.append("结束时的保存失败。请在「查找场次」核对可读取的记录。")
         if result.detail:
             lines.append(result.detail)
         result_text.setPlainText("\n".join(lines))
