@@ -18,6 +18,8 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from launch_studio import platform_key
+
 
 APP_NAME = "StroopEfficacyLearning"
 PLATFORM_TAGS = {
@@ -64,7 +66,7 @@ def executable_path(dist_root):
     return dist_root / APP_NAME / f"{APP_NAME}{suffix}"
 
 
-def build_info(root, version):
+def build_info(root, version, *, studio=False):
     sys.path.insert(0, str(root))
     from stroop_efficacy.session_data import code_version
 
@@ -89,7 +91,7 @@ def build_info(root, version):
             "发布构建必须来自干净且可识别的 Git 提交。"
             + (f"\n{detail_text}" if detail_text else "")
         )
-    return {
+    info = {
         "schema_version": 1,
         "bundle_version": version,
         "source_commit": commit,
@@ -97,11 +99,15 @@ def build_info(root, version):
         "module_sha256": module_hashes,
         "python_version": platform.python_version(),
         "psychopy_version": importlib.metadata.version("psychopy"),
-        "pyinstaller_version": importlib.metadata.version("pyinstaller"),
         "target_platform": sys.platform,
         "target_machine": platform.machine(),
         "built_at": datetime.now(timezone.utc).isoformat(),
     }
+    if studio:
+        info["package_kind"] = "studio"
+    else:
+        info["pyinstaller_version"] = importlib.metadata.version("pyinstaller")
+    return info
 
 
 def run_pyinstaller(root, work, dist, info_path):
@@ -239,9 +245,8 @@ def build(version, platform_tag, root=ROOT, output_root=None):
     version = release_version(f"standalone-v{version}")
     if platform_tag not in PLATFORM_TAGS:
         raise ValueError(f"不支持的目标平台：{platform_tag}")
-    machine = platform.machine().lower()
-    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(machine, machine)
-    if (sys.platform, arch) != PLATFORM_TAGS[platform_tag]:
+    machine = platform.machine()
+    if platform_key(sys.platform, machine) != PLATFORM_TAGS[platform_tag]:
         raise ValueError(
             f"{platform_tag} 需要对应平台的构建环境，当前为 {sys.platform}/{machine}。"
         )

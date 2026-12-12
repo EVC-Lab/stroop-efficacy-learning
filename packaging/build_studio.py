@@ -24,6 +24,7 @@ from build_standalone import (
     sha256,
     studio_package_name,
 )
+from launch_studio import platform_key
 
 
 LAUNCHER_NAME = "Start-StroopEfficacyLearning"
@@ -269,14 +270,10 @@ def check_artifact(artifact, info, work):
 
 def build(tag, platform_tag, output_root):
     version = release_version(tag)
-    machine = platform.machine().lower()
-    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(machine, machine)
-    if (sys.platform, arch) != PLATFORM_TAGS[platform_tag]:
+    if platform_key(sys.platform, platform.machine()) != PLATFORM_TAGS[platform_tag]:
         raise RuntimeError(f"{platform_tag} 需要对应平台的构建环境。")
 
-    info = build_info(ROOT, version)
-    del info["pyinstaller_version"]
-    info["package_kind"] = "studio"
+    info = build_info(ROOT, version, studio=True)
 
     output_root = output_root.resolve()
     package = (output_root / "package").resolve()

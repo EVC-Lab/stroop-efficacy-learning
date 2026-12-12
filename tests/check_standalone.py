@@ -292,8 +292,13 @@ def check_publish_retry(directory):
     version = builder.release_version(tag)
     asset_count = len(builder.PLATFORM_TAGS) * 4
     member = f"{builder.APP_NAME}/build-info.json"
-    info = {"source_commit": commit, "bundle_version": version}
     for platform_tag, (system, machine) in builder.PLATFORM_TAGS.items():
+        info = {
+            "source_commit": commit,
+            "bundle_version": version,
+            "target_platform": system,
+            "target_machine": machine,
+        }
         metadata = json.dumps(info).encode()
         archive = directory / builder.package_name(version, platform_tag)
         if archive.suffix == ".gz":
@@ -316,12 +321,7 @@ def check_publish_retry(directory):
         proof = launcher.with_name(launcher.name + ".build.json")
         proof_info = {
             "sha256": digest,
-            "build_info": {
-                **info,
-                "package_kind": "studio",
-                "target_platform": system,
-                "target_machine": machine,
-            },
+            "build_info": {**info, "package_kind": "studio"},
         }
         proof.write_text(json.dumps(proof_info), encoding="utf-8")
 

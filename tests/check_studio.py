@@ -5,6 +5,7 @@ import json
 import os
 import plistlib
 import runpy
+import subprocess
 import sys
 import tarfile
 import unittest
@@ -39,7 +40,7 @@ class LauncherTests(unittest.TestCase):
             "package_kind": "studio",
             "psychopy_version": "2026.2.5",
             "target_platform": sys.platform,
-            "target_machine": "amd64",
+            "target_machine": "x64",
             "source_commit": "expected",
         }
         keyboard = SimpleNamespace(stop=unittest.mock.Mock())
@@ -140,10 +141,14 @@ class StudioBuildTests(unittest.TestCase):
         self.assertFalse(output.exists())
 
     def test_build_dispatches_supported_macos_and_linux_targets(self):
-        for system, tag in (("darwin", "macos-x64"), ("linux", "linux-x64")):
-            with self.subTest(system=system):
+        for system, machine, tag in (
+            ("darwin", "x86_64", "macos-x64"),
+            ("darwin", "AArch64", "macos-arm64"),
+            ("linux", "x86_64", "linux-x64"),
+        ):
+            with self.subTest(tag=tag):
                 info = {
-                    "pyinstaller_version": "fixture",
+                    "package_kind": "studio",
                     "psychopy_version": "2026.2.5",
                     "module_sha256": {},
                 }
@@ -153,7 +158,7 @@ class StudioBuildTests(unittest.TestCase):
 
                 with (
                     patch.object(sys, "platform", system),
-                    patch.object(studio.platform, "machine", return_value="x86_64"),
+                    patch.object(studio.platform, "machine", return_value=machine),
                     patch.object(studio, "build_info", return_value=info),
                     patch.object(studio, "build_macos", side_effect=build) as mac,
                     patch.object(studio, "build_linux", side_effect=build) as linux,
@@ -163,11 +168,27 @@ class StudioBuildTests(unittest.TestCase):
                         side_effect=lambda _artifact, metadata, _work: metadata,
                     ),
                 ):
-                    artifact = studio.build(
-                        "standalone-v1.2.3", tag, self.root / system
-                    )
+                    artifact = studio.build("standalone-v1.2.3", tag, self.root / tag)
                 self.assertEqual(artifact.read_bytes(), b"synthetic launcher")
                 (mac if system == "darwin" else linux).assert_called_once()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows Studio launcher")
+    def test_windows_launcher_reports_missing_interpreter_in_utf8(self):
+        payload = self.root / "payload"
+        payload.mkdir()
+        (payload / "build-info.json").write_text(
+            json.dumps({"psychopy_version": "2026.2.5"}), encoding="utf-8"
+        )
+        launcher = self.root / "studio.exe"
+        studio.build_windows(payload, launcher, self.root)
+        missing = self.root / "缺失环境" / "python.exe"
+        result = subprocess.run(
+            [str(launcher), "--check-environment", str(missing)],
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(missing), result.stderr.decode("utf-8"))
 
     def test_platform_builders_prepare_payload(self):
         payload = self.root / "payload"
@@ -237,13 +258,9 @@ class StudioBuildTests(unittest.TestCase):
         (source / "stroop_efficacy" / "instructions.md").write_text(
             "instruction fixture", encoding="utf-8"
         )
-        info = {
-            "pyinstaller_version": "fixture",
-            "psychopy_version": "2026.2.5",
-            "module_sha256": {
-                "stroop_efficacy/sample.py": "fixture",
-                "stroop_efficacy/instructions.md": "fixture",
-            },
+        modules = {
+            "stroop_efficacy/sample.py": "fixture",
+            "stroop_efficacy/instructions.md": "fixture",
         }
         target = next(
             tag
@@ -268,7 +285,16 @@ class StudioBuildTests(unittest.TestCase):
 
         with (
             patch.object(studio, "ROOT", source),
-            patch.object(studio, "build_info", return_value=info),
+            patch.object(sys, "path", list(sys.path)),
+            patch.object(
+                session_data, "code_version", return_value=("abc123", "entry", modules)
+            ),
+            patch.object(studio.subprocess, "check_output", return_value=""),
+            # Studio 只需要 PsychoPy 版本；访问 PyInstaller 元数据会使此测试失败。
+            patch(
+                "importlib.metadata.version",
+                side_effect={"psychopy": "2026.2.5"}.__getitem__,
+            ),
             patch.object(studio.platform, "machine", return_value="AMD64"),
             patch.object(studio, "build_windows", side_effect=fake_build),
             patch.object(studio, "build_macos", side_effect=fake_build),
@@ -293,6 +319,7 @@ class StudioBuildTests(unittest.TestCase):
         )
         self.assertEqual(proof["sha256"], digest)
         self.assertEqual(proof["build_info"]["package_kind"], "studio")
+        self.assertEqual(proof["build_info"]["target_machine"], "AMD64")
         self.assertNotIn("pyinstaller_version", proof["build_info"])
 
     def test_application_checks_missing_and_valid_environments(self):
@@ -472,9 +499,7 @@ class StudioBuildTests(unittest.TestCase):
             raise
         with (
             patch.object(studio.platform, "machine", return_value="x86_64"),
-            patch.object(
-                studio, "build_info", return_value={"pyinstaller_version": "fixture"}
-            ),
+            patch.object(studio, "build_info", return_value={}),
             patch.object(studio, "build_windows") as windows,
             patch.object(studio, "build_macos") as macos,
             patch.object(studio, "build_linux") as linux,

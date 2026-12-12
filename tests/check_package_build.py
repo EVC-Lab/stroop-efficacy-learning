@@ -47,6 +47,9 @@ class PackageBuildTests(unittest.TestCase):
             self.assertEqual(info["source_commit"], "abc123")
             self.assertEqual(info["module_sha256"], version[2])
             self.assertEqual(info["psychopy_version"], "psychopy-version")
+            self.assertEqual(info["pyinstaller_version"], "pyinstaller-version")
+            self.assertNotIn("package_kind", info)
+            self.assertEqual(info["target_machine"], "AMD64")
             status.return_value = "?? untracked.py"
             with self.assertRaisesRegex(
                 RuntimeError, r"工作区状态：\n\?\? untracked\.py"

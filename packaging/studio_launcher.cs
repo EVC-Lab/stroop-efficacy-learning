@@ -22,6 +22,11 @@ internal static class StudioLauncher
         bool unpacked = false;
         try
         {
+            // Python 自检按 UTF-8 读取重定向的错误信息，不沿用系统代码页。
+            if (checkOnly || reportOnly)
+                Console.SetError(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false))
+                    { AutoFlush = true });
+
             string json;
             using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("StudioPayload"))
             using (var zip = new ZipArchive(resource, ZipArchiveMode.Read))

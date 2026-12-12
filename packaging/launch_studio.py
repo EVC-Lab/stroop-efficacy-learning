@@ -5,6 +5,14 @@ import sys
 from pathlib import Path
 
 
+# 此入口随 Studio 一起打包，构建和发布脚本也可直接复用规则，无需携带构建工具。
+def platform_key(system, machine):
+    """比较时统一架构别名；构建记录仍保留平台报告的原值。"""
+    machine = machine.lower()
+    aliases = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}
+    return system, aliases.get(machine, machine)
+
+
 def launch():
     from stroop_efficacy.runtime import bundled_build_info
     from stroop_efficacy.session_data import code_version
@@ -13,17 +21,16 @@ def launch():
     if info is None or info.get("package_kind") != "studio":
         raise RuntimeError("缺少 Studio 轻量版构建信息。请重新解压整个程序包。")
     expected = info["psychopy_version"]
-    machine = platform.machine().lower()
-    expected_machine = info["target_machine"].lower()
-    aliases = {"amd64": "x86_64", "aarch64": "arm64"}
+    expected_machine = info["target_machine"]
+    target = platform_key(info["target_platform"], expected_machine)
     if (
         sys.version_info[:2] != (3, 11)
         or sys.maxsize <= 2**32
-        or sys.platform != info["target_platform"]
-        or aliases.get(machine, machine)
-        != aliases.get(expected_machine, expected_machine)
+        or platform_key(sys.platform, platform.machine()) != target
     ):
-        raise RuntimeError(f"请选择 {expected_machine} 平台的 Python 3.11 环境。")
+        raise RuntimeError(
+            f"请选择 {expected_machine.lower()} 平台的 Python 3.11 环境。"
+        )
 
     import psychopy
 
