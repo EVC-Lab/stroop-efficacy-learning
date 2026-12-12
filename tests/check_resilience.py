@@ -415,6 +415,66 @@ class ResilienceTests(unittest.TestCase):
         self.assertEqual((result.points, result.settled_intervals), (30.0, 2))
         self.assertEqual(set(result.trials), {"main"})
 
+    def test_participant_archive_scans_owner_once_per_query_and_rechecks(self):
+        subject = self.root / "formal" / "S001"
+        subject.mkdir(parents=True)
+        owner = "a" * 32
+        marker = subject / (archive.ARCHIVE_OWNER_PREFIX + owner)
+        marker.touch()
+        paths = [subject / f"p1-{index:032x}" for index in range(3)]
+        for path in paths:
+            path.mkdir()
+            session_data.write_snapshot(
+                path,
+                [(name, []) for name in session_data.TABLE_FIELDS],
+                {
+                    "会话编号": path.name,
+                    "被试编号": "S001",
+                    "运行模式": "formal",
+                    archive.SESSION_OWNER_FIELD: archive.session_owner_tag(
+                        owner, path.name
+                    ),
+                    "计划采集场次": 1,
+                    "采集阶段": "prac1",
+                    "会话状态": "completed",
+                    "第三轮练习完成": False,
+                    "正式任务已确认": False,
+                },
+            )
+
+        scans = []
+        read_directory = Path.iterdir
+
+        def count_scan(path):
+            if path == subject:
+                scans.append(path)
+            return read_directory(path)
+
+        with patch.object(Path, "iterdir", new=count_scan):
+            entries = archive.list_sessions(
+                self.root, "s001", registered_owner_for=lambda _: owner
+            )
+            self.assertEqual(len(entries), 3)
+            self.assertTrue(all(entry.snapshot == "current" for entry in entries))
+            self.assertEqual(scans, [subject])
+            progress = formal_progress.formal_progress(self.root, "S001", 1)
+            self.assertEqual(progress.completed["prac1"], 3)
+            self.assertEqual(scans, [subject, subject])
+
+            # Refresh must recheck ownership, not carry a token across scans.
+            (subject / (archive.ARCHIVE_OWNER_PREFIX + "b" * 32)).touch()
+            entries = archive.list_sessions(
+                self.root, "s001", registered_owner_for=lambda _: owner
+            )
+            self.assertEqual(len(entries), 3)
+            self.assertTrue(
+                all(entry.snapshot == "owner_unverified" for entry in entries)
+            )
+            progress = formal_progress.formal_progress(self.root, "S001", 1)
+            self.assertTrue(progress.unreadable_plan)
+            self.assertEqual(progress.completed["prac1"], 0)
+            self.assertEqual(scans, [subject] * 4)
+
     def test_archive_orders_timezone_aware_session_timestamps(self):
         subject = self.root / "quick" / "S001"
         paths = [

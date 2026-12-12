@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtTest, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from stroop_efficacy.archive import ArchiveEntry  # noqa: E402
@@ -455,6 +455,93 @@ class OperatorResilienceTests(unittest.TestCase):
             patch.object(session_browser.QtWidgets.QMessageBox, "warning") as warning,
         ):
             session_browser.browse_sessions(self.root, "", None)
+        if errors:
+            raise errors[0]
+        self.assertIn("cannot read", warning.call_args.args[2])
+
+    def test_browser_filters_before_read_and_clears_stale_results_after_failure(self):
+        old = ArchiveEntry(
+            code="S001",
+            mode="formal",
+            session_id="p1-" + "a" * 32,
+            status="completed",
+            completed=288,
+            started_at="",
+            finished_at="",
+            path=self.root / "old",
+            snapshot="current",
+            version="",
+        )
+        fresh = ArchiveEntry(
+            code="QA-NEW",
+            mode="quick",
+            session_id="b" * 32,
+            status="completed",
+            completed=12,
+            started_at="",
+            finished_at="",
+            path=self.root / "fresh",
+            snapshot="current",
+            version="",
+        )
+        errors = []
+
+        def interact():
+            dialog = self.app.activeModalWidget()
+            try:
+                table = dialog.findChild(QtWidgets.QTableWidget, "archive_sessions")
+                code = dialog.findChild(QtWidgets.QLineEdit, "archive_code")
+                mode = dialog.findChild(QtWidgets.QComboBox, "archive_mode_filter")
+                folder = self.button(dialog, "打开场次目录")
+                search = self.button(dialog, "查找")
+                self.assertEqual(table.item(0, 0).text(), "S001")
+                self.assertTrue(folder.isEnabled())
+                mode.setCurrentIndex(mode.findData("quick"))
+                code.setText("QA-NEW")
+                QtTest.QTest.keyClick(code, QtCore.Qt.Key.Key_Return)
+                self.assertEqual(read.call_count, 2)
+                self.assertEqual(table.rowCount(), 0)
+                self.assertFalse(folder.isEnabled())
+                self.assertTrue(
+                    any(
+                        "查询失败" in label.text()
+                        for label in dialog.findChildren(QtWidgets.QLabel)
+                    )
+                )
+                folder.clicked.emit(False)
+                open_folder.assert_not_called()
+                search.click()
+                self.assertEqual(table.item(0, 0).text(), "QA-NEW")
+                self.assertTrue(folder.isEnabled())
+                folder.click()
+                self.assertEqual(open_folder.call_args.args[0], fresh.path)
+                self.assertEqual(
+                    read.call_args_list[0].kwargs["mode_roots"], {"formal": self.root}
+                )
+                self.assertEqual(
+                    read.call_args_list[1].kwargs["mode_roots"], {"quick": self.root}
+                )
+                self.assertEqual(
+                    read.call_args_list[2].kwargs["mode_roots"], {"quick": self.root}
+                )
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                dialog.accept()
+
+        QtCore.QTimer.singleShot(0, interact)
+        with (
+            patch.object(
+                session_browser,
+                "list_sessions",
+                side_effect=[[old], OSError("cannot read"), [fresh]],
+            ) as read,
+            patch.object(session_browser, "open_folder") as open_folder,
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+        ):
+            session_browser.browse_sessions(
+                self.root, "S001", None, initial_mode="formal"
+            )
         if errors:
             raise errors[0]
         self.assertIn("cannot read", warning.call_args.args[2])

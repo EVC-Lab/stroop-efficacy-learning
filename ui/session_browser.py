@@ -45,6 +45,7 @@ def browse_sessions(
     field.setObjectName("archive_code")
     label.setBuddy(field)
     search_button = QtWidgets.QPushButton("查找")
+    search_button.setDefault(True)
     search.addWidget(label)
     search.addWidget(field, 1)
     search.addWidget(search_button)
@@ -99,8 +100,9 @@ def browse_sessions(
 
     def select():
         row = table.currentRow()
-        folder.setEnabled(row >= 0)
-        if row < 0:
+        has_entry = 0 <= row < len(entries)
+        folder.setEnabled(has_entry)
+        if not has_entry:
             location.setText("没有匹配场次")
             return
         entry = entries[row]
@@ -133,24 +135,31 @@ def browse_sessions(
 
     def refresh():
         nonlocal entries
+        mode_filter = mode.currentData()
+        selected_roots = (
+            {mode_filter: mode_roots[mode_filter]} if mode_filter else mode_roots
+        )
         try:
             matches = list_sessions(
                 root,
                 field.text().strip(),
                 registered_owner_for=registered_owner,
-                mode_roots=mode_roots,
+                mode_roots=selected_roots,
             )
         except OSError as exc:
+            entries = []
+            with QtCore.QSignalBlocker(table):
+                table.setRowCount(0)
+            select()
+            location.setText("查询失败，请核对保存目录后重试。")
             QtWidgets.QMessageBox.warning(dialog, "无法读取场次目录", str(exc))
             return
-        mode_filter = mode.currentData()
         snapshot_filter = saved.currentData()
         date_filter = day.date().toString("yyyy-MM-dd") if use_date.isChecked() else ""
         entries = [
             entry
             for entry in matches
-            if (not mode_filter or entry.mode == mode_filter)
-            and (not snapshot_filter or entry.snapshot == snapshot_filter)
+            if (not snapshot_filter or entry.snapshot == snapshot_filter)
             and (not date_filter or entry.started_at[:10] == date_filter)
         ]
         with QtCore.QSignalBlocker(table):
@@ -176,12 +185,14 @@ def browse_sessions(
         table.resizeColumnsToContents()
         select()
 
+    def open_selected():
+        row = table.currentRow()
+        if 0 <= row < len(entries):
+            open_folder(entries[row].path, dialog)
+
     table.itemSelectionChanged.connect(select)
-    folder.clicked.connect(
-        lambda: open_folder(entries[table.currentRow()].path, dialog)
-    )
+    folder.clicked.connect(open_selected)
     close.clicked.connect(dialog.accept)
     search_button.clicked.connect(refresh)
-    field.returnPressed.connect(refresh)
     refresh()
     dialog.exec()
