@@ -2031,6 +2031,8 @@ class StudioDialogTests(unittest.TestCase):
             quick_start = button(panel, "启动快跑")
 
             def launch(decision="确认启动"):
+                saved_count = len(paths)
+
                 def confirm(dialog):
                     code = dialog.text().split(" · ", 1)[0]
                     assert (
@@ -2054,6 +2056,10 @@ class StudioDialogTests(unittest.TestCase):
 
                 open_modal(panel, "启动快跑", "确认启动", confirm)
                 check_panel(panel)
+                if len(paths) > saved_count:
+                    assert paths[-1].parent == (
+                        Path(temporary_path.toPlainText()) / confirmations[-1]
+                    )
 
             def check_completed():
                 assert (
