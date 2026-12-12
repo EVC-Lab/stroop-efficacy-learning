@@ -420,8 +420,7 @@ class OperatorResilienceTests(unittest.TestCase):
         ):
             self.run_panel(interact, start_session=Mock(return_value=result))
 
-    def test_unreadable_result_keeps_session_path_without_displaying_metrics(self):
-        archive_path = self.root / "saved-session"
+    def _assert_unreadable_result(self, archive_path):
         result = SimpleNamespace(
             status="completed",
             path=archive_path,
@@ -437,14 +436,23 @@ class OperatorResilienceTests(unittest.TestCase):
             self.assertIn(archive_path.name, content)
             self.assertIn(str(archive_path), content)
             self.assertIn("暂无法核验", content)
+            self.assertIn("在「查找场次」重试", content)
             self.assertIn("Synthetic run complete", content)
             self.assertNotIn("完整区段数", content)
 
-        with (
-            patch.object(operator, "confirm_action", return_value=True),
-            patch.object(operator, "describe_session", side_effect=PermissionError),
-        ):
+        with patch.object(operator, "confirm_action", return_value=True):
             self.run_panel(interact, start_session=Mock(return_value=result))
+
+    def test_unreadable_result_keeps_path_when_lookup_raises(self):
+        with patch.object(operator, "describe_session", side_effect=PermissionError):
+            self._assert_unreadable_result(self.root / "saved-session")
+
+    def test_unreadable_result_keeps_path_when_no_snapshot_can_be_verified(self):
+        # This directory can be enumerated, but has neither a current snapshot
+        # nor a recovery ZIP. The real lookup returns "unreadable", not an OSError.
+        archive_path = self.root / ("a" * 32)
+        archive_path.mkdir()
+        self._assert_unreadable_result(archive_path)
 
     def test_open_folder_reports_failure_and_accepts_success(self):
         with (

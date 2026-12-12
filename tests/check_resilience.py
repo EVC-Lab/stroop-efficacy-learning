@@ -261,6 +261,23 @@ class ResilienceTests(unittest.TestCase):
             with self.assertRaisesRegex(registration.RegistrationError, "当前采集账户"):
                 registration._require_private(path)
 
+    def test_archive_can_report_unreadable_after_participant_directory_disappears(self):
+        directory = self.root / "formal" / "S001" / ("p1-" + "a" * 32)
+
+        def missing_during_iteration():
+            raise FileNotFoundError
+            yield  # iterdir may scan lazily, depending on the Python version
+
+        for listing in (FileNotFoundError, missing_during_iteration):
+            with (
+                self.subTest(listing=listing.__name__),
+                patch.object(Path, "iterdir", side_effect=listing),
+            ):
+                entry = archive.describe_session(directory, "S001", "formal")
+                self.assertEqual(entry.snapshot, "unreadable")
+                self.assertEqual(entry.path, directory)
+                self.assertIsNone(entry.summary)
+
     def test_archive_rejects_bad_owner_and_mismatched_metadata(self):
         directory = self.root / "formal" / "S001" / ("p1-" + "a" * 32)
         directory.mkdir(parents=True)

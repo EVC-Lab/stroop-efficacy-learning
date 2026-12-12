@@ -361,6 +361,8 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                     last_path, code, mode, include_summary=mode in STAGED_MODES
                 )
             except OSError:
+                entry = None
+            if entry is None or entry.snapshot == "unreadable":
                 lines += [
                     f"会话编号  {last_path.name}",
                     "保存状态  暂无法核验。请检查保存位置后在「查找场次」重试。",
