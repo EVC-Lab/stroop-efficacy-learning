@@ -40,7 +40,7 @@ class LauncherTests(unittest.TestCase):
             "package_kind": "studio",
             "psychopy_version": "2026.2.5",
             "target_platform": sys.platform,
-            "target_machine": "x64",
+            "target_machine": "AMD64",
             "source_commit": "expected",
         }
         keyboard = SimpleNamespace(stop=unittest.mock.Mock())
