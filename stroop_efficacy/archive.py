@@ -42,7 +42,7 @@ _UNCHECKED_OWNER = object()
 _UNSCANNED_DIRECTORY = object()
 PENDING_FORMAL_PREFIX = ".pending-formal-"
 ARCHIVE_OWNER_PREFIX = ".registration-owner-"
-SESSION_OWNER_FIELD = "场次归属校验"
+SESSION_OWNER_FIELD = "session_owner_tag"
 RESERVED_CODES = {"CON", "PRN", "AUX", "NUL"} | {
     f"{prefix}{i}" for prefix in ("COM", "LPT") for i in range(1, 10)
 }
@@ -147,23 +147,23 @@ class ArchiveEntry:
 
 
 def _version_label(meta):
-    commit = meta.get("代码版本")
+    commit = meta.get("code_commit")
     if isinstance(commit, str) and commit and commit != "unknown":
         return commit
-    return str(meta.get("版本") or "")
+    return str(meta.get("app_version") or "")
 
 
 def _sequence_label(meta):
-    schedule = meta.get("正式调度")
-    sequence = schedule.get("来源序列") if isinstance(schedule, dict) else None
+    schedule = meta.get("main_schedule")
+    sequence = schedule.get("sequence") if isinstance(schedule, dict) else None
     return sequence if sequence in ("A", "B") else ""
 
 
 def _valid_formal_lifecycle(meta):
-    stage = meta.get("采集阶段")
-    status = meta.get("会话状态")
-    third_completed = meta.get("第三轮练习完成")
-    confirmed = meta.get("正式任务已确认")
+    stage = meta.get("stage")
+    status = meta.get("session_status")
+    third_completed = meta.get("third_practice_completed")
+    confirmed = meta.get("main_confirmed")
     if (
         stage not in FORMAL_RUN_STAGES
         or status not in ("running", "completed", "interrupted", "error")
@@ -206,14 +206,19 @@ def _third_practice_probe_count(planned, probe_data, *, started, completed):
 
 
 def _third_practice_interval_count(meta, interval_data, probe_data):
-    settings = meta.get("运行参数")
+    settings = meta.get("settings")
     if not isinstance(settings, dict):
         return None
     try:
-        planned = practice_probes(settings)
+        planned = practice_probes(
+            {
+                "PRAC_WINDOWS": settings.get("prac_windows"),
+                "PRAC_PROBES": settings.get("prac_probes"),
+            }
+        )
     except ValueError:
         return None
-    expected = len(settings["PRAC_WINDOWS"])
+    expected = len(settings["prac_windows"])
 
     started = completed = 0
     with StringIO(interval_data.decode("utf-8-sig"), newline="") as stream:
@@ -233,7 +238,9 @@ def _third_practice_interval_count(meta, interval_data, probe_data):
     )
     if confirmed is None:
         return None
-    if meta["第三轮练习完成"] != (completed == expected and confirmed == len(planned)):
+    if meta["third_practice_completed"] != (
+        completed == expected and confirmed == len(planned)
+    ):
         return None
     return completed
 
@@ -264,14 +271,14 @@ def describe_session(
     def matches_archive(meta, files):
         nonlocal practice_intervals
         if (
-            meta.get("会话编号") != directory.name
-            or meta.get("被试编号") != code
-            or meta.get("运行模式") != mode
+            meta.get("session_id") != directory.name
+            or meta.get("participant_code") != code
+            or meta.get("run_mode") != mode
         ):
             return False
         if mode not in STAGED_MODES:
             return True
-        plan = meta.get("计划采集场次")
+        plan = meta.get("plan_index")
         if not (
             owner_tag is not None
             and meta.get(SESSION_OWNER_FIELD) == owner_tag
@@ -280,7 +287,7 @@ def describe_session(
             and _valid_formal_lifecycle(meta)
         ):
             return False
-        if meta["采集阶段"] == "prac3":
+        if meta["stage"] == "prac3":
             practice_intervals = _third_practice_interval_count(
                 meta, files["intervals.csv"], files["probes.csv"]
             )
@@ -305,7 +312,7 @@ def describe_session(
             else "unreadable"
         )
     meta, files = snapshot if snapshot is not None else ({}, {})
-    status = meta.get("会话状态", "unverified")
+    status = meta.get("session_status", "unverified")
     if not isinstance(status, str) or status not in STATUS:
         status = "unverified"
     return ArchiveEntry(
@@ -315,16 +322,16 @@ def describe_session(
         "recovery" if recovered else status,
         practice_intervals
         if practice_intervals is not None
-        else meta.get("完整区段数", "—"),
-        str(meta.get("会话开始时间") or ""),
-        str(meta.get("会话结束时间") or "") if not recovered else "",
+        else meta.get("completed_interval_count", "—"),
+        str(meta.get("started_at") or ""),
+        str(meta.get("finished_at") or "") if not recovered else "",
         directory,
         snapshot_status,
         _version_label(meta),
         directory_plan,
-        str(meta.get("采集阶段") or ""),
-        meta.get("第三轮练习完成") is True,
-        meta.get("正式任务已确认") is True,
+        str(meta.get("stage") or ""),
+        meta.get("third_practice_completed") is True,
+        meta.get("main_confirmed") is True,
         status,
         _sequence_label(meta),
         summarize_session(files) if include_summary and snapshot is not None else None,

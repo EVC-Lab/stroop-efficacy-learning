@@ -16,7 +16,7 @@ from zipfile import BadZipFile, ZipFile
 from .instructions import INSTRUCTIONS_RESOURCE, verify_instruction_digest
 
 
-EXPORT_VERSION = 6
+EXPORT_VERSION = 7
 RECOVERY_FILE = ".previous.zip"
 
 # Map runtime row keys to the ordered English CSV headers.
@@ -192,27 +192,42 @@ def code_version(entrypoint, *, git_timeout=2, instruction_sha256=None):
     return commit, source_hash, hashes
 
 
+def export_orphan_trial(row, sequence):
+    """Use CSV field names while retaining JSON types and stimulus text."""
+    record = {_CSV_COLUMNS["trials.csv"][field]: value for field, value in row.items()}
+    if "sequence_group" in record:
+        record["sequence_group"] = sequence
+    return record
+
+
 def stimulus_counts(rows, inks, words):
-    """按字色和字义统计 16 种正式刺激，保留未出现组合的零计数。"""
+    """Count all configured ink/word combinations using color IDs as keys."""
     counts = Counter((r["墨色"], r["词"]) for r in rows)
-    return {ink: {word: counts[ink, word] for word in words} for ink in inks}
+    return {
+        ink: {color: counts[ink, word] for color, word in words.items()} for ink in inks
+    }
 
 
 def checked_snapshot(read_file):
-    """校验三个 CSV 的摘要、表头和记录数。"""
+    """Validate the export version and each CSV digest, header, and row count."""
     try:
         files = {"meta.json": read_file("meta.json")}
         meta = json.loads(files["meta.json"])
+        if not isinstance(meta, dict) or (
+            type(meta.get("export_version")) is not int
+            or meta["export_version"] != EXPORT_VERSION
+        ):
+            return None
         for name, fields in TABLE_FIELDS.items():
             contents = read_file(name)
-            summary = meta["数据表"][name]
-            if hashlib.sha256(contents).hexdigest() != summary["SHA256"]:
+            summary = meta["tables"][Path(name).stem]
+            if hashlib.sha256(contents).hexdigest() != summary["sha256"]:
                 return None
             with StringIO(contents.decode("utf-8-sig"), newline="") as stream:
                 reader = csv.reader(stream, strict=True)
                 if (
                     tuple(next(reader, ())) != fields
-                    or sum(1 for _ in reader) != summary["行数"]
+                    or sum(1 for _ in reader) != summary["row_count"]
                 ):
                     return None
             files[name] = contents
@@ -294,14 +309,19 @@ def write_snapshot(outdir, tables, meta):
                 fh.flush()
                 os.fsync(fh.fileno())
             staged_files.append(staged)
-            summaries[fname] = {
-                "行数": len(rows),
-                "SHA256": hashlib.sha256(staged.read_bytes()).hexdigest(),
+            summaries[Path(fname).stem] = {
+                "row_count": len(rows),
+                "sha256": hashlib.sha256(staged.read_bytes()).hexdigest(),
             }
 
         staged_meta = Path(staging) / "meta.json"
         with staged_meta.open("w", encoding="utf-8") as fh:
-            json.dump({**meta, "数据表": summaries}, fh, ensure_ascii=False, indent=2)
+            json.dump(
+                {**meta, "export_version": EXPORT_VERSION, "tables": summaries},
+                fh,
+                ensure_ascii=False,
+                indent=2,
+            )
             fh.flush()
             os.fsync(fh.fileno())
 

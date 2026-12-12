@@ -48,7 +48,9 @@ class ExperimentInteractionTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "display failed"):
                 experiment.StroopEfficacyExp(
-                    {"被试编号": "QA-01"}, entrypoint=ROOT / "run.py", mode="quick"
+                    {"被试编号": "QA-01"},
+                    entrypoint=ROOT / "run.py",
+                    mode="quick",
                 )
         keyboard.stop.assert_called_once()
         window.close.assert_called_once()
@@ -254,7 +256,9 @@ class ExperimentInteractionTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, expected),
                 ):
                     experiment.StroopEfficacyExp(
-                        {"被试编号": "QA-01"}, entrypoint=ROOT / "run.py", mode="quick"
+                        {"被试编号": "QA-01"},
+                        entrypoint=ROOT / "run.py",
+                        mode="quick",
                     )
                 window.assert_not_called()
             path.write_bytes(b"\xff")
@@ -316,11 +320,13 @@ class ExperimentInteractionTests(unittest.TestCase):
         with patch.object(experiment, "write_snapshot") as write:
             experiment.StroopEfficacyExp.save(trial)
         metadata = write.call_args.args[2]
-        self.assertEqual(metadata["滚动池平均正确数每秒"], "")
-        self.assertEqual(metadata["运行形态"], "studio")
-        self.assertEqual(metadata["运行环境"]["psychopy"], psychopy.__version__)
+        self.assertEqual(metadata["yoke_mean_correct_per_s"], "")
+        self.assertEqual(metadata["package_kind"], "studio")
         self.assertEqual(
-            metadata["运行环境"]["psychtoolbox"],
+            metadata["runtime_environment"]["psychopy"], psychopy.__version__
+        )
+        self.assertEqual(
+            metadata["runtime_environment"]["psychtoolbox"],
             getattr(psychtoolbox, "__version__", "unknown"),
         )
 
