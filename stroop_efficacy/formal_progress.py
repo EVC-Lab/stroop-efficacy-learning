@@ -8,11 +8,9 @@ from pathlib import Path
 from .archive import (
     FORMAL_RUN_STAGES,
     PRACTICE_STAGES,
-    STAGED_MODES,
     describe_session,
-    is_session_directory,
     participant_code,
-    verified_directory_owner,
+    scan_participant_directory,
 )
 from .file_lock import FileLockBusy, lock_file
 
@@ -175,13 +173,7 @@ def participant_progress(root, code, *, mode="formal"):
     directory = Path(root) / mode / normalized
     if not directory.exists():
         return participant
-    children = list(directory.iterdir())
-    paths = [path for path in children if is_session_directory(path, mode)]
-    if not paths:
-        return participant
-    directory_owner = (
-        verified_directory_owner(children) if mode in STAGED_MODES else None
-    )
+    paths, directory_owner = scan_participant_directory(directory, mode)
     for path in paths:
         entry = describe_session(
             path, normalized, mode, directory_owner=directory_owner

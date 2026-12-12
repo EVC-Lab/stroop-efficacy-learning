@@ -11,7 +11,7 @@ from stroop_efficacy.archive import (
     list_sessions,
 )
 from stroop_efficacy.formal_progress import STAGE_LABELS
-from stroop_efficacy.registration import RegistrationError, require_registered_code
+from stroop_efficacy.registration import history_owners
 
 from .common import open_folder, plain_label
 
@@ -127,23 +127,23 @@ def browse_sessions(
             f"保存位置  {entry.path}"
         )
 
-    def registered_owner(code):
-        try:
-            return require_registered_code(batch or root, code)
-        except RegistrationError:
-            return None
-
     def refresh():
         nonlocal entries
         mode_filter = mode.currentData()
         selected_roots = (
             {mode_filter: mode_roots[mode_filter]} if mode_filter else mode_roots
         )
+        code = field.text().strip()
+        owners = (
+            history_owners(batch or root, code)
+            if COLLECTION_MODE in selected_roots
+            else {}
+        )
         try:
             matches = list_sessions(
                 root,
-                field.text().strip(),
-                registered_owner_for=registered_owner,
+                code,
+                registered_owner_for=owners.get,
                 mode_roots=selected_roots,
             )
         except OSError as exc:

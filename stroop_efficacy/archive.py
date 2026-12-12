@@ -95,12 +95,22 @@ def archive_owner(entries):
     raise ValueError("参与者目录的归属标记无法校验。")
 
 
-def verified_directory_owner(entries):
+def _verified_directory_owner(entries):
     """Use the current scan; a missing or ambiguous owner cannot validate a save."""
     try:
         return archive_owner(entries)
     except (FileNotFoundError, ValueError):
         return None
+
+
+def scan_participant_directory(directory, mode):
+    """Find sessions and their shared owner in one scan, never across refreshes."""
+    children = list(directory.iterdir())
+    paths = [path for path in children if is_session_directory(path, mode)]
+    owner = (
+        _verified_directory_owner(children) if paths and mode in STAGED_MODES else None
+    )
+    return paths, owner
 
 
 def session_owner_tag(owner, session_id):
@@ -243,7 +253,7 @@ def describe_session(
         owner = directory_owner
         if owner is _UNSCANNED_DIRECTORY:
             try:
-                owner = verified_directory_owner(directory.parent.iterdir())
+                owner = _verified_directory_owner(directory.parent.iterdir())
             except FileNotFoundError:
                 owner = None
         if owner is not None:
@@ -339,17 +349,13 @@ def list_sessions(
             if subject.is_dir() and (
                 not code or subject.name.casefold() == code.casefold()
             ):
-                children = list(subject.iterdir())
-                paths = [path for path in children if is_session_directory(path, mode)]
+                paths, directory_owner = scan_participant_directory(subject, mode)
                 if not paths:
                     continue
                 registered_owner = (
                     registered_owner_for(subject.name)
                     if registered_owner_for is not None and mode == COLLECTION_MODE
                     else _UNCHECKED_OWNER
-                )
-                directory_owner = (
-                    verified_directory_owner(children) if mode in STAGED_MODES else None
                 )
                 entries.extend(
                     describe_session(

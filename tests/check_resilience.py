@@ -223,9 +223,41 @@ class ResilienceTests(unittest.TestCase):
             registration._require_private(link)
         self.assertIsNone(registration.get_registration(self.root, 1))
         self.assertIsNone(registration.get_registration_by_code(self.root, "S001"))
+        self.assertEqual(registration.history_owners(self.root), {})
         empty = self.root / "formal" / "S001"
         empty.mkdir(parents=True)
         self.assertFalse(registration._check_archive_owner(empty, empty / "marker"))
+
+    def test_history_owners_are_batch_scoped_and_do_not_authorize_startup(self):
+        project = collection.Project.create(self.root)
+        first = collection.Batch.create(project)
+        second = collection.Batch.create(project)
+        identity = registration.Identity("合成甲", "其他", "2000-01-02")
+        other = registration.Identity("合成乙", "其他", "2000-01-03")
+        registration.register_participant(first, identity, reviewed=())
+        registration.register_participant(second, other, reviewed=())
+        matches = registration.find_registrations(second, identity)
+        registration.register_participant(
+            second, identity, reviewed=matches, selected=matches[0]
+        )
+        expected = {
+            code: registration.require_registered_code(second, code)
+            for code in ("S001", "S002")
+        }
+        self.assertNotEqual(
+            registration.history_owners(first)["S001"], expected["S001"]
+        )
+        with patch.object(
+            collection, "check_writable", side_effect=collection.CollectionError
+        ):
+            self.assertEqual(registration.history_owners(second), expected)
+            self.assertEqual(
+                registration.history_owners(second, "s001"), {"S001": expected["S001"]}
+            )
+            with self.assertRaises(registration.RegistrationError):
+                registration.require_registered_code(second, "S001")
+        self.assertEqual(registration.history_owners(replace(second, number=99)), {})
+        self.assertFalse((second.root / "formal").exists())
 
     def test_first_registration_rejects_symlinked_archive_root_entry(self):
         target = self.root.parent / f"{self.root.name}-archive-target"
@@ -714,7 +746,7 @@ class ResilienceTests(unittest.TestCase):
         directory = self.root / "formal" / "S001"
         directory.mkdir(parents=True)
         for index in range(3):
-            (directory / f"session-{index}").mkdir()
+            (directory / f"p1-{index:032x}").mkdir()
         common = {
             "planned_session": 1,
             "snapshot": "current",
@@ -737,14 +769,7 @@ class ResilienceTests(unittest.TestCase):
                 }
             ),
         ]
-        with (
-            patch.object(formal_progress, "is_session_directory", return_value=True),
-            patch.object(
-                formal_progress,
-                "describe_session",
-                side_effect=records,
-            ),
-        ):
+        with patch.object(formal_progress, "describe_session", side_effect=records):
             progress = formal_progress.formal_progress(self.root, "S001", 1)
         self.assertIn("main", progress.attempted)
         self.assertEqual(progress.confirmed_sequences, {"A"})

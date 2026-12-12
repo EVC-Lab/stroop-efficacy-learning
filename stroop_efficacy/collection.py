@@ -111,10 +111,11 @@ class Project:
             ) from None
         return cls(root, project_id)
 
-    def verify(self):
+    def verify(self, *, writable=True):
         if self.open(self.root) != self:
             raise CollectionError("此位置已指向另一个采集项目。请重新选择项目。")
-        check_writable(self.root)
+        if writable:
+            check_writable(self.root)
 
     @property
     def batches_dir(self):
@@ -217,8 +218,10 @@ class Batch:
             "created_at": self.created_at,
         }
 
-    def verify(self):
-        self.project.verify()
+    def verify(self, *, writable=True):
+        """History needs the same project and batch checks without write probes."""
+        self.project.verify(writable=writable)
         if self.open(self.project, self.id) != self:
             raise CollectionError("批次配置已变化。请重新选择当前批次。")
-        check_writable(self.root)
+        if writable:
+            check_writable(self.root)

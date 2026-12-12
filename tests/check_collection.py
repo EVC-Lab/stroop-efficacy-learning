@@ -3,6 +3,7 @@
 import csv
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -350,10 +351,10 @@ def verify_operator(settings, project, first, second, code):
     disconnect_on_practice = False
     project_available = True
 
-    def verify(current):
+    def verify(current, *, writable=True):
         if not project_available:
             raise CollectionError("保存位置已断开")
-        project_verify(current)
+        project_verify(current, writable=writable)
 
     def choose_stage(*_args):
         nonlocal project_available
@@ -463,6 +464,61 @@ def verify_history_scope(project, first, rehearsal_root):
         assert mode_roots["quick"] == quick_root
         if batch is not None:
             assert mode_roots["formal"] == batch.root
+
+
+def verify_history_registry_reads(batch):
+    """A refresh checks all formal owners at once, without probing for writes."""
+    for code in ("S001", "S002"):
+        registry.require_registered_code(batch, code, prepare_archive=True)
+        # Empty synthetic session: verified owner, but no readable snapshot.
+        (batch.root / "formal" / code / ("p1-" + "a" * 32)).mkdir()
+
+    def inspect(dialog):
+        table = dialog.findChild(QtWidgets.QTableWidget, "archive_sessions")
+        search = button(dialog, "查找")
+        assert table.rowCount() == 2
+        assert {table.item(i, 3).text() for i in range(2)} == {"无可校验快照"}
+        assert connect.call_count == 1
+        assert "mode=ro" in connect.call_args.args[0]
+
+        # A failed registry read must not reuse prior owners or skip matching.
+        with patch.object(sqlite3, "connect", side_effect=sqlite3.OperationalError):
+            search.click()
+        assert {table.item(i, 3).text() for i in range(2)} == {"归属待核对"}
+
+        mode = dialog.findChild(QtWidgets.QComboBox, "archive_mode_filter")
+        for key in ("quick", "rehearsal"):
+            mode.setCurrentIndex(mode.findData(key))
+            search.click()
+        assert connect.call_count == 1
+        mode.setCurrentIndex(mode.findData("formal"))
+        search.click()
+        assert connect.call_count == 2
+        assert {table.item(i, 3).text() for i in range(2)} == {"无可校验快照"}
+
+        # Missing and conflicting markers remain unverified after a refresh.
+        archive = batch.root / "formal"
+        prefix = registry.ARCHIVE_OWNER_PREFIX
+        (marker,) = (archive / "S001").glob(f"{prefix}*")
+        marker.unlink()
+        (archive / "S002" / (prefix + "f" * 32)).touch()
+        search.click()
+        assert {table.item(i, 3).text() for i in range(2)} == {"归属待核对"}
+
+    with (
+        patch.object(QtWidgets.QDialog, "exec", inspect),
+        patch.object(sqlite3, "connect", wraps=sqlite3.connect) as connect,
+        patch("stroop_efficacy.collection.check_writable") as probe,
+    ):
+        session_browser.browse_sessions(
+            batch.project.root,
+            "",
+            None,
+            batch=batch,
+            rehearsal_root=batch.project.root / "machine",
+            initial_mode="formal",
+        )
+        probe.assert_not_called()
 
 
 def verify_project_access(root, project, first, settings):
@@ -591,6 +647,7 @@ if __name__ == "__main__":
         verify_launch(first, code)
         verify_launch(second, code)
         verify_operator(settings, project, first, second, code)
+        verify_history_registry_reads(second)
         check_rejected(
             lambda: Project.create(project.root), CollectionError, "空文件夹"
         )
