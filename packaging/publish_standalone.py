@@ -17,6 +17,7 @@ from build_standalone import (
     sha256,
     studio_package_name,
 )
+from launch_studio import platform_key
 
 
 MANIFEST_NAME = "release-manifest.json"
@@ -60,14 +61,13 @@ def verified_files(directory, version, commit):
             if proof["sha256"] != digest:
                 raise RuntimeError(f"{package.name} 与构建自检的 SHA-256 不一致。")
             info = proof["build_info"]
-            machine = info["target_machine"].lower()
-            target = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(
-                machine, machine
-            )
-            if (info["target_platform"], target) != PLATFORM_TAGS[tag]:
-                raise RuntimeError(f"{package.name} 的目标平台与附件名不一致。")
         else:
             info = package_info(package)
+        target = platform_key(
+            info.get("target_platform"), info.get("target_machine", "")
+        )
+        if target != PLATFORM_TAGS[tag]:
+            raise RuntimeError(f"{package.name} 的目标平台与附件名不一致。")
         if info.get("source_commit") != commit or info.get("bundle_version") != version:
             raise RuntimeError(f"{package.name} 的源码提交或版本与本次发布不一致。")
         if info.get("package_kind", "standalone") != expected_kind:

@@ -168,13 +168,13 @@ def _check_registration_root(root):
 
 
 @contextmanager
-def _registry(scope, *, write=False):
+def _registry(scope, *, write=False, for_history=False):
     batch = scope if isinstance(scope, Batch) else None
     root = batch.project.root if batch else Path(scope)
     path = root / REGISTRY_DIRECTORY / REGISTRY_FILENAME
     try:
         if batch:
-            batch.verify()
+            batch.verify(writable=write or not for_history)
         staged_roots = batch.project.batches_dir.iterdir() if batch else (root,)
         staged_data = any(_has_staged_data(directory) for directory in staged_roots)
         try:
@@ -322,23 +322,38 @@ def _check_archive_owner(directory, marker):
     return False
 
 
+def _owner_tokens(db, batch_id, code):
+    if db is None:
+        return {}
+    query = "SELECT code, owner_key FROM enrollments WHERE batch_id = ?"
+    params = (batch_id,)
+    if code is not None:
+        query += " AND code = ?"
+        params += (code,)
+    return {
+        name: uuid5(NAMESPACE_OID, key).hex for name, key in db.execute(query, params)
+    }
+
+
+def history_owners(scope, code=""):
+    """Read only enrollment codes and ownership for this history query."""
+    try:
+        with _registry(scope, for_history=True) as db:
+            return _owner_tokens(db, _batch_id(scope), code.upper() or None)
+    except RegistrationError:
+        # An empty lookup must still be checked: no formal archive is verified.
+        return {}
+
+
 def require_registered_code(root, code, *, prepare_archive=False):
     """Verify the code and its archive before preview, or bind it before saving."""
     with _registry(root) as db:
-        row = (
-            db.execute(
-                "SELECT owner_key FROM enrollments WHERE batch_id = ? AND code = ?",
-                (_batch_id(root), code),
-            ).fetchone()
-            if db is not None
-            else None
-        )
-    if row is None:
+        token = _owner_tokens(db, _batch_id(root), code).get(code)
+    if token is None:
         raise RegistrationError(
             "此编号在本批次未登记。请核对编号，或使用「登记参与者」。"
         )
     directory = _archive_root(root) / COLLECTION_MODE / code
-    token = uuid5(NAMESPACE_OID, row[0]).hex
     marker = directory / f"{ARCHIVE_OWNER_PREFIX}{token}"
     bound = _check_archive_owner(directory, marker)
     if prepare_archive and not bound:

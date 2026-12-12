@@ -62,6 +62,8 @@ Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、
 
 ## 发布验收边界
 
+预实验候选版按[内部预实验验收单](pretest-release-checklist.md)区分软件回归、采集机放行，以及预实验后锁定正式版。
+
 启动自检不打开窗口，也不测量显示延迟或实体键盘时间戳。每个目标采集平台仍需：
 
 1. 在未预装 Python／PsychoPy Studio 的环境验证启动、中文界面、全屏、字体、PTB 键盘和中文输入法。

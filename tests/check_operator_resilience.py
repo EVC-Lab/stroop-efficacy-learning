@@ -7,12 +7,79 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtTest, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from stroop_efficacy.archive import ArchiveEntry  # noqa: E402
+from stroop_efficacy.formal_progress import FormalProgress, ParticipantProgress  # noqa: E402
 from stroop_efficacy.registration import RegistrationError  # noqa: E402
 from ui import common, operator, rehearsal, session_browser, session_result  # noqa: E402
+
+
+class FormalPreviewTests(unittest.TestCase):
+    """Exercise real plan gates without Qt widgets, an event loop or file I/O."""
+
+    @staticmethod
+    def preview(plans, *, selected=None, direction="自动"):
+        return operator.formal_preview(
+            ParticipantProgress(plans),
+            "S002",
+            direction,
+            selected=selected,
+            start_label="开始任务",
+        )
+
+    def test_new_participant_starts_at_first_practice(self):
+        preview = self.preview({})
+        self.assertEqual(
+            (preview.plan, preview.choices, preview.next_retest), (1, (), None)
+        )
+        self.assertIn("第 1 场 · 效能序列 B", preview.summary)
+        self.assertIn("在「练习」中选择「按键」", preview.summary)
+        self.assertTrue(preview.can_practice)
+        self.assertFalse(preview.can_start)
+
+    def test_multiple_plans_need_a_current_explicit_selection(self):
+        ready = FormalProgress()
+        ready.completed.update(["prac1", "prac2", "prac3"])
+        plans = {3: ready, 1: FormalProgress()}
+        for selected in (None, 2):
+            with self.subTest(selected=selected):
+                preview = self.preview(plans, selected=selected)
+                self.assertEqual(preview.choices, (1, 3))
+                self.assertIsNone(preview.plan)
+                self.assertIsNone(preview.progress)
+                self.assertIsNone(preview.next_retest)
+                self.assertFalse(preview.can_start or preview.can_practice)
+                self.assertIn("多个场次", preview.summary)
+        preview = self.preview(plans, selected=3)
+        self.assertIs(preview.progress, ready)
+        self.assertEqual((preview.plan, preview.choices), (3, (1, 3)))
+        self.assertTrue(preview.can_practice and preview.can_start)
+        self.assertIn("选择「开始任务」", preview.summary)
+
+    def test_only_matching_sequence_can_restart_confirmed_main(self):
+        progress = FormalProgress(attempted={"main"}, confirmed_sequences={"B"})
+        blocked = self.preview({2: progress}, direction="正向")
+        self.assertIn("请选择序列 B", blocked.summary)
+        self.assertFalse(blocked.can_start or blocked.can_practice)
+        allowed = self.preview({2: progress}, direction="反向")
+        self.assertTrue(allowed.can_start)
+        self.assertFalse(allowed.can_practice)
+        self.assertIn("核对并确认重跑", allowed.summary)
+
+    def test_retest_requires_every_plan_to_be_verified(self):
+        completed = FormalProgress()
+        completed.completed["main"] = 1
+        plans = {2: completed, 1: FormalProgress(unreadable_plan=True)}
+        blocked = self.preview(plans, selected=2)
+        self.assertEqual(blocked.plan, 1)
+        self.assertIn("无法校验", blocked.summary)
+        self.assertIsNone(blocked.next_retest)
+        self.assertFalse(blocked.can_start or blocked.can_practice)
+        preview = self.preview({2: completed})
+        self.assertEqual((preview.plan, preview.next_retest), (2, 3))
+        self.assertFalse(preview.can_start or preview.can_practice)
 
 
 class OperatorResilienceTests(unittest.TestCase):
@@ -420,6 +487,40 @@ class OperatorResilienceTests(unittest.TestCase):
         ):
             self.run_panel(interact, start_session=Mock(return_value=result))
 
+    def _assert_unreadable_result(self, archive_path):
+        result = SimpleNamespace(
+            status="completed",
+            path=archive_path,
+            detail="Synthetic run complete",
+            save_failed=False,
+        )
+
+        def interact(dialog):
+            dialog.findChild(QtWidgets.QToolButton, "development_toggle").click()
+            self.button(dialog, "启动快跑").click()
+            details = dialog.findChild(QtWidgets.QTextEdit, "session_result")
+            content = details.toPlainText()
+            self.assertIn(archive_path.name, content)
+            self.assertIn(str(archive_path), content)
+            self.assertIn("暂无法核验", content)
+            self.assertIn("在「查找场次」重试", content)
+            self.assertIn("Synthetic run complete", content)
+            self.assertNotIn("完整区段数", content)
+
+        with patch.object(operator, "confirm_action", return_value=True):
+            self.run_panel(interact, start_session=Mock(return_value=result))
+
+    def test_unreadable_result_keeps_path_when_lookup_raises(self):
+        with patch.object(operator, "describe_session", side_effect=PermissionError):
+            self._assert_unreadable_result(self.root / "saved-session")
+
+    def test_unreadable_result_keeps_path_when_no_snapshot_can_be_verified(self):
+        # This directory can be enumerated, but has neither a current snapshot
+        # nor a recovery ZIP. The real lookup returns "unreadable", not an OSError.
+        archive_path = self.root / ("a" * 32)
+        archive_path.mkdir()
+        self._assert_unreadable_result(archive_path)
+
     def test_open_folder_reports_failure_and_accepts_success(self):
         with (
             patch.object(common.QtGui.QDesktopServices, "openUrl", return_value=False),
@@ -455,6 +556,93 @@ class OperatorResilienceTests(unittest.TestCase):
             patch.object(session_browser.QtWidgets.QMessageBox, "warning") as warning,
         ):
             session_browser.browse_sessions(self.root, "", None)
+        if errors:
+            raise errors[0]
+        self.assertIn("cannot read", warning.call_args.args[2])
+
+    def test_browser_filters_before_read_and_clears_stale_results_after_failure(self):
+        old = ArchiveEntry(
+            code="S001",
+            mode="formal",
+            session_id="p1-" + "a" * 32,
+            status="completed",
+            completed=288,
+            started_at="",
+            finished_at="",
+            path=self.root / "old",
+            snapshot="current",
+            version="",
+        )
+        fresh = ArchiveEntry(
+            code="QA-NEW",
+            mode="quick",
+            session_id="b" * 32,
+            status="completed",
+            completed=12,
+            started_at="",
+            finished_at="",
+            path=self.root / "fresh",
+            snapshot="current",
+            version="",
+        )
+        errors = []
+
+        def interact():
+            dialog = self.app.activeModalWidget()
+            try:
+                table = dialog.findChild(QtWidgets.QTableWidget, "archive_sessions")
+                code = dialog.findChild(QtWidgets.QLineEdit, "archive_code")
+                mode = dialog.findChild(QtWidgets.QComboBox, "archive_mode_filter")
+                folder = self.button(dialog, "打开场次目录")
+                search = self.button(dialog, "查找")
+                self.assertEqual(table.item(0, 0).text(), "S001")
+                self.assertTrue(folder.isEnabled())
+                mode.setCurrentIndex(mode.findData("quick"))
+                code.setText("QA-NEW")
+                QtTest.QTest.keyClick(code, QtCore.Qt.Key.Key_Return)
+                self.assertEqual(read.call_count, 2)
+                self.assertEqual(table.rowCount(), 0)
+                self.assertFalse(folder.isEnabled())
+                self.assertTrue(
+                    any(
+                        "查询失败" in label.text()
+                        for label in dialog.findChildren(QtWidgets.QLabel)
+                    )
+                )
+                folder.clicked.emit(False)
+                open_folder.assert_not_called()
+                search.click()
+                self.assertEqual(table.item(0, 0).text(), "QA-NEW")
+                self.assertTrue(folder.isEnabled())
+                folder.click()
+                self.assertEqual(open_folder.call_args.args[0], fresh.path)
+                self.assertEqual(
+                    read.call_args_list[0].kwargs["mode_roots"], {"formal": self.root}
+                )
+                self.assertEqual(
+                    read.call_args_list[1].kwargs["mode_roots"], {"quick": self.root}
+                )
+                self.assertEqual(
+                    read.call_args_list[2].kwargs["mode_roots"], {"quick": self.root}
+                )
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                dialog.accept()
+
+        QtCore.QTimer.singleShot(0, interact)
+        with (
+            patch.object(
+                session_browser,
+                "list_sessions",
+                side_effect=[[old], OSError("cannot read"), [fresh]],
+            ) as read,
+            patch.object(session_browser, "open_folder") as open_folder,
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+        ):
+            session_browser.browse_sessions(
+                self.root, "S001", None, initial_mode="formal"
+            )
         if errors:
             raise errors[0]
         self.assertIn("cannot read", warning.call_args.args[2])

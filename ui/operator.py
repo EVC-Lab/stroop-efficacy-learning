@@ -1,5 +1,6 @@
 """常驻实验员登记与场次结果界面。"""
 
+from dataclasses import dataclass
 from math import ceil
 from pathlib import Path
 from tempfile import gettempdir
@@ -21,6 +22,8 @@ from stroop_efficacy.archive import (
 from stroop_efficacy.formal_progress import (
     PRACTICE_BUTTON_LABELS,
     STAGE_LABELS,
+    FormalProgress,
+    ParticipantProgress,
     participant_progress,
 )
 from stroop_efficacy.collection import CollectionError
@@ -150,6 +153,51 @@ def choose_practice(parent, progress):
     layout.addWidget(back)
     choices.exec()
     return selection
+
+
+@dataclass(frozen=True)
+class FormalPreview:
+    """登记页的一次预览，不代替启动时的进度复核。"""
+
+    summary: str
+    choices: tuple[int, ...] = ()
+    plan: int | None = None
+    next_retest: int | None = None
+    progress: FormalProgress | None = None
+    can_practice: bool = False
+    can_start: bool = False
+
+
+def formal_preview(
+    participant: ParticipantProgress, code, direction, *, selected, start_label
+) -> FormalPreview:
+    """从已读取的进度计算下一步；多个待处理场次不能默认选中任何一场。"""
+    candidates = tuple(participant.plan_candidates())
+    if len(candidates) == 1:
+        plan = candidates[0]
+        choices = ()
+    elif selected in candidates:
+        plan = selected
+        choices = candidates
+    else:
+        return FormalPreview(
+            "有多个场次待处理。请核对后选择要继续的场次。", choices=candidates
+        )
+
+    progress = participant.for_plan(plan)
+    sequence = "B" if performance_first(code, direction) else "A"
+    return FormalPreview(
+        summary=(
+            f"第 {plan} 场 · 效能序列 {sequence}\n"
+            f"{progress.summary(sequence=sequence, start_label=start_label)}"
+        ),
+        choices=choices,
+        plan=plan,
+        next_retest=participant.next_retest_plan(),
+        progress=progress,
+        can_practice=not progress.blocked_reason("prac1"),
+        can_start=not progress.blocked_reason("main", sequence=sequence),
+    )
 
 
 def run_operator_panel(root, *, start_session, check_devices, version, collection=None):
@@ -356,23 +404,32 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         if last_path is None:
             lines.append("本场没有可校验的存档。")
         else:
-            entry = describe_session(
-                last_path, code, mode, include_summary=mode in STAGED_MODES
-            )
-            lines += [
-                f"会话编号  {entry.session_id}",
-                f"保存状态  {SNAPSHOT_STATUS[entry.snapshot]}",
-            ]
-            if stage not in PRACTICE_STAGES:
-                lines.append(f"完整区段数  {entry.completed}")
-            lines += performance_lines(
-                entry,
-                stage,
-                completed=result.status == "completed" and not result.save_failed,
-            )
+            try:
+                entry = describe_session(
+                    last_path, code, mode, include_summary=mode in STAGED_MODES
+                )
+            except OSError:
+                entry = None
+            if entry is None or entry.snapshot == "unreadable":
+                lines += [
+                    f"会话编号  {last_path.name}",
+                    "保存状态  暂无法核验。请检查保存位置后在「查找场次」重试。",
+                ]
+            else:
+                lines += [
+                    f"会话编号  {entry.session_id}",
+                    f"保存状态  {SNAPSHOT_STATUS[entry.snapshot]}",
+                ]
+                if stage not in PRACTICE_STAGES:
+                    lines.append(f"完整区段数  {entry.completed}")
+                lines += performance_lines(
+                    entry,
+                    stage,
+                    completed=result.status == "completed" and not result.save_failed,
+                )
             lines.append(f"保存位置  {last_path}")
             if result.save_failed:
-                lines.append("结束时的保存失败。上方状态仅反映当前可读取的记录。")
+                lines.append("结束时的保存失败。请在「查找场次」核对可读取的记录。")
         if result.detail:
             lines.append(result.detail)
         result_text.setPlainText("\n".join(lines))
@@ -441,74 +498,59 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         code_field.setText(code)
         update_preview()
 
+    def read_preview():
+        if collection is not None and batch is None:
+            return FormalPreview("在「采集设置」中选择项目和批次后，即可登记参与者。")
+        if selected_code is None:
+            return FormalPreview("点击「登记参与者」，选择已有参与者或登记新人。")
+        try:
+            require_registered_code(batch or root, selected_code)
+            participant = participant_progress(
+                formal_root, selected_code, mode="formal"
+            )
+        except (CollectionError, RegistrationError) as exc:
+            return FormalPreview(str(exc))
+        except OSError:
+            return FormalPreview(f"无法读取{MODES['formal']}进度。请检查保存位置。")
+        return formal_preview(
+            participant,
+            selected_code,
+            direction_field.currentData(),
+            selected=plan_choice.currentData()
+            if selected_code == displayed_code
+            else None,
+            start_label=start.text(),
+        )
+
     def update_preview():
         nonlocal displayed_code, displayed_plan, next_retest
-        code = selected_code
-        view_profile.setEnabled(code is not None)
-        mode = "formal"
-        selected = plan_choice.currentData() if code == displayed_code else None
-        displayed_code, displayed_plan, next_retest = code, None, None
-        choices = []
-        progress = None
-        sequence = None
-        if collection is not None and batch is None:
-            summary = "在「采集设置」中选择项目和批次后，即可登记参与者。"
-        elif code is None:
-            summary = "点击「登记参与者」，选择已有参与者或登记新人。"
-        else:
-            try:
-                require_registered_code(batch or root, code)
-                participant = participant_progress(formal_root, code, mode=mode)
-            except (CollectionError, RegistrationError) as exc:
-                summary = str(exc)
-            except OSError:
-                summary = f"无法读取{MODES[mode]}进度。请检查保存位置。"
-            else:
-                candidates = participant.plan_candidates()
-                next_retest = participant.next_retest_plan()
-                if len(candidates) == 1:
-                    displayed_plan = candidates[0]
-                else:
-                    choices = candidates
-                    if selected in candidates:
-                        displayed_plan = selected
-                    summary = "有多个场次待处理。请核对后选择要继续的场次。"
-                if displayed_plan is not None:
-                    progress = participant.for_plan(displayed_plan)
-                    direction = direction_field.currentData()
-                    sequence = "B" if performance_first(code, direction) else "A"
-                    summary = (
-                        f"第 {displayed_plan} 场 · 效能序列 {sequence}\n"
-                        f"{progress.summary(sequence=sequence, start_label=start.text())}"
-                    )
-
+        preview = read_preview()
+        displayed_code = selected_code
+        displayed_plan = preview.plan
+        next_retest = preview.next_retest
+        view_profile.setEnabled(selected_code is not None)
         with QtCore.QSignalBlocker(plan_choice):
             plan_choice.clear()
-            if choices:
+            if preview.choices:
                 plan_choice.addItem("请选择要继续的场次", None)
-                for number in choices:
+                for number in preview.choices:
                     plan_choice.addItem(f"第 {number} 场", number)
                 if displayed_plan is not None:
                     plan_choice.setCurrentIndex(plan_choice.findData(displayed_plan))
-        plan_choice.setVisible(bool(choices))
+        plan_choice.setVisible(bool(preview.choices))
         retest.setVisible(next_retest is not None)
-        lines = summary.splitlines()
+        lines = preview.summary.splitlines()
         for index, label in enumerate(progress_lines):
             label.setVisible(index < len(lines))
             if index < len(lines):
                 label.setText(lines[index])
-        practice.setEnabled(
-            progress is not None and not progress.blocked_reason("prac1")
-        )
-        start.setEnabled(
-            progress is not None
-            and not progress.blocked_reason("main", sequence=sequence)
-        )
+        practice.setEnabled(preview.can_practice)
+        start.setEnabled(preview.can_start)
         # Apply row visibility before the disclosure uses the dialog's size hint.
         progress_layout.activate()
         progress_widget.updateGeometry()
         dialog.fit_content()
-        return progress
+        return preview.progress
 
     def selected_info():
         if selected_code is None:  # pragma: no cover

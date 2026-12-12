@@ -223,9 +223,41 @@ class ResilienceTests(unittest.TestCase):
             registration._require_private(link)
         self.assertIsNone(registration.get_registration(self.root, 1))
         self.assertIsNone(registration.get_registration_by_code(self.root, "S001"))
+        self.assertEqual(registration.history_owners(self.root), {})
         empty = self.root / "formal" / "S001"
         empty.mkdir(parents=True)
         self.assertFalse(registration._check_archive_owner(empty, empty / "marker"))
+
+    def test_history_owners_are_batch_scoped_and_do_not_authorize_startup(self):
+        project = collection.Project.create(self.root)
+        first = collection.Batch.create(project)
+        second = collection.Batch.create(project)
+        identity = registration.Identity("合成甲", "其他", "2000-01-02")
+        other = registration.Identity("合成乙", "其他", "2000-01-03")
+        registration.register_participant(first, identity, reviewed=())
+        registration.register_participant(second, other, reviewed=())
+        matches = registration.find_registrations(second, identity)
+        registration.register_participant(
+            second, identity, reviewed=matches, selected=matches[0]
+        )
+        expected = {
+            code: registration.require_registered_code(second, code)
+            for code in ("S001", "S002")
+        }
+        self.assertNotEqual(
+            registration.history_owners(first)["S001"], expected["S001"]
+        )
+        with patch.object(
+            collection, "check_writable", side_effect=collection.CollectionError
+        ):
+            self.assertEqual(registration.history_owners(second), expected)
+            self.assertEqual(
+                registration.history_owners(second, "s001"), {"S001": expected["S001"]}
+            )
+            with self.assertRaises(registration.RegistrationError):
+                registration.require_registered_code(second, "S001")
+        self.assertEqual(registration.history_owners(replace(second, number=99)), {})
+        self.assertFalse((second.root / "formal").exists())
 
     def test_first_registration_rejects_symlinked_archive_root_entry(self):
         target = self.root.parent / f"{self.root.name}-archive-target"
@@ -260,6 +292,23 @@ class ResilienceTests(unittest.TestCase):
             path.stat = lambda: SimpleNamespace(st_uid=42, st_mode=0o644)
             with self.assertRaisesRegex(registration.RegistrationError, "当前采集账户"):
                 registration._require_private(path)
+
+    def test_archive_can_report_unreadable_after_participant_directory_disappears(self):
+        directory = self.root / "formal" / "S001" / ("p1-" + "a" * 32)
+
+        def missing_during_iteration():
+            raise FileNotFoundError
+            yield  # iterdir may scan lazily, depending on the Python version
+
+        for listing in (FileNotFoundError, missing_during_iteration):
+            with (
+                self.subTest(listing=listing.__name__),
+                patch.object(Path, "iterdir", side_effect=listing),
+            ):
+                entry = archive.describe_session(directory, "S001", "formal")
+                self.assertEqual(entry.snapshot, "unreadable")
+                self.assertEqual(entry.path, directory)
+                self.assertIsNone(entry.summary)
 
     def test_archive_rejects_bad_owner_and_mismatched_metadata(self):
         directory = self.root / "formal" / "S001" / ("p1-" + "a" * 32)
@@ -414,6 +463,66 @@ class ResilienceTests(unittest.TestCase):
         self.assertAlmostEqual(stats.median_correct_rt_ms, 300.0)
         self.assertEqual((result.points, result.settled_intervals), (30.0, 2))
         self.assertEqual(set(result.trials), {"main"})
+
+    def test_participant_archive_scans_owner_once_per_query_and_rechecks(self):
+        subject = self.root / "formal" / "S001"
+        subject.mkdir(parents=True)
+        owner = "a" * 32
+        marker = subject / (archive.ARCHIVE_OWNER_PREFIX + owner)
+        marker.touch()
+        paths = [subject / f"p1-{index:032x}" for index in range(3)]
+        for path in paths:
+            path.mkdir()
+            session_data.write_snapshot(
+                path,
+                [(name, []) for name in session_data.TABLE_FIELDS],
+                {
+                    "会话编号": path.name,
+                    "被试编号": "S001",
+                    "运行模式": "formal",
+                    archive.SESSION_OWNER_FIELD: archive.session_owner_tag(
+                        owner, path.name
+                    ),
+                    "计划采集场次": 1,
+                    "采集阶段": "prac1",
+                    "会话状态": "completed",
+                    "第三轮练习完成": False,
+                    "正式任务已确认": False,
+                },
+            )
+
+        scans = []
+        read_directory = Path.iterdir
+
+        def count_scan(path):
+            if path == subject:
+                scans.append(path)
+            return read_directory(path)
+
+        with patch.object(Path, "iterdir", new=count_scan):
+            entries = archive.list_sessions(
+                self.root, "s001", registered_owner_for=lambda _: owner
+            )
+            self.assertEqual(len(entries), 3)
+            self.assertTrue(all(entry.snapshot == "current" for entry in entries))
+            self.assertEqual(scans, [subject])
+            progress = formal_progress.formal_progress(self.root, "S001", 1)
+            self.assertEqual(progress.completed["prac1"], 3)
+            self.assertEqual(scans, [subject, subject])
+
+            # Refresh must recheck ownership, not carry a token across scans.
+            (subject / (archive.ARCHIVE_OWNER_PREFIX + "b" * 32)).touch()
+            entries = archive.list_sessions(
+                self.root, "s001", registered_owner_for=lambda _: owner
+            )
+            self.assertEqual(len(entries), 3)
+            self.assertTrue(
+                all(entry.snapshot == "owner_unverified" for entry in entries)
+            )
+            progress = formal_progress.formal_progress(self.root, "S001", 1)
+            self.assertTrue(progress.unreadable_plan)
+            self.assertEqual(progress.completed["prac1"], 0)
+            self.assertEqual(scans, [subject] * 4)
 
     def test_archive_orders_timezone_aware_session_timestamps(self):
         subject = self.root / "quick" / "S001"
@@ -637,7 +746,7 @@ class ResilienceTests(unittest.TestCase):
         directory = self.root / "formal" / "S001"
         directory.mkdir(parents=True)
         for index in range(3):
-            (directory / f"session-{index}").mkdir()
+            (directory / f"p1-{index:032x}").mkdir()
         common = {
             "planned_session": 1,
             "snapshot": "current",
@@ -660,14 +769,7 @@ class ResilienceTests(unittest.TestCase):
                 }
             ),
         ]
-        with (
-            patch.object(formal_progress, "is_session_directory", return_value=True),
-            patch.object(
-                formal_progress,
-                "describe_session",
-                side_effect=records,
-            ),
-        ):
+        with patch.object(formal_progress, "describe_session", side_effect=records):
             progress = formal_progress.formal_progress(self.root, "S001", 1)
         self.assertIn("main", progress.attempted)
         self.assertEqual(progress.confirmed_sequences, {"A"})

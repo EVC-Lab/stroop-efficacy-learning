@@ -9,8 +9,8 @@ from .archive import (
     FORMAL_RUN_STAGES,
     PRACTICE_STAGES,
     describe_session,
-    is_session_directory,
     participant_code,
+    scan_participant_directory,
 )
 from .file_lock import FileLockBusy, lock_file
 
@@ -173,10 +173,11 @@ def participant_progress(root, code, *, mode="formal"):
     directory = Path(root) / mode / normalized
     if not directory.exists():
         return participant
-    for path in directory.iterdir():
-        if not is_session_directory(path, mode):
-            continue
-        entry = describe_session(path, normalized, mode)
+    paths, directory_owner = scan_participant_directory(directory, mode)
+    for path in paths:
+        entry = describe_session(
+            path, normalized, mode, directory_owner=directory_owner
+        )
         progress = participant.plans.setdefault(entry.planned_session, FormalProgress())
         if entry.snapshot == "unreadable":
             progress.unreadable_plan = True

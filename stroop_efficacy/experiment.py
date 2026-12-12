@@ -1,7 +1,6 @@
 """色词 Stroop 的被试界面、作答、计分和区段流程。"""
 
 import random
-import statistics
 from contextlib import ExitStack
 from datetime import datetime
 from math import isfinite
@@ -15,11 +14,9 @@ from .archive import (
     MODES,
     PENDING_FORMAL_PREFIX,
     PRACTICE_STAGES,
-    SESSION_OWNER_FIELD,
     STAGED_MODES,
     describe_session,
     new_session_id,
-    session_owner_tag,
     participant_code,
     performance_first,
 )
@@ -31,13 +28,11 @@ from .design import (
 )
 from .instructions import PROBE_PAGES, load_instructions
 from .session_data import (
-    EXPORT_VERSION,
     code_version,
-    parameter_hash,
-    stimulus_counts,
     trial_response_fields,
     write_snapshot,
 )
+from .session_export import prepare_snapshot
 from .timing import TimedInput, open_timed_keyboard, resolve_frame_timing
 from .window_input import disable_window_ime
 
@@ -334,120 +329,23 @@ class StroopEfficacyExp:
     def save(self, verbose=False):
         if self.outdir is None and self.formal_run is None:
             self.outdir = self._make_outdir()
-        trials = self.rows_trials
-        orphan_trials = []
-        if self.session_status == "error":
-            saved_intervals = {
-                (row["阶段"], row["区段"]) for row in self.rows_intervals
-            }
-            trials = []
-            for row in self.rows_trials:
-                key = row["阶段"], row["区段"]
-                if (
-                    row["阶段"] in {"main", "prac3", "calibration"}
-                    and key not in saved_intervals
-                ):
-                    orphan_trials.append(row)
-                else:
-                    trials.append(row)
-        main_rows = [r for r in self.rows_intervals if r["阶段"] == "main"]
-        scored_rows = [r for r in main_rows if r["区段得分"] != ""]
-        scores = [r["区段得分"] for r in scored_rows]
-        main_trials = [r for r in self.rows_trials if r["阶段"] == "main"]
-        inks = tuple(self.settings["KEYS"])
-        words = tuple(self.settings["WORD"].values())
-        package_kind = (
-            self.build_info.get("package_kind", "standalone")
-            if self.build_info
-            else "source"
-        )
-        meta = dict(
-            会话编号=self.session_id,
-            导出版本=EXPORT_VERSION,
-            RT单位="s",
-            参数SHA256=parameter_hash(self.settings),
-            被试编号=self.subj,
-            运行模式=self.mode,
-            会话状态=self.session_status,
-            会话开始时间=self.started_at,
-            会话结束时间=self.finished_at,
-            序列分配方式=self.assignment,
-            漂移方向=self.group,
-            区段数=len(scored_rows),
-            中断区段数=sum(bool(r["中断阶段"]) for r in main_rows),
-            完整区段数=sum(r["区段状态"] == "completed" for r in main_rows),
-            总分=round(
-                sum(scores) if self.session_status == "error" else self.total_score, 1
-            ),
-            平均每区段得分=(round(statistics.mean(scores), 2) if scores else ""),
-            平均每区段试次数=(
-                round(statistics.mean([r["试次数"] for r in scored_rows]), 2)
-                if scored_rows
-                else ""
-            ),
-            滚动池平均正确数每秒=(round(self.yoke.mean(), 4) if self.yoke.buf else ""),
-            正式调度=self.main_schedule.metadata(),
-            每对一次得分=self.settings["POINT_PER_CORRECT"],
-            窗口长度选项=list(self.settings["WINDOW_CHOICES"]),
-            正式刺激呈现计数=stimulus_counts(main_trials, inks, words),
-            正式刺激作答计数=stimulus_counts(
-                (r for r in main_trials if r["反应键"]), inks, words
-            ),
-            版本=(
-                f"stroop-efficacy-{package_kind}-{self.build_info['bundle_version']}"
-                if self.build_info
-                else "stroop-efficacy-dev"
-            ),
-            运行形态=package_kind,
-            独立版构建信息=(self.build_info or ""),
-            代码版本=self.code_commit,
-            脚本SHA256=self.script_hash,
-            模块SHA256=self.module_hashes,
-            运行参数=self.settings,
-            定时键盘后端=self.timed_input.keyboard.getBackend(),
-            实测刷新率Hz=self.refresh_hz,
-            出题估计帧长s=self.frame_period,
-        )
-        if self.formal_run is not None:
-            if self.formal_run.batch_id is not None:
-                meta["批次ID"] = self.formal_run.batch_id
-            meta[SESSION_OWNER_FIELD] = session_owner_tag(
-                self.formal_run.archive_owner, self.session_id
-            )
-            stage = self.formal_run.stage
-            third_completed = stage == "main" or (
-                stage == "prac3"
-                and sum(
-                    row["阶段"] == "prac3" and row["区段状态"] == "completed"
-                    for row in self.rows_intervals
-                )
-                == len(self.settings["PRAC_WINDOWS"])
-                and sum(row["阶段"] == "prac3" for row in self.rows_probes)
-                == len(practice_probes(self.settings))
-            )
-            meta.update(
-                计划采集场次=self.formal_run.plan,
-                采集阶段=stage,
-                第三轮练习完成=third_completed,
-                正式任务已确认=self.main_confirmed,
-            )
-        if package_kind == "studio":
+        keyboard_backend = self.timed_input.keyboard.getBackend()
+        studio_environment = None
+        if self.build_info and self.build_info.get("package_kind") == "studio":
             import platform
 
             import psychopy
             import psychtoolbox
 
-            meta["运行环境"] = {
+            studio_environment = {
                 "python": platform.python_version(),
                 "psychopy": psychopy.__version__,
                 "psychtoolbox": getattr(psychtoolbox, "__version__", "unknown"),
             }
-        if orphan_trials:
-            meta["异常未关联试次"] = orphan_trials
-        tables = (
-            ("intervals.csv", self.rows_intervals),
-            ("trials.csv", trials),
-            ("probes.csv", self.rows_probes),
+        tables, meta = prepare_snapshot(
+            self,
+            keyboard_backend=keyboard_backend,
+            studio_environment=studio_environment,
         )
         if self.outdir is None:
             # Publish a formal attempt only after its first snapshot has been written.

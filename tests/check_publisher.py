@@ -33,7 +33,12 @@ class PublisherTests(unittest.TestCase):
         self.studio = self.directory / publisher.studio_package_name(
             self.version, self.platform
         )
-        self.info = {"bundle_version": self.version, "source_commit": self.commit}
+        self.info = {
+            "bundle_version": self.version,
+            "source_commit": self.commit,
+            "target_platform": "win32",
+            "target_machine": "AMD64",
+        }
         with zipfile.ZipFile(self.bundle, "w") as archive:
             archive.writestr(
                 f"{publisher.APP_NAME}/build-info.json", json.dumps(self.info)
@@ -47,12 +52,7 @@ class PublisherTests(unittest.TestCase):
         self.proof = self.studio.with_name(self.studio.name + ".build.json")
         self.proof_info = {
             "sha256": hashlib.sha256(self.studio.read_bytes()).hexdigest(),
-            "build_info": {
-                **self.info,
-                "package_kind": "studio",
-                "target_platform": "win32",
-                "target_machine": "AMD64",
-            },
+            "build_info": {**self.info, "package_kind": "studio"},
         }
         self.proof.write_text(json.dumps(self.proof_info), encoding="utf-8")
 
@@ -86,6 +86,17 @@ class PublisherTests(unittest.TestCase):
                 self.proof.write_text(json.dumps(proof), encoding="utf-8")
                 with self.assertRaisesRegex(RuntimeError, message):
                     self.verify()
+
+    def test_bundle_target_must_match_even_when_checksum_is_valid(self):
+        for mismatch in ({"target_platform": "linux"}, {"target_machine": "arm64"}):
+            with (
+                self.subTest(mismatch=mismatch),
+                patch.object(
+                    publisher, "package_info", return_value={**self.info, **mismatch}
+                ),
+                self.assertRaisesRegex(RuntimeError, "目标平台"),
+            ):
+                self.verify()
 
     def test_release_target_rejects_draft_and_changed_tag(self):
         for release in (

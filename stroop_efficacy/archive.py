@@ -39,6 +39,7 @@ SNAPSHOT_STATUS = {
 }
 # None indicates that a registry lookup was attempted but found no verifiable owner.
 _UNCHECKED_OWNER = object()
+_UNSCANNED_DIRECTORY = object()
 PENDING_FORMAL_PREFIX = ".pending-formal-"
 ARCHIVE_OWNER_PREFIX = ".registration-owner-"
 SESSION_OWNER_FIELD = "场次归属校验"
@@ -92,6 +93,24 @@ def archive_owner(entries):
         ):
             return token
     raise ValueError("参与者目录的归属标记无法校验。")
+
+
+def _verified_directory_owner(entries):
+    """Use the current scan; a missing or ambiguous owner cannot validate a save."""
+    try:
+        return archive_owner(entries)
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def scan_participant_directory(directory, mode):
+    """Find sessions and their shared owner in one scan, never across refreshes."""
+    children = list(directory.iterdir())
+    paths = [path for path in children if is_session_directory(path, mode)]
+    owner = (
+        _verified_directory_owner(children) if paths and mode in STAGED_MODES else None
+    )
+    return paths, owner
 
 
 def session_owner_tag(owner, session_id):
@@ -220,15 +239,23 @@ def _third_practice_interval_count(meta, interval_data, probe_data):
 
 
 def describe_session(
-    directory, code, mode, *, include_summary=False, registered_owner=_UNCHECKED_OWNER
+    directory,
+    code,
+    mode,
+    *,
+    include_summary=False,
+    registered_owner=_UNCHECKED_OWNER,
+    directory_owner=_UNSCANNED_DIRECTORY,
 ):
     directory_plan = _encoded_plan(directory.name) if mode in STAGED_MODES else None
     owner = owner_tag = None
     if directory_plan is not None:
-        try:
-            owner = archive_owner(directory.parent.iterdir())
-        except (FileNotFoundError, ValueError):
-            owner = None
+        owner = directory_owner
+        if owner is _UNSCANNED_DIRECTORY:
+            try:
+                owner = _verified_directory_owner(directory.parent.iterdir())
+            except FileNotFoundError:
+                owner = None
         if owner is not None:
             owner_tag = session_owner_tag(owner, directory.name)
 
@@ -322,11 +349,7 @@ def list_sessions(
             if subject.is_dir() and (
                 not code or subject.name.casefold() == code.casefold()
             ):
-                paths = [
-                    path
-                    for path in subject.iterdir()
-                    if is_session_directory(path, mode)
-                ]
+                paths, directory_owner = scan_participant_directory(subject, mode)
                 if not paths:
                     continue
                 registered_owner = (
@@ -336,7 +359,11 @@ def list_sessions(
                 )
                 entries.extend(
                     describe_session(
-                        path, subject.name, mode, registered_owner=registered_owner
+                        path,
+                        subject.name,
+                        mode,
+                        registered_owner=registered_owner,
+                        directory_owner=directory_owner,
                     )
                     for path in paths
                 )
