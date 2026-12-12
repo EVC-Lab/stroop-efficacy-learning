@@ -11,6 +11,7 @@ from fractions import Fraction
 from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -1512,10 +1513,13 @@ class StudioDialogTests(unittest.TestCase):
                 if isinstance(dialog, QtWidgets.QDialog):
                     dialog.reject()
 
+        timeout_ms = 10_000
         watchdog = QtCore.QTimer()
         watchdog.setSingleShot(True)
+        watchdog.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         watchdog.timeout.connect(timeout)
-        watchdog.start(10000)
+        deadline = monotonic() + timeout_ms / 1000
+        watchdog.start(timeout_ms)
         with (
             patch.object(operator_ui, "open_folder", self.open_folder),
             patch.object(
@@ -1528,6 +1532,21 @@ class StudioDialogTests(unittest.TestCase):
                 watchdog.stop()
                 if errors:
                     raise errors[0]
+        # Synchronous UI work can return after the deadline without dispatching the timer.
+        if monotonic() >= deadline:
+            raise TimeoutError(f"{self.id()}: exceeded {timeout_ms} ms")
+
+    def test_watchdog_deadline(self):
+        for elapsed, should_timeout in ((9.999, False), (10.0, True)):
+            with (
+                self.subTest(elapsed=elapsed),
+                patch(f"{__name__}.monotonic", side_effect=[0.0, elapsed]),
+            ):
+                if should_timeout:
+                    with self.assertRaisesRegex(TimeoutError, "exceeded 10000 ms"):
+                        self.run_panel(lambda panel: None)
+                else:
+                    self.run_panel(lambda panel: None)
 
     def start_stage(self, info, mode, *, stage, plan, retry, new_plan):
         status = "interrupted" if stage == "main" else "completed"
