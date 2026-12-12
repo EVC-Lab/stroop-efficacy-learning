@@ -317,7 +317,7 @@ class ResilienceTests(unittest.TestCase):
             (directory.parent / (archive.ARCHIVE_OWNER_PREFIX + token)).touch()
 
         def read_snapshot(_directory, *, matches_snapshot):
-            self.assertFalse(matches_snapshot({"会话编号": "different"}, {}))
+            self.assertFalse(matches_snapshot({"session_id": "different"}, {}))
             return None, False
 
         with patch.object(archive, "read_verified_snapshot", side_effect=read_snapshot):
@@ -327,7 +327,7 @@ class ResilienceTests(unittest.TestCase):
         with patch.object(
             archive,
             "read_verified_snapshot",
-            return_value=(({"会话状态": "invalid"}, {}), False),
+            return_value=(({"session_status": "invalid"}, {}), False),
         ):
             entry = archive.describe_session(directory, "S001", "formal")
         self.assertEqual(entry.status, "unverified")
@@ -477,17 +477,17 @@ class ResilienceTests(unittest.TestCase):
                 path,
                 [(name, []) for name in session_data.TABLE_FIELDS],
                 {
-                    "会话编号": path.name,
-                    "被试编号": "S001",
-                    "运行模式": "formal",
+                    "session_id": path.name,
+                    "participant_code": "S001",
+                    "run_mode": "formal",
                     archive.SESSION_OWNER_FIELD: archive.session_owner_tag(
                         owner, path.name
                     ),
-                    "计划采集场次": 1,
-                    "采集阶段": "prac1",
-                    "会话状态": "completed",
-                    "第三轮练习完成": False,
-                    "正式任务已确认": False,
+                    "plan_index": 1,
+                    "stage": "prac1",
+                    "session_status": "completed",
+                    "third_practice_completed": False,
+                    "main_confirmed": False,
                 },
             )
 
@@ -559,11 +559,11 @@ class ResilienceTests(unittest.TestCase):
 
     def test_third_practice_rejects_invalid_interval_records(self):
         meta = {
-            "运行参数": {
-                "PRAC_WINDOWS": [2.0, 2.0],
-                "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]],
+            "settings": {
+                "prac_windows": [2.0, 2.0],
+                "prac_probes": [[1, "efficacy"], [2, "reward"]],
             },
-            "第三轮练习完成": False,
+            "third_practice_completed": False,
         }
         header = "phase,interval_index,interval_status\n"
         valid = (header + "prac3,1,completed\nprac3,2,interrupted\n").encode("utf-8")
@@ -586,12 +586,12 @@ class ResilienceTests(unittest.TestCase):
                 )
         for settings in (
             None,
-            {"PRAC_WINDOWS": [], "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]]},
+            {"prac_windows": [], "prac_probes": [[1, "efficacy"], [2, "reward"]]},
         ):
             with self.subTest(settings=settings):
                 self.assertIsNone(
                     archive._third_practice_interval_count(
-                        {"运行参数": settings}, valid, no_probes
+                        {"settings": settings}, valid, no_probes
                     )
                 )
 
@@ -632,11 +632,11 @@ class ResilienceTests(unittest.TestCase):
 
     def test_third_practice_requires_planned_probes(self):
         meta = {
-            "运行参数": {
-                "PRAC_WINDOWS": [2.0, 2.0],
-                "PRAC_PROBES": [[1, "efficacy"], [2, "reward"]],
+            "settings": {
+                "prac_windows": [2.0, 2.0],
+                "prac_probes": [[1, "efficacy"], [2, "reward"]],
             },
-            "第三轮练习完成": True,
+            "third_practice_completed": True,
         }
         intervals = "phase,interval_index,interval_status\nprac3,1,completed\nprac3,2,completed\n".encode()
         probe_header = "phase,interval_index,after_interval_index,probe_type\n"
@@ -676,7 +676,7 @@ class ResilienceTests(unittest.TestCase):
             ),
             2,
         )
-        partial = {**meta, "第三轮练习完成": False}
+        partial = {**meta, "third_practice_completed": False}
         self.assertEqual(
             archive._third_practice_interval_count(
                 partial,
@@ -700,7 +700,7 @@ class ResilienceTests(unittest.TestCase):
         )
         self.assertIsNone(
             archive._third_practice_interval_count(
-                {**meta, "第三轮练习完成": False},
+                {**meta, "third_practice_completed": False},
                 intervals,
                 complete.encode("utf-8"),
             )
@@ -708,7 +708,7 @@ class ResilienceTests(unittest.TestCase):
         # 滑块计划为 null 时，即使区段都完成也无法通过校验。
         self.assertIsNone(
             archive._third_practice_interval_count(
-                {**meta, "运行参数": {"PRAC_WINDOWS": [2.0, 2.0], "PRAC_PROBES": None}},
+                {**meta, "settings": {"prac_windows": [2.0, 2.0], "prac_probes": None}},
                 intervals,
                 probe_header.encode("utf-8"),
             )

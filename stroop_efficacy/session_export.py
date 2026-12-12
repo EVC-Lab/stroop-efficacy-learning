@@ -1,14 +1,14 @@
-"""仅由会话记录和实测环境组装导出内容，不读设备或文件。"""
+"""Assemble export data without reading devices or files."""
 
 from statistics import mean
 
 from .archive import SESSION_OWNER_FIELD, session_owner_tag
 from .design import practice_probes
-from .session_data import EXPORT_VERSION, parameter_hash, stimulus_counts
+from .session_data import export_orphan_trial, parameter_hash, stimulus_counts
 
 
 def _partition_trials(trials, intervals, status):
-    """异常时，已呈现但区段未写完的试次只保留在元数据中。"""
+    """Keep presented trials without a saved interval in error metadata."""
     if status != "error":
         return trials, []
     saved = {(row["阶段"], row["区段"]) for row in intervals}
@@ -29,14 +29,14 @@ def _score_summary(intervals, status, total_score):
     main = [row for row in intervals if row["阶段"] == "main"]
     scored = [row for row in main if row["区段得分"] != ""]
     scores = [row["区段得分"] for row in scored]
-    # 异常可能发生在加分之后、追加区段记录之前，只能按已记录的积分重算。
+    # An exception may occur after scoring but before the interval is recorded.
     return dict(
-        区段数=len(scored),
-        中断区段数=sum(bool(row["中断阶段"]) for row in main),
-        完整区段数=sum(row["区段状态"] == "completed" for row in main),
-        总分=round(sum(scores) if status == "error" else total_score, 1),
-        平均每区段得分=round(mean(scores), 2) if scores else "",
-        平均每区段试次数=round(mean(row["试次数"] for row in scored), 2)
+        scored_interval_count=len(scored),
+        interrupted_interval_count=sum(bool(row["中断阶段"]) for row in main),
+        completed_interval_count=sum(row["区段状态"] == "completed" for row in main),
+        total_points=round(sum(scores) if status == "error" else total_score, 1),
+        mean_points_per_scored_interval=round(mean(scores), 2) if scores else "",
+        mean_trials_per_scored_interval=round(mean(row["试次数"] for row in scored), 2)
         if scored
         else "",
     )
@@ -48,7 +48,7 @@ def _formal_metadata(session):
         return {}
     fields = {}
     if run.batch_id is not None:
-        fields["批次ID"] = run.batch_id
+        fields["batch_id"] = run.batch_id
     fields[SESSION_OWNER_FIELD] = session_owner_tag(
         run.archive_owner, session.session_id
     )
@@ -63,16 +63,29 @@ def _formal_metadata(session):
         == len(practice_probes(session.settings))
     )
     fields.update(
-        计划采集场次=run.plan,
-        采集阶段=run.stage,
-        第三轮练习完成=third_completed,
-        正式任务已确认=session.main_confirmed,
+        plan_index=run.plan,
+        stage=run.stage,
+        third_practice_completed=third_completed,
+        main_confirmed=session.main_confirmed,
     )
     return fields
 
 
+def _module_digests(hashes):
+    return [dict(path=path, sha256=digest) for path, digest in sorted(hashes.items())]
+
+
+def _build_metadata(build):
+    if not build:
+        return ""
+    info = dict(build)
+    if "module_sha256" in info:
+        info["module_sha256"] = _module_digests(info["module_sha256"])
+    return info
+
+
 def prepare_snapshot(session, *, keyboard_backend, studio_environment=None):
-    """只读会话数据；返回供同步写入的三张表和元数据，表内行沿用原记录。"""
+    """Prepare three export tables and move orphan trials into metadata."""
     trials, orphans = _partition_trials(
         session.rows_trials, session.rows_intervals, session.session_status
     )
@@ -81,54 +94,58 @@ def prepare_snapshot(session, *, keyboard_backend, studio_environment=None):
         ("trials.csv", trials),
         ("probes.csv", session.rows_probes),
     )
-    # 孤立试次也已实际呈现，刺激计数必须按完整记录而非过滤后的 CSV 计算。
+    # Count all presented stimuli, including trials kept only in metadata.
     main_trials = [row for row in session.rows_trials if row["阶段"] == "main"]
     settings = session.settings
     inks = tuple(settings["KEYS"])
-    words = tuple(settings["WORD"].values())
+    words = settings["WORD"]
+    exported_settings = {key.lower(): value for key, value in settings.items()}
     build = session.build_info
     package_kind = build.get("package_kind", "standalone") if build else "source"
     meta = dict(
-        会话编号=session.session_id,
-        导出版本=EXPORT_VERSION,
-        RT单位="s",
-        参数SHA256=parameter_hash(settings),
-        被试编号=session.subj,
-        运行模式=session.mode,
-        会话状态=session.session_status,
-        会话开始时间=session.started_at,
-        会话结束时间=session.finished_at,
-        序列分配方式=session.assignment,
-        漂移方向=session.group,
+        session_id=session.session_id,
+        rt_unit="s",
+        settings_sha256=parameter_hash(exported_settings),
+        participant_code=session.subj,
+        run_mode=session.mode,
+        session_status=session.session_status,
+        started_at=session.started_at,
+        finished_at=session.finished_at,
+        sequence_assignment=session.assignment,
+        sequence_group=session.main_schedule.sequence,
         **_score_summary(
             session.rows_intervals, session.session_status, session.total_score
         ),
-        滚动池平均正确数每秒=round(session.yoke.mean(), 4) if session.yoke.buf else "",
-        正式调度=session.main_schedule.metadata(),
-        每对一次得分=settings["POINT_PER_CORRECT"],
-        窗口长度选项=list(settings["WINDOW_CHOICES"]),
-        正式刺激呈现计数=stimulus_counts(main_trials, inks, words),
-        正式刺激作答计数=stimulus_counts(
+        yoke_mean_correct_per_s=round(session.yoke.mean(), 4)
+        if session.yoke.buf
+        else "",
+        main_schedule=session.main_schedule.metadata(),
+        points_per_correct=settings["POINT_PER_CORRECT"],
+        response_window_options_s=list(settings["WINDOW_CHOICES"]),
+        main_stimulus_presented_counts=stimulus_counts(main_trials, inks, words),
+        main_stimulus_responded_counts=stimulus_counts(
             (row for row in main_trials if row["反应键"]), inks, words
         ),
-        版本=(
+        app_version=(
             f"stroop-efficacy-{package_kind}-{build['bundle_version']}"
             if build
             else "stroop-efficacy-dev"
         ),
-        运行形态=package_kind,
-        独立版构建信息=build or "",
-        代码版本=session.code_commit,
-        脚本SHA256=session.script_hash,
-        模块SHA256=session.module_hashes,
-        运行参数=settings,
-        定时键盘后端=keyboard_backend,
-        实测刷新率Hz=session.refresh_hz,
-        出题估计帧长s=session.frame_period,
+        package_kind=package_kind,
+        build_info=_build_metadata(build),
+        code_commit=session.code_commit,
+        entrypoint_sha256=session.script_hash,
+        module_sha256=_module_digests(session.module_hashes),
+        settings=exported_settings,
+        keyboard_backend=keyboard_backend,
+        refresh_hz=session.refresh_hz,
+        frame_period_s=session.frame_period,
         **_formal_metadata(session),
     )
     if studio_environment is not None:
-        meta["运行环境"] = studio_environment
+        meta["runtime_environment"] = studio_environment
     if orphans:
-        meta["异常未关联试次"] = orphans
+        meta["orphan_trials"] = [
+            export_orphan_trial(row, session.main_schedule.sequence) for row in orphans
+        ]
     return tables, meta

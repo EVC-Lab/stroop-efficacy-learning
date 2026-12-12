@@ -431,12 +431,12 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
         assert main_events == list(schedule.probes.items())
         main_rows = [row for row in exp.rows_intervals if row["阶段"] == "main"]
         assert len(main_rows) == 288
-        assert meta["区段数"] == 288
-        assert meta["正式调度"]["来源序列"] == schedule.sequence
-        assert meta["正式调度"]["窗长s"] == list(schedule.windows)
-        assert meta["正式调度"]["计分来源"] == list(schedule.sources)
-        assert meta["正式调度"]["探测题"] == [
-            {"区段": i + 1, "类型": k} for i, k in main_events
+        assert meta["scored_interval_count"] == 288
+        assert meta["main_schedule"]["sequence"] == schedule.sequence
+        assert meta["main_schedule"]["response_windows_s"] == list(schedule.windows)
+        assert meta["main_schedule"]["scheduled_sources"] == list(schedule.sources)
+        assert meta["main_schedule"]["probes"] == [
+            {"after_interval_index": i + 1, "probe_type": k} for i, k in main_events
         ]
         history = deque((rate(row) for row in calibration), maxlen=10)
         score_rng = random.Random(f"{info['被试编号']}-{group}:score")
@@ -456,7 +456,7 @@ def check_formal_scoring(exp, color_keys, info, schedule, group):
             cumulative += expected_score
             assert row["区段得分"] == expected_score and row["累计得分"] == cumulative
         assert list(exp.yoke.buf) == list(history)
-        assert meta["总分"] == cumulative
+        assert meta["total_points"] == cumulative
         early_scores.append(
             [row["区段得分"] for row in main_rows[:initial_random_count]]
         )
@@ -666,15 +666,15 @@ def check_interval_interruptions(exp):
                 saved["fixation_onset_s"]
             )
             assert row["反馈中断"] == int(stage == "反馈中")
-            assert meta["实测刷新率Hz"] == exp.refresh_hz
-            assert meta["出题估计帧长s"] == exp.frame_period
-            assert meta["总分"] == float(saved["cumulative_points"])
-            assert meta["总分"] == sum(
+            assert meta["refresh_hz"] == exp.refresh_hz
+            assert meta["frame_period_s"] == exp.frame_period
+            assert meta["total_points"] == float(saved["cumulative_points"])
+            assert meta["total_points"] == sum(
                 float(r["interval_points"])
                 for r in intervals
                 if r["phase"] == "main" and r["interval_points"] != ""
             )
-            assert meta["中断区段数"] == sum(
+            assert meta["interrupted_interval_count"] == sum(
                 bool(r["interruption_stage"]) for r in intervals if r["phase"] == "main"
             )
             if stage == "注视中":

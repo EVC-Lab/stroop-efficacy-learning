@@ -7,6 +7,7 @@ import json
 import math
 import os
 import random
+import re
 from collections import Counter, defaultdict
 from contextlib import ExitStack
 from copy import deepcopy
@@ -33,20 +34,55 @@ from stroop_efficacy.formal_progress import FormalRun
 from stroop_efficacy.session_export import prepare_snapshot
 
 
+def verify_metadata_dictionary(meta):
+    """Every serialized JSON leaf has an English key and a documented path."""
+    dictionary = (ENTRYPOINT.parent / "docs/behavior-data-dictionary.md").read_text(
+        encoding="utf-8"
+    )
+    section = dictionary.split("## `meta.json` 数据字典 / Metadata dictionary", 1)[1]
+    documented = tuple(
+        re.escape(path).replace(r"\*", r"[^.]+")
+        for path in re.findall(r"^\| `([^`]+)` \|", section, re.MULTILINE)
+    )
+
+    def visit(value, path=""):
+        if isinstance(value, dict):
+            for key, entry in value.items():
+                assert re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", key), key
+                visit(entry, f"{path}.{key}" if path else key)
+        elif isinstance(value, (list, tuple)) and any(
+            isinstance(item, dict) for item in value
+        ):
+            for item in value:
+                visit(item, f"{path}[]")
+        elif (
+            isinstance(value, (list, tuple))
+            and not value
+            and any(item.startswith(re.escape(f"{path}[].")) for item in documented)
+        ):
+            return
+        else:
+            assert any(re.fullmatch(item, path) for item in documented), path
+
+    visit(meta)
+
+
 def read_snapshot(directory):
     path = Path(directory)
     meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
-    assert set(meta["数据表"]) == {"trials.csv", "intervals.csv", "probes.csv"}
+    verify_metadata_dictionary(meta)
+    assert set(meta["tables"]) == {"trials", "intervals", "probes"}
     tables = {}
-    for name, spec in meta["数据表"].items():
+    for stem, spec in meta["tables"].items():
+        name = f"{stem}.csv"
         raw = (path / name).read_bytes()
-        assert hashlib.sha256(raw).hexdigest() == spec["SHA256"]
+        assert hashlib.sha256(raw).hexdigest() == spec["sha256"]
         assert raw.startswith(codecs.BOM_UTF8)
         reader = csv.DictReader(StringIO(raw.decode("utf-8-sig"), newline=""))
         assert reader.fieldnames == list(session_data.TABLE_FIELDS[name])
         rows = list(reader)
-        assert len(rows) == spec["行数"]
-        assert all(row["session_id"] == meta["会话编号"] for row in rows)
+        assert len(rows) == spec["row_count"]
+        assert all(row["session_id"] == meta["session_id"] for row in rows)
         tables[name] = rows
     return meta, tables
 
@@ -85,7 +121,7 @@ def check_joins(meta, tables, expected_starts=None):
         )
         assert statuses["responded"] == int(interval["response_count"])
         assert statuses["timeout"] == int(interval["timeout_count"])
-    starts = random.Random(f"{meta['会话编号']}:probe-start")
+    starts = random.Random(f"{meta['session_id']}:probe-start")
     for i, probe in enumerate(tables["probes.csv"], start=1):
         interval = intervals[interval_key(probe)]
         assert (
@@ -101,7 +137,7 @@ def check_joins(meta, tables, expected_starts=None):
         )
         assert int(probe["slider_start"]) == expected
         assert 0 <= float(probe["rating"]) <= 100
-    assert meta["参数SHA256"] == session_data.parameter_hash(meta["运行参数"])
+    assert meta["settings_sha256"] == session_data.parameter_hash(meta["settings"])
 
 
 def virtual_display(clock):
@@ -141,7 +177,10 @@ def verify_error_snapshot():
         main_schedule=make_main_schedule(False, random.Random(1), settings),
         yoke=YokeWindow(),
         total_score=30,
-        build_info={"bundle_version": "1.2.3"},
+        build_info={
+            "bundle_version": "1.2.3",
+            "module_sha256": {"stroop_efficacy/experiment.py": "test-digest"},
+        },
         code_commit="commit",
         script_hash="hash",
         module_hashes={},
@@ -183,17 +222,41 @@ def verify_error_snapshot():
         "trials.csv",
         "probes.csv",
     )
+    verify_metadata_dictionary(meta)
+    assert meta["build_info"]["module_sha256"] == [
+        {"path": "stroop_efficacy/experiment.py", "sha256": "test-digest"}
+    ]
     assert dict(tables)["trials.csv"] == before["rows_trials"][:4]
-    assert meta["异常未关联试次"] == before["rows_trials"][4:]
-    assert meta["区段数"] == 2 and meta["总分"] == 10 and meta["平均每区段得分"] == 5
-    assert meta["正式刺激呈现计数"]["red"]["绿"] == 4
-    assert meta["正式刺激作答计数"]["red"]["绿"] == 3
-    assert meta["版本"] == "stroop-efficacy-standalone-1.2.3" and "运行环境" not in meta
+    assert (
+        meta["orphan_trials"]
+        == [
+            dict(
+                phase="main",
+                interval_index=3,
+                ink_color="red",
+                word="绿",
+                response_key="d",
+            )
+        ]
+        * 2
+    )
+    assert (
+        meta["scored_interval_count"] == 2
+        and meta["total_points"] == 10
+        and meta["mean_points_per_scored_interval"] == 5
+    )
+    assert meta["main_stimulus_presented_counts"]["red"]["green"] == 4
+    assert meta["main_stimulus_responded_counts"]["red"]["green"] == 3
+    assert (
+        meta["app_version"] == "stroop-efficacy-standalone-1.2.3"
+        and "runtime_environment" not in meta
+    )
     for key in (
         "rows_intervals",
         "rows_trials",
         "rows_probes",
         "settings",
+        "build_info",
         "total_score",
     ):
         assert getattr(session, key) == before[key]
@@ -253,27 +316,27 @@ def verify_export(tmpdir):
         assert not any(empty.values())
         assert (
             exp.outdir != rerun.outdir
-            and first_meta["会话编号"] != rerun_meta["会话编号"]
+            and first_meta["session_id"] != rerun_meta["session_id"]
         )
-        assert first_meta["导出版本"] == 6 and first_meta["RT单位"] == "s"
+        assert first_meta["export_version"] == 7 and first_meta["rt_unit"] == "s"
 
         trials_file = Path(exp.outdir) / "trials.csv"
         trials_data = trials_file.read_bytes()
         wrong_header = trials_data.replace(b"participant_code", b"participant_id", 1)
         bad_meta = json.loads((trials_file.parent / "meta.json").read_bytes())
-        bad_meta["数据表"]["trials.csv"]["SHA256"] = hashlib.sha256(
+        bad_meta["tables"]["trials"]["sha256"] = hashlib.sha256(
             wrong_header
         ).hexdigest()
         files = {
             name: (trials_file.parent / name).read_bytes()
-            for name in bad_meta["数据表"]
+            for name in session_data.TABLE_FIELDS
         }
         files["trials.csv"] = wrong_header
         files["meta.json"] = json.dumps(bad_meta).encode("utf-8")
         assert session_data.checked_snapshot(files.__getitem__) is None
-        assert first_meta["批次ID"] == batch_id
+        assert first_meta["batch_id"] == batch_id
         assert "批次用途" not in first_meta and "person_id" not in first_meta
-        assert first_meta["会话开始时间"] == rerun_meta["会话开始时间"]
+        assert first_meta["started_at"] == rerun_meta["started_at"]
         assert first_meta[SESSION_OWNER_FIELD] != rerun_meta[SESSION_OWNER_FIELD]
         assert SYNTHETIC_ARCHIVE_OWNER not in first_meta[SESSION_OWNER_FIELD]
         assert "姓名" not in first_meta and "合成" not in str(exp.outdir)
@@ -281,17 +344,20 @@ def verify_export(tmpdir):
             exp.outdir.parent == rerun.outdir.parent == root / "formal" / "QA-EXPORT-01"
         )
         assert (
-            first_meta["脚本SHA256"]
+            first_meta["entrypoint_sha256"]
             == hashlib.sha256(ENTRYPOINT.read_bytes()).hexdigest()
         )
+        module_digests = {
+            item["path"]: item["sha256"] for item in first_meta["module_sha256"]
+        }
         for filename in ("stroop_efficacy/experiment.py", "ui/operator.py"):
             assert (
-                first_meta["模块SHA256"][filename]
+                module_digests[filename]
                 == hashlib.sha256(
                     (ENTRYPOINT.parent / filename).read_bytes()
                 ).hexdigest()
             )
-        assert first_meta["正式调度"]["版本"]
+        assert first_meta["main_schedule"]["version"]
 
         present = exp._present_target
 
@@ -377,7 +443,7 @@ def verify_export(tmpdir):
         interval_bytes = (Path(exp.outdir) / "intervals.csv").read_bytes()
         assert (
             hashlib.sha256(interval_bytes).hexdigest()
-            != first_meta["数据表"]["intervals.csv"]["SHA256"]
+            != first_meta["tables"]["intervals"]["sha256"]
         )
         assert session_data.read_session_snapshot(Path(exp.outdir)) == (
             first_meta,
@@ -389,7 +455,7 @@ def verify_export(tmpdir):
         manifest = Path(exp.outdir) / "meta.json"
         valid_manifest = manifest.read_bytes()
         wrong_rows = json.loads(valid_manifest)
-        wrong_rows["数据表"]["trials.csv"]["行数"] += 1
+        wrong_rows["tables"]["trials"]["row_count"] += 1
         manifest.write_text(json.dumps(wrong_rows), encoding="utf-8")
         assert session_data.read_session_snapshot(Path(exp.outdir)) == (
             first_meta,
@@ -411,8 +477,10 @@ def verify_export(tmpdir):
         meta, tables = read_snapshot(exp.outdir)
         check_joins(meta, tables)
         assert (
-            meta["会话编号"] == first_meta["会话编号"]
-            and meta["完整区段数"] == meta["中断区段数"] == 1
+            meta["session_id"] == first_meta["session_id"]
+            and meta["completed_interval_count"]
+            == meta["interrupted_interval_count"]
+            == 1
         )
         assert [row["interval_status"] for row in tables["intervals.csv"]] == [
             "completed",
@@ -548,9 +616,9 @@ def verify_third_practice(tmpdir, *, interrupt_at=None):
         ]
         meta, tables = read_snapshot(exp.outdir)
         check_joins(meta, tables, expected_starts=forced_starts)
-        assert meta["采集阶段"] == "prac3"
-        assert meta["会话状态"] == ("completed" if completed else "interrupted")
-        assert meta["第三轮练习完成"] is completed
+        assert meta["stage"] == "prac3"
+        assert meta["session_status"] == ("completed" if completed else "interrupted")
+        assert meta["third_practice_completed"] is completed
         assert (
             tuple(float(row["response_window_s"]) for row in tables["intervals.csv"])
             == expected_windows[:expected_intervals]
@@ -582,7 +650,7 @@ def verify_third_practice(tmpdir, *, interrupt_at=None):
 def verify_snapshot_retries(directory):
     directory.mkdir()
     tables = [(name, []) for name in session_data.TABLE_FIELDS]
-    session_data.write_snapshot(directory, tables, {"会话状态": "running"})
+    session_data.write_snapshot(directory, tables, {"session_status": "running"})
     replace = os.replace
     errors = {session_data.RECOVERY_FILE: 5, "trials.csv": 32, "meta.json": 33}
 
@@ -597,14 +665,34 @@ def verify_snapshot_retries(directory):
         patch.object(session_data.os, "replace", side_effect=replace_busy),
         patch.object(session_data, "sleep") as wait,
     ):
-        session_data.write_snapshot(directory, tables, {"会话状态": "completed"})
+        session_data.write_snapshot(directory, tables, {"session_status": "completed"})
         assert not errors and wait.call_count == 3
 
     current, recovered = session_data.read_session_snapshot(directory)
-    assert not recovered and current["会话状态"] == "completed"
+    assert not recovered and current["session_status"] == "completed"
     with ZipFile(directory / session_data.RECOVERY_FILE) as backup:
         previous, _ = session_data.checked_snapshot(backup.read)
-    assert previous["会话状态"] == "running"
+    assert previous["session_status"] == "running"
+
+    manifest = directory / "meta.json"
+    backup_file = directory / session_data.RECOVERY_FILE
+    original = manifest.read_bytes()
+    for invalid in (
+        {**current, "export_version": 6},
+        [],
+        None,
+        {**current, "export_version": 7.0},
+    ):
+        manifest.write_text(json.dumps(invalid), encoding="utf-8")
+        assert session_data.read_session_snapshot(directory) == (previous, True)
+    with ZipFile(backup_file) as backup:
+        files = {name: backup.read(name) for name in backup.namelist()}
+    files["meta.json"] = json.dumps({**previous, "export_version": 6}).encode()
+    with ZipFile(backup_file, "w") as backup:
+        for name, contents in files.items():
+            backup.writestr(name, contents)
+    assert session_data.read_session_snapshot(directory) == (None, False)
+    manifest.write_bytes(original)
 
     for winerror, attempts in ((5, 6), (None, 1)):
         failure = PermissionError("QA persistent failure")
@@ -615,7 +703,9 @@ def verify_snapshot_retries(directory):
             patch.object(session_data, "sleep") as wait,
         ):
             try:
-                session_data.write_snapshot(directory, tables, {"会话状态": "error"})
+                session_data.write_snapshot(
+                    directory, tables, {"session_status": "error"}
+                )
             except PermissionError as exc:
                 assert exc is failure
             else:

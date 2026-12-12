@@ -277,12 +277,15 @@ def verify_archive(root):
         (entry,) = archive.list_sessions(root, code)
         meta, recovered = read_session_snapshot(entry.path)
         assert not recovered and entry.status == "error" and entry.completed == 0
-        assert meta["数据表"]["trials.csv"]["行数"] == 0
-        assert meta["数据表"]["intervals.csv"]["行数"] == 0
-        (unlinked,) = meta["异常未关联试次"]
-        assert unlinked["阶段"] == phase and unlinked["区段"] == 1
-        assert unlinked["反应键"] == "d" and unlinked["会话编号"] == entry.session_id
-        for key in ("正式刺激呈现计数", "正式刺激作答计数"):
+        assert meta["tables"]["trials"]["row_count"] == 0
+        assert meta["tables"]["intervals"]["row_count"] == 0
+        (unlinked,) = meta["orphan_trials"]
+        assert unlinked["phase"] == phase and unlinked["interval_index"] == 1
+        assert (
+            unlinked["response_key"] == "d"
+            and unlinked["session_id"] == entry.session_id
+        )
+        for key in ("main_stimulus_presented_counts", "main_stimulus_responded_counts"):
             assert sum(sum(words.values()) for words in meta[key].values()) == int(
                 phase == "main"
             )
@@ -298,10 +301,10 @@ def verify_archive(root):
         assert entry.path == root / entry.mode / CODE / entry.session_id
         assert entry.started_at and entry.finished_at
         meta, recovered = read_session_snapshot(entry.path)
-        assert not recovered and meta["会话编号"] == entry.session_id
-        assert meta["序列分配方式"] == "auto"
-        assert meta["正式调度"]["来源序列"] == "B"
-        assert meta["运行参数"]["DEBUG_FAST"] == (entry.mode == "quick")
+        assert not recovered and meta["session_id"] == entry.session_id
+        assert meta["sequence_assignment"] == "auto"
+        assert meta["main_schedule"]["sequence"] == "B"
+        assert meta["settings"]["debug_fast"] == (entry.mode == "quick")
         assert not {"姓名", "性别", "年龄"} & meta.keys()
         assert (entry.path / "error.log").exists() == (entry.mode == "formal")
 
@@ -316,10 +319,10 @@ def verify_archive(root):
             entry,
             [(name, []) for name in TABLE_FIELDS],
             dict(
-                会话编号=session_id,
-                被试编号=other,
-                运行模式="quick",
-                会话开始时间=start,
+                session_id=session_id,
+                participant_code=other,
+                run_mode="quick",
+                started_at=start,
             ),
         )
     assert [
@@ -405,27 +408,30 @@ def verify_formal_protocol(root, keyboard):
         raise OSError("QA interrupted publication before confirmation metadata")
 
     def snapshot(outdir, tables, meta):
-        if meta["采集阶段"] == "prac3":
+        if meta["stage"] == "prac3":
             intervals = dict(tables)["intervals.csv"]
-            if meta["会话状态"] == "running":
+            if meta["session_status"] == "running":
                 assert len(intervals) < len(CFG["PRAC_WINDOWS"])
             if (
                 interrupt_at == "third_completion_save"
-                and meta["会话状态"] == "completed"
+                and meta["session_status"] == "completed"
             ):
                 raise OSError("QA third-practice completion save failure")
         if interrupt_at == "first_save":
             raise OSError("QA first save failure")
-        if interrupt_at == "save" and meta["会话状态"] == "completed":
+        if interrupt_at == "save" and meta["session_status"] == "completed":
             raise OSError("QA completion save failure")
-        if interrupt_at == "confirmation_metadata" and meta["正式任务已确认"]:
+        if interrupt_at == "confirmation_metadata" and meta["main_confirmed"]:
             with patch.object(
                 session_data, "_replace_snapshot_file", fail_confirmation_metadata
             ):
                 original_save(outdir, tables, meta)
         else:
             original_save(outdir, tables, meta)
-        if interrupt_at == "published_completion" and meta["会话状态"] == "completed":
+        if (
+            interrupt_at == "published_completion"
+            and meta["session_status"] == "completed"
+        ):
             raise KeyboardInterrupt("QA interruption after publishing completion")
 
     def save(exp, verbose=False):
@@ -575,8 +581,8 @@ def verify_formal_protocol(root, keyboard):
             assert entry.snapshot == "current" and entry.completed == 1
             assert entry.verified_status == "interrupted" and not entry.third_completed
             meta, recovered = read_session_snapshot(partial.path)
-            assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 2
-            assert not meta["第三轮练习完成"] and not meta["正式任务已确认"]
+            assert not recovered and meta["tables"]["intervals"]["row_count"] == 2
+            assert not meta["third_practice_completed"] and not meta["main_confirmed"]
             with (partial.path / "intervals.csv").open(
                 encoding="utf-8-sig", newline=""
             ) as stream:
@@ -590,7 +596,7 @@ def verify_formal_protocol(root, keyboard):
         partial_meta = partial.path / "meta.json"
         saved_partial_meta = partial_meta.read_bytes()
         partial_meta.write_text(
-            json.dumps({**meta, "第三轮练习完成": True}), encoding="utf-8"
+            json.dumps({**meta, "third_practice_completed": True}), encoding="utf-8"
         )
         try:
             entry = archive.describe_session(partial.path, code, "formal")
@@ -620,9 +626,9 @@ def verify_formal_protocol(root, keyboard):
         after_probes = start("prac3")
         assert after_probes.status == "interrupted"
         meta, recovered = read_session_snapshot(after_probes.path)
-        assert not recovered and not meta["第三轮练习完成"]
-        assert meta["数据表"]["intervals.csv"]["行数"] == 5
-        assert meta["数据表"]["probes.csv"]["行数"] == 2
+        assert not recovered and not meta["third_practice_completed"]
+        assert meta["tables"]["intervals"]["row_count"] == 5
+        assert meta["tables"]["probes"]["row_count"] == 2
         assert progress().has_unfinished_attempt("prac3")
         assert "请先完成「连续作答」。" in start("main").detail
 
@@ -630,9 +636,9 @@ def verify_formal_protocol(root, keyboard):
         third = start("prac3")
         assert third.status == "completed"
         meta, recovered = read_session_snapshot(third.path)
-        assert not recovered and meta["采集阶段"] == "prac3"
-        assert meta["数据表"]["intervals.csv"]["行数"] == len(CFG["PRAC_WINDOWS"])
-        assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
+        assert not recovered and meta["stage"] == "prac3"
+        assert meta["tables"]["intervals"]["row_count"] == len(CFG["PRAC_WINDOWS"])
+        assert meta["third_practice_completed"] and not meta["main_confirmed"]
         listed_third = next(
             entry
             for entry in archive.list_sessions(root, code)
@@ -672,29 +678,34 @@ def verify_formal_protocol(root, keyboard):
             third_meta.write_bytes(saved_third_meta)
 
         repeat_meta, recovered = read_session_snapshot(repeated.path)
-        assert not recovered and repeat_meta["采集阶段"] == "prac3"
-        assert repeat_meta["数据表"]["intervals.csv"]["行数"] == len(
+        assert not recovered and repeat_meta["stage"] == "prac3"
+        assert repeat_meta["tables"]["intervals"]["row_count"] == len(
             CFG["PRAC_WINDOWS"]
         )
-        assert repeat_meta["第三轮练习完成"]
+        assert repeat_meta["third_practice_completed"]
 
         interrupt_at = "calibration"
         partial_calibration = start("main", direction="正向")
         assert partial_calibration.status == "interrupted"
         meta, recovered = read_session_snapshot(partial_calibration.path)
-        assert not recovered and not meta["正式任务已确认"] and meta["总分"] == 0
-        assert meta["完整区段数"] == 0 and meta["数据表"]["intervals.csv"]["行数"] == 3
+        assert (
+            not recovered and not meta["main_confirmed"] and meta["total_points"] == 0
+        )
+        assert (
+            meta["completed_interval_count"] == 0
+            and meta["tables"]["intervals"]["row_count"] == 3
+        )
         assert not progress().has_unfinished_attempt("main") and formal_starts == 0
 
         interrupt_at = "confirmation"
         before_main = start("main", direction="正向")
         assert before_main.status == "interrupted" and before_main.path != third.path
         meta, recovered = read_session_snapshot(before_main.path)
-        assert not recovered and meta["采集阶段"] == "main"
-        assert meta["数据表"]["intervals.csv"]["行数"] == 10
-        assert meta["数据表"]["trials.csv"]["行数"] > 0
-        assert meta["完整区段数"] == 0 and meta["总分"] == 0
-        assert meta["第三轮练习完成"] and not meta["正式任务已确认"]
+        assert not recovered and meta["stage"] == "main"
+        assert meta["tables"]["intervals"]["row_count"] == 10
+        assert meta["tables"]["trials"]["row_count"] > 0
+        assert meta["completed_interval_count"] == 0 and meta["total_points"] == 0
+        assert meta["third_practice_completed"] and not meta["main_confirmed"]
         assert not progress().has_unfinished_attempt("main") and formal_starts == 0
         assert practice_three_screens == 6
 
@@ -704,9 +715,9 @@ def verify_formal_protocol(root, keyboard):
         assert "before confirmation metadata" in unpublished_confirmation.detail
         assert not unpublished_confirmation.save_failed
         meta, recovered = read_session_snapshot(unpublished_confirmation.path)
-        assert not recovered and meta["会话状态"] == "error"
-        assert not meta["正式任务已确认"] and meta["完整区段数"] == 0
-        assert meta["数据表"]["intervals.csv"]["行数"] == 10
+        assert not recovered and meta["session_status"] == "error"
+        assert not meta["main_confirmed"] and meta["completed_interval_count"] == 0
+        assert meta["tables"]["intervals"]["row_count"] == 10
         assert not progress().archive_problem()
         assert not progress().has_unfinished_attempt("main") and formal_starts == 0
 
@@ -715,7 +726,7 @@ def verify_formal_protocol(root, keyboard):
         assert failed_confirmation.status == "error"
         assert "after publishing confirmation" in failed_confirmation.detail
         meta, recovered = read_session_snapshot(failed_confirmation.path)
-        assert not recovered and meta["正式任务已确认"] and formal_starts == 0
+        assert not recovered and meta["main_confirmed"] and formal_starts == 0
         assert progress().has_unfinished_attempt("main")
         assert progress().confirmed_sequences == {"B"}
 
@@ -778,9 +789,9 @@ def verify_formal_protocol(root, keyboard):
         assert recovered_third.status == "error"
         assert "third-practice completion save failure" in recovered_third.detail
         meta, recovered = read_session_snapshot(recovered_third.path)
-        assert not recovered and meta["会话状态"] == "error"
-        assert meta["数据表"]["intervals.csv"]["行数"] == len(CFG["PRAC_WINDOWS"])
-        assert meta["第三轮练习完成"]
+        assert not recovered and meta["session_status"] == "error"
+        assert meta["tables"]["intervals"]["row_count"] == len(CFG["PRAC_WINDOWS"])
+        assert meta["third_practice_completed"]
         assert progress(2).completed["prac3"] == 1
         assert not progress(2).blocked_reason("main")
         interrupt_at = "bad_final_snapshot"
@@ -808,19 +819,19 @@ def verify_formal_protocol(root, keyboard):
     )
     assert len({entry.session_id for entry in entries}) == len(entries)
     meta, recovered = read_session_snapshot(final.path)
-    assert not recovered and meta["正式任务已确认"] and meta["第三轮练习完成"]
+    assert not recovered and meta["main_confirmed"] and meta["third_practice_completed"]
     assert "预实验" not in meta
-    assert meta["完整区段数"] == 288
-    assert meta["数据表"]["intervals.csv"]["行数"] == 298
-    assert meta["正式调度"]["来源序列"] == "B"
-    assert len(meta["正式调度"]["探测题"]) == 72
+    assert meta["completed_interval_count"] == 288
+    assert meta["tables"]["intervals"]["row_count"] == 298
+    assert meta["main_schedule"]["sequence"] == "B"
+    assert len(meta["main_schedule"]["probes"]) == 72
     assert not ({"姓名", "性别", "出生日期"} & meta.keys())
     for file in final.path.glob("*.csv"):
         text = file.read_text(encoding="utf-8-sig")
         assert "QA-Staged" not in text and "2001-02-03" not in text
     meta, recovered = read_session_snapshot(after_confirm.path)
-    assert not recovered and meta["数据表"]["intervals.csv"]["行数"] == 10
-    assert meta["完整区段数"] == 0
+    assert not recovered and meta["tables"]["intervals"]["row_count"] == 10
+    assert meta["completed_interval_count"] == 0
 
     print(
         "Formal stage gates, archive reload, retries, and separate 288-interval runs passed."
@@ -894,10 +905,10 @@ def verify_rehearsal_protocol(root, keyboard):
         partial = start("main", direction="反向")
         assert partial.status == "interrupted"
         partial_meta, recovered = read_session_snapshot(partial.path)
-        assert not recovered and partial_meta["正式任务已确认"]
-        assert partial_meta["正式调度"]["来源序列"] == "A"
-        assert partial_meta["序列分配方式"] == "manual"
-        assert partial_meta["完整区段数"] == 1
+        assert not recovered and partial_meta["main_confirmed"]
+        assert partial_meta["main_schedule"]["sequence"] == "A"
+        assert partial_meta["sequence_assignment"] == "manual"
+        assert partial_meta["completed_interval_count"] == 1
         assert "确认重跑" in start("main").detail
         interrupt_main = False
         complete = start("main", retry="retry_main")
@@ -906,12 +917,19 @@ def verify_rehearsal_protocol(root, keyboard):
         assert not (pilot_batch / registry.REGISTRY_DIRECTORY).exists()
 
         meta, recovered = read_session_snapshot(complete.path)
-        assert not recovered and meta["运行模式"] == mode and "预实验" not in meta
-        assert meta["正式任务已确认"] and meta["第三轮练习完成"]
-        assert meta["完整区段数"] == 288
-        assert meta["数据表"]["probes.csv"]["行数"] == 72
-        assert meta["运行参数"] == json.loads(json.dumps(run_settings("formal")))
-        assert meta["正式调度"]["来源序列"] == partial_meta["正式调度"]["来源序列"]
+        assert not recovered and meta["run_mode"] == mode and "预实验" not in meta
+        assert meta["main_confirmed"] and meta["third_practice_completed"]
+        assert meta["completed_interval_count"] == 288
+        assert meta["tables"]["probes"]["row_count"] == 72
+        assert meta["settings"] == json.loads(
+            json.dumps(
+                {key.lower(): value for key, value in run_settings("formal").items()}
+            )
+        )
+        assert (
+            meta["main_schedule"]["sequence"]
+            == partial_meta["main_schedule"]["sequence"]
+        )
         with (complete.path / "intervals.csv").open(encoding="utf-8-sig") as stream:
             intervals = list(csv.DictReader(stream))
         calibration, main = intervals[:10], intervals[10:]
@@ -925,10 +943,10 @@ def verify_rehearsal_protocol(root, keyboard):
             probes = list(csv.DictReader(stream))
         assert {row["probe_type"] for row in probes} == {"efficacy", "reward"}
         assert [int(row["after_interval_index"]) for row in probes] == [
-            probe["区段"] for probe in meta["正式调度"]["探测题"]
+            probe["after_interval_index"] for probe in meta["main_schedule"]["probes"]
         ]
         assert [row["probe_type"] for row in probes] == [
-            probe["类型"] for probe in meta["正式调度"]["探测题"]
+            probe["probe_type"] for probe in meta["main_schedule"]["probes"]
         ]
         assert all(
             0 <= int(row["slider_start"]) <= 100 and 0 <= float(row["rating"]) <= 100
@@ -942,8 +960,8 @@ def verify_rehearsal_protocol(root, keyboard):
         first_practice = start("prac1", value=fresh, direction="正向")
         assert first_practice.status == "completed"
         fresh_meta, recovered = read_session_snapshot(first_practice.path)
-        assert not recovered and fresh_meta["正式调度"]["来源序列"] == "B"
-        assert fresh_meta["序列分配方式"] == "manual"
+        assert not recovered and fresh_meta["main_schedule"]["sequence"] == "B"
+        assert fresh_meta["sequence_assignment"] == "manual"
 
         assert formal_progress(pilot_batch, code, 1, mode=mode).completed["main"]
 
@@ -958,7 +976,7 @@ def verify_rehearsal_protocol(root, keyboard):
             )
             meta, recovered = read_session_snapshot(result.path)
             assert (
-                not recovered and meta["运行模式"] == "formal" and "预实验" not in meta
+                not recovered and meta["run_mode"] == "formal" and "预实验" not in meta
             )
 
 
@@ -968,21 +986,21 @@ def verify_snapshot_states(root):
     path = root / "formal" / code / archive.new_session_id(1)
     path.mkdir(parents=True)
     meta = {
-        "会话编号": path.name,
-        "被试编号": code,
-        "运行模式": "formal",
-        "会话状态": "running",
-        "完整区段数": 0,
-        "代码版本": "qa-code-version",
+        "session_id": path.name,
+        "participant_code": code,
+        "run_mode": "formal",
+        "session_status": "running",
+        "completed_interval_count": 0,
+        "code_commit": "qa-code-version",
         archive.SESSION_OWNER_FIELD: archive.session_owner_tag(
             SYNTHETIC_ARCHIVE_OWNER, path.name
         ),
-        "计划采集场次": 1,
-        "采集阶段": "main",
-        "第三轮练习完成": True,
-        "正式任务已确认": True,
-        "正式调度": {"来源序列": "A"},
-        "会话开始时间": "2026-11-28T12:00:00+08:00",
+        "plan_index": 1,
+        "stage": "main",
+        "third_practice_completed": True,
+        "main_confirmed": True,
+        "main_schedule": {"sequence": "A"},
+        "started_at": "2026-11-28T12:00:00+08:00",
     }
 
     def tables(points):
@@ -1004,7 +1022,11 @@ def verify_snapshot_states(root):
     write_snapshot(
         path,
         tables(40),
-        {**meta, "会话状态": "completed", "会话结束时间": "2026-11-28T12:30:00+08:00"},
+        {
+            **meta,
+            "session_status": "completed",
+            "finished_at": "2026-11-28T12:30:00+08:00",
+        },
     )
     current = archive.describe_session(path, code, "formal")
     assert current.snapshot == "current" and current.status == "completed"
@@ -1061,20 +1083,20 @@ def verify_formal_archive_warnings(root):
         path = subject / archive.new_session_id(plan)
         path.mkdir(parents=True)
         meta = {
-            "会话编号": path.name,
-            "被试编号": code,
-            "运行模式": "formal",
-            "会话状态": status,
-            "计划采集场次": plan,
-            "采集阶段": stage,
-            "第三轮练习完成": stage == "main"
+            "session_id": path.name,
+            "participant_code": code,
+            "run_mode": "formal",
+            "session_status": status,
+            "plan_index": plan,
+            "stage": stage,
+            "third_practice_completed": stage == "main"
             or stage == "prac3"
             and status == "completed",
-            "正式任务已确认": stage == "main" and confirmed,
-            "正式调度": {"来源序列": sequence},
-            "运行参数": {
-                "PRAC_WINDOWS": CFG["PRAC_WINDOWS"],
-                "PRAC_PROBES": CFG["PRAC_PROBES"],
+            "main_confirmed": stage == "main" and confirmed,
+            "main_schedule": {"sequence": sequence},
+            "settings": {
+                "prac_windows": CFG["PRAC_WINDOWS"],
+                "prac_probes": CFG["PRAC_PROBES"],
             },
             archive.SESSION_OWNER_FIELD: archive.session_owner_tag(owner, path.name),
         }
@@ -1117,7 +1139,7 @@ def verify_formal_archive_warnings(root):
     unrelated, _ = record(4, "main")
     meta_file = unrelated / "meta.json"
     checked_meta = json.loads(meta_file.read_text(encoding="utf-8"))
-    checked_meta["计划采集场次"] = 3
+    checked_meta["plan_index"] = 3
     meta_file.write_text(json.dumps(checked_meta), encoding="utf-8")
     entry = archive.describe_session(unrelated, code, "formal")
     assert entry.planned_session == 4 and entry.snapshot == "unreadable"
@@ -1137,7 +1159,7 @@ def verify_formal_archive_warnings(root):
     assert progress(2).completed["main"] and not progress(2).unreadable_plan
 
     stale, pre_confirmation = record(5, "main", status="running", confirmed=False)
-    write_snapshot(stale, tables, {**pre_confirmation, "正式任务已确认": True})
+    write_snapshot(stale, tables, {**pre_confirmation, "main_confirmed": True})
     assert progress(5).has_unfinished_attempt("main")
     current = stale / "meta.json"
     confirmed = current.read_bytes()
@@ -1155,11 +1177,11 @@ def verify_formal_archive_warnings(root):
     assert "请选择序列 B" in progress(5).blocked_reason("main", sequence="A")
 
     malformed_fields = (
-        {"采集阶段": "unknown"},
-        {"正式调度": {}},
-        {"正式调度": {"来源序列": "C"}},
-        {"正式任务已确认": False},
-        {"第三轮练习完成": "true"},
+        {"stage": "unknown"},
+        {"main_schedule": {}},
+        {"main_schedule": {"sequence": "C"}},
+        {"main_confirmed": False},
+        {"third_practice_completed": "true"},
     )
     for plan, changes in enumerate(malformed_fields, start=6):
         for stage in ("prac1", "prac2"):
@@ -1258,23 +1280,23 @@ def record_stage(
         path,
         saved_tables.items(),
         {
-            "会话编号": path.name,
-            "被试编号": code,
-            "运行模式": mode,
-            "会话状态": status,
-            "计划采集场次": plan,
-            "采集阶段": stage,
+            "session_id": path.name,
+            "participant_code": code,
+            "run_mode": mode,
+            "session_status": status,
+            "plan_index": plan,
+            "stage": stage,
             archive.SESSION_OWNER_FIELD: archive.session_owner_tag(owner, path.name),
-            "第三轮练习完成": stage == "main"
+            "third_practice_completed": stage == "main"
             or stage == "prac3"
             and status == "completed",
-            "正式任务已确认": confirmed,
-            "运行参数": {
-                "PRAC_WINDOWS": CFG["PRAC_WINDOWS"],
-                "PRAC_PROBES": CFG["PRAC_PROBES"],
+            "main_confirmed": confirmed,
+            "settings": {
+                "prac_windows": CFG["PRAC_WINDOWS"],
+                "prac_probes": CFG["PRAC_PROBES"],
             },
-            "正式调度": {
-                "来源序列": "B" if archive.performance_first(code, direction) else "A"
+            "main_schedule": {
+                "sequence": "B" if archive.performance_first(code, direction) else "A"
             },
         },
     )
@@ -1288,12 +1310,12 @@ def record_quick(quick_root, code, status, *, started_at=""):
         path,
         [(name, []) for name in TABLE_FIELDS],
         {
-            "会话编号": path.name,
-            "被试编号": code,
-            "运行模式": "quick",
-            "会话状态": status,
-            "会话开始时间": started_at,
-            "完整区段数": 12 if status == "completed" else 0,
+            "session_id": path.name,
+            "participant_code": code,
+            "run_mode": "quick",
+            "session_status": status,
+            "started_at": started_at,
+            "completed_interval_count": 12 if status == "completed" else 0,
         },
     )
     return path
