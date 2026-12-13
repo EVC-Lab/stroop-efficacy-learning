@@ -27,7 +27,7 @@ from check_timing import (
     task,
 )
 from run import ENTRYPOINT
-from stroop_efficacy import archive, session_data
+from stroop_efficacy import archive, session_data, usb_export
 from stroop_efficacy.archive import SESSION_OWNER_FIELD
 from stroop_efficacy.design import CFG, YokeWindow, make_main_schedule, run_settings
 from stroop_efficacy.formal_progress import FormalRun
@@ -105,6 +105,10 @@ def read_snapshot(directory):
                 else:
                     assert row["word"] in meta["settings"]["word"].values()
         tables[name] = rows
+    assert usb_export._eligible_metadata(meta)
+    assert usb_export._eligible_tables(
+        meta, {name: (path / name).read_bytes() for name in tables}
+    )
     return meta, tables
 
 

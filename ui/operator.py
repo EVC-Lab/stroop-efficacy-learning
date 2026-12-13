@@ -33,6 +33,7 @@ from stroop_efficacy.runtime import app_data_root
 from .collection import request_collection
 from .common import confirm_action, open_folder, plain_label
 from .registration import request_registration
+from .usb_export import request_usb_export
 from .rehearsal import RehearsalControls
 from .session_browser import browse_sessions
 from .session_result import performance_lines
@@ -261,6 +262,10 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         open_archive.setAutoDefault(False)
         config_actions.addWidget(config)
         config_actions.addWidget(open_archive)
+        export_usb = QtWidgets.QPushButton("导出到 U 盘")
+        export_usb.setObjectName("export_usb")
+        export_usb.setAutoDefault(False)
+        config_actions.addWidget(export_usb)
         layout.addLayout(config_actions)
     layout.addLayout(form)
 
@@ -474,6 +479,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             caption += " · 环境变量指定项目"
         path.setPlainText(caption)
         open_archive.setEnabled(root is not None)
+        export_usb.setEnabled(batch is not None)
         new_code.setEnabled(batch is not None)
 
     def open_registration(*, view_current=False):
@@ -654,6 +660,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     dev_start.clicked.connect(launch_quick)
     if collection is not None:
         config.clicked.connect(show_collection)
+        export_usb.clicked.connect(lambda: request_usb_export(dialog, batch))
         open_archive.clicked.connect(lambda: open_folder(formal_root or root, dialog))
         refresh_collection()
         (new_code if batch else config).setFocus()

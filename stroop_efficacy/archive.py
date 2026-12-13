@@ -65,14 +65,15 @@ def new_session_id(plan=None):
     return suffix if plan is None else f"p{plan}-{suffix}"
 
 
-def _encoded_plan(session_id):
+def planned_session_index(session_id):
+    """Return the plan encoded in a staged session directory name."""
     match = re.fullmatch(r"p([1-9][0-9]*)-[0-9a-f]{32}", session_id)
     return int(match[1]) if match else None
 
 
 def is_session_directory(path, mode):
     if mode in STAGED_MODES:
-        return _encoded_plan(path.name) is not None and path.is_dir()
+        return planned_session_index(path.name) is not None and path.is_dir()
     return bool(re.fullmatch(r"[0-9a-f]{32}", path.name)) and path.is_dir()
 
 
@@ -245,16 +246,18 @@ def _third_practice_interval_count(meta, interval_data, probe_data):
     return completed
 
 
-def describe_session(
+def archived_session(
     directory,
     code,
     mode,
     *,
-    include_summary=False,
     registered_owner=_UNCHECKED_OWNER,
     directory_owner=_UNSCANNED_DIRECTORY,
 ):
-    directory_plan = _encoded_plan(directory.name) if mode in STAGED_MODES else None
+    """Read one archive with its original ownership and lifecycle checks."""
+    directory_plan = (
+        planned_session_index(directory.name) if mode in STAGED_MODES else None
+    )
     owner = owner_tag = None
     if directory_plan is not None:
         owner = directory_owner
@@ -311,6 +314,29 @@ def describe_session(
             if snapshot is not None
             else "unreadable"
         )
+    return snapshot, snapshot_status, practice_intervals
+
+
+def describe_session(
+    directory,
+    code,
+    mode,
+    *,
+    include_summary=False,
+    registered_owner=_UNCHECKED_OWNER,
+    directory_owner=_UNSCANNED_DIRECTORY,
+):
+    snapshot, snapshot_status, practice_intervals = archived_session(
+        directory,
+        code,
+        mode,
+        registered_owner=registered_owner,
+        directory_owner=directory_owner,
+    )
+    recovered = snapshot_status == "previous"
+    directory_plan = (
+        planned_session_index(directory.name) if mode in STAGED_MODES else None
+    )
     meta, files = snapshot if snapshot is not None else ({}, {})
     status = meta.get("session_status", "unverified")
     if not isinstance(status, str) or status not in STATUS:

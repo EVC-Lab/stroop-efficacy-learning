@@ -85,6 +85,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m coverage run --append tests/check_collection.py
 
+      - name: Verify offline USB handoff
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m coverage run --append tests/check_usb_export.py
+
       - name: Verify operator failure handling
         env:
           QT_QPA_PLATFORM: offscreen

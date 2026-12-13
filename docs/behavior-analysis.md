@@ -56,6 +56,10 @@
 2. 论文描述排除低于 250 ms 的反应。作者公开预处理脚本使用严格的 `250 < RT < 2000 ms`，并在 HDDM 输入时保留正确和按干扰词键的错误，将原数据的毫秒换成秒。复现这一版筛选时，本项目直接用秒制 `0.25 < RT < 2.0`。按元数据中的颜色—词与颜色—按键表，判断错误键是否是当前字义对应键。记录是否采用各项筛选及各步骤排除量。[论文 DDM 方法](https://doi.org/10.1093/cercor/bhac215) · [作者 RT 筛选](https://github.com/igrahek/LFXC_EEG_2022/blob/eaebcb7a348109f20606a87f2210d3bb59bc7bf7/Analyses/Experiment2/Stats/brms/Experiment2_brms_models.R#L588-L597) · [错误分类](https://github.com/igrahek/LFXC_EEG_2022/blob/eaebcb7a348109f20606a87f2210d3bb59bc7bf7/Analyses/Experiment2/Stats/brms/Experiment2_brms_models.R#L193-L197) · [HDDM 数据导出](https://github.com/igrahek/LFXC_EEG_2022/blob/eaebcb7a348109f20606a87f2210d3bb59bc7bf7/Analyses/Experiment2/Stats/brms/Experiment2_brms_models.R#L824-L845)
 3. 区段尾部可用作答时间因题而异。短剩余时间会优先截去较慢反应。拟合前按窗长和一致性报告各题可作答时间及截止未答率。只拟合已作答的常规 DDM 时，结果条件于有效作答。预实验可比较限制到共同可作答时长的敏感性分析，或评估能按各题截止时间处理右删失的模型。截止未答留在缺失和时限诊断中。
 
+## 离线交接包
+
+操作员可在[保存核对与交班](operator-guide.md#用-u-盘交接行为数据)将当前批次按采集机本地日期打包。包内三张 CSV 与 `meta.json` 保留所选快照的原始字节，不重写行为数据。使用 `manifest.json` 核对 `export_version`、`batch_id`、`local_date` 与每场 `session_id`、`session_status`、`snapshot`。每场的 `files_sha256` 涵盖四份文件；`snapshot_sha256` 是该文件摘要对象按键排序、缩进两空格且以 LF 结尾的 UTF-8 JSON 的 SHA-256。同一会话有不同快照时用 `session_id + snapshot_sha256` 区分，不能把两个快照的行相加。若 `snapshot=previous`，先确认是否适合纳入分析。
+
 ## 回归验证
 
 在 PsychoPy Studio 的 Python 环境下运行 `python tests/check_behavior_export.py`。它用合成输入验证同一被试重跑、空表、区段关联、秒制 RT、探测和中断记录，并模拟替换文件中途失败，核对摘要能识别混合快照。
