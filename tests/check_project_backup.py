@@ -1,13 +1,17 @@
 """Synthetic roundtrip and failure checks for full project backups."""
 
 import json
+import os
 import shutil
+import stat
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -80,6 +84,12 @@ def verify_roundtrip(root):
             lambda: registration.register_participant(second, person, reviewed=()),
             registration.RegistrationError,
         )
+        assert "项目正在" in rejected(
+            lambda: registration.register_participant(
+                project.root, person, reviewed=()
+            ),
+            registration.RegistrationError,
+        )
         blocked = run.start_session(
             info, "formal", project.root, plan=1, stage="prac2", batch=first
         )
@@ -97,6 +107,35 @@ def verify_roundtrip(root):
         ),
         CollectionError,
     )
+
+    real_lstat = Path.lstat
+
+    def redirected(path):
+        if path == project.batches_dir:
+            return SimpleNamespace(
+                st_mode=stat.S_IFDIR,
+                st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            )
+        return real_lstat(path)
+
+    with (
+        patch.object(Path, "lstat", redirected),
+        patch.object(Project, "batches") as batches,
+    ):
+        assert "目录重定向" in rejected(perform, CollectionError)
+        batches.assert_not_called()
+    assert not tuple(target.iterdir())
+
+    if os.name == "nt":
+        with (
+            patch.object(
+                subprocess, "run", side_effect=subprocess.CalledProcessError(1, "acl")
+            ),
+            patch.object(project_backup, "_copy_file") as copy,
+        ):
+            assert "未复制项目资料" in rejected(perform, CollectionError)
+            copy.assert_not_called()
+        assert not tuple(target.iterdir())
 
     (project.root / "unrelated.csv").touch()
     for copy_failure in (PermissionError("read-only"), OSError(28, "no space")):
@@ -168,7 +207,16 @@ def verify_roundtrip(root):
 
 
 def verify_dialog(project, target):
+    foreground = QtCore.QThread.currentThread()
+    actual_backup = ui.backup_project
+
+    def run_in_background(*args, **kwargs):
+        if QtCore.QThread.currentThread() == foreground:
+            raise AssertionError("The copy must not run on the GUI thread.")
+        return actual_backup(*args, **kwargs)
+
     with (
+        patch.object(ui, "backup_project", side_effect=run_in_background),
         patch.object(
             QtWidgets.QFileDialog,
             "getExistingDirectory",
@@ -190,6 +238,7 @@ def verify_dialog(project, target):
         ui.request_project_backup(None, project, "合成测试")
         assert confirm.call_count == 2
         assert "项目之外" in warning.call_args.args[2]
+        assert "检查连接" not in warning.call_args.args[2]
 
 
 if __name__ == "__main__":

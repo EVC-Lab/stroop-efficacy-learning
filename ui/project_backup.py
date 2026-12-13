@@ -1,10 +1,58 @@
 """Ask the operator to confirm a complete and restricted project backup."""
 
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtWidgets
 
+from stroop_efficacy.collection import CollectionError
 from stroop_efficacy.project_backup import backup_destination, backup_project
 
 from .common import confirm_action
+
+
+class _BackupWorker(QtCore.QThread):
+    def __init__(self, project, target, identity, parent):
+        super().__init__(parent)
+        self.args = project, target
+        self.identity = identity
+        self.path = None
+        self.error = None
+
+    def run(self):
+        try:
+            self.path = backup_project(*self.args, expected_identity=self.identity)
+        except OSError as exc:
+            self.error = exc
+        except Exception as exc:
+            self.error = CollectionError(
+                f"项目备份意外中止（{type(exc).__name__}）。未确认备份成功。"
+            )
+
+
+class _BackupProgress(QtWidgets.QDialog):
+    def reject(self):
+        # Do not interrupt a live copy when Escape is pressed.
+        pass
+
+    def closeEvent(self, event):
+        event.ignore()
+
+
+def _copy_with_progress(parent, project, target, identity):
+    progress = _BackupProgress(parent)
+    progress.setWindowTitle("正在备份项目")
+    progress.setWindowFlag(QtCore.Qt.WindowType.WindowCloseButtonHint, False)
+    layout = QtWidgets.QVBoxLayout(progress)
+    layout.addWidget(QtWidgets.QLabel("正在复制并核验，请勿拔盘或关闭程序。"))
+    indicator = QtWidgets.QProgressBar(progress)
+    indicator.setRange(0, 0)
+    layout.addWidget(indicator)
+    worker = _BackupWorker(project, target, identity, progress)
+    worker.finished.connect(progress.accept)
+    QtCore.QTimer.singleShot(0, worker.start)
+    progress.exec()
+    worker.wait()
+    if worker.error is not None:
+        raise worker.error
+    return worker.path
 
 
 def request_project_backup(parent, project, version):
@@ -24,11 +72,12 @@ def request_project_backup(parent, project, version):
             back_label="取消",
         ):
             return
-        path = backup_project(project, target, expected_identity=identity)
+        path = _copy_with_progress(parent, project, target, identity)
     except OSError as exc:
-        QtWidgets.QMessageBox.warning(
-            parent, "备份未完成", f"{exc}\n请检查连接、空间和权限后重试。"
-        )
+        detail = str(exc)
+        if not isinstance(exc, CollectionError):
+            detail += "\n请检查连接、空间和权限后重试。"
+        QtWidgets.QMessageBox.warning(parent, "备份未完成", detail)
         return
     QtWidgets.QMessageBox.information(
         parent,

@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from tempfile import mkdtemp
@@ -37,9 +38,9 @@ def backup_destination(project, chosen):
     return target, _identity(target)
 
 
-def _verify_idle(project):
+def _verify_idle(batches):
     # The project gate prevents new formal runs from acquiring a session lock.
-    for batch in project.batches(writable=False):
+    for batch in batches:
         locks = batch.root / ".formal-locks"
         if not os.path.lexists(locks):
             continue
@@ -70,7 +71,7 @@ def _tree(path):
         raise CollectionError("项目包含无法安全备份的文件。")
 
 
-def _project_entries(project):
+def _project_entries(project, batches):
     root = project.root
     yield root / PROJECT_FILE, False
     registry = root / REGISTRY_DIRECTORY
@@ -84,7 +85,6 @@ def _project_entries(project):
                 if not stat.S_ISREG(_info(path).st_mode):
                     raise CollectionError("登记库不是普通文件。")
                 yield path, False
-    batches = project.batches(writable=False)
     if not (registry / REGISTRY_FILENAME).is_file() and any(
         (batch.root / "formal").is_dir() and any((batch.root / "formal").iterdir())
         for batch in batches
@@ -118,11 +118,69 @@ def _copy_file(source, target):
             os.fsync(out.fileno())
 
 
+_WINDOWS_PRIVATE_ACL = r"""
+$ErrorActionPreference = 'Stop'
+$allowed = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value; 'S-1-5-18'; 'S-1-5-32-544') | Select-Object -Unique
+$acl = [Security.AccessControl.DirectorySecurity]::new()
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($value in $allowed) {
+    $sid = [Security.Principal.SecurityIdentifier]::new($value)
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $acl.AddAccessRule($rule)
+}
+[IO.Directory]::SetAccessControl($env:STROOP_BACKUP_ACL_PATH, $acl)
+$actual = [IO.Directory]::GetAccessControl($env:STROOP_BACKUP_ACL_PATH)
+$raw = [Security.AccessControl.RawSecurityDescriptor]::new($actual.GetSecurityDescriptorBinaryForm(), 0)
+if (-not $actual.AreAccessRulesProtected -or $null -eq $raw.DiscretionaryAcl -or $raw.Owner.Value -notin $allowed) { exit 1 }
+$rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+if ($rules.Count -ne @($allowed).Count) { exit 1 }
+foreach ($rule in $rules) {
+    if ($rule.IdentityReference.Value -notin $allowed -or $rule.AccessControlType -ne 'Allow' -or $rule.FileSystemRights -ne 'FullControl' -or [int]$rule.InheritanceFlags -ne 3 -or $rule.PropagationFlags -ne 'None' -or $rule.IsInherited) { exit 1 }
+}
+"""
+
+
+def _protect_backup_directory(path):
+    if os.name != "nt":
+        if _info(path).st_mode & 0o077:
+            raise CollectionError("目标文件系统无法限制备份目录的访问权限。")
+        return
+    try:
+        powershell = (
+            Path(os.environ["SystemRoot"])
+            / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        )
+        subprocess.run(
+            [
+                str(powershell),
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                _WINDOWS_PRIVATE_ACL,
+            ],
+            env={**os.environ, "STROOP_BACKUP_ACL_PATH": str(path)},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=True,
+            timeout=20,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (KeyError, OSError, subprocess.SubprocessError) as exc:
+        raise CollectionError(
+            "无法验证 Windows 备份目录权限。请选择受控的本地目录"
+            "或实验室批准的加密 NTFS U 盘。未复制项目资料。"
+        ) from exc
+
+
 def backup_project(project, chosen, *, expected_identity):
     """Return the verified backup's project directory; never overwrite an old copy."""
     with project_change(project):
         project.verify(writable=False)
-        _verify_idle(project)
+        if os.path.lexists(project.batches_dir):
+            _identity(project.batches_dir)
+        batches = project.batches(writable=False)
+        _verify_idle(batches)
         target, identity = backup_destination(project, chosen)
         if identity != expected_identity:
             raise CollectionError("目标已变化，请重新选择并确认。")
@@ -139,11 +197,13 @@ def backup_project(project, chosen, *, expected_identity):
         stage_id = None
         try:
             check_target()
+            _protect_backup_directory(reserved)
+            check_target()
             stage.mkdir(mode=0o700)
             stage_id = _identity(stage)
             hashes = {}
             deferred_marker = stage / ".project-marker.partial"
-            for source, directory in _project_entries(project):
+            for source, directory in _project_entries(project, batches):
                 check_target()
                 if _identity(stage) != stage_id:
                     raise CollectionError("备份暂存目录已变化。")
@@ -190,7 +250,9 @@ def backup_project(project, chosen, *, expected_identity):
             try:
                 check_target()
                 pending = result if not os.path.lexists(stage) else stage
-                if stage_id is not None and _identity(pending) == stage_id:
+                if stage_id is None:
+                    reserved.rmdir()
+                elif _identity(pending) == stage_id:
                     shutil.rmtree(pending)
                     (reserved / "backup-manifest.json").unlink(missing_ok=True)
                     reserved.rmdir()

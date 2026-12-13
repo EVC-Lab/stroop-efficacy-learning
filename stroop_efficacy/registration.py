@@ -19,7 +19,7 @@ from .archive import (
     is_session_directory,
     participant_code,
 )
-from .collection import Batch, CollectionError, project_change
+from .collection import PROJECT_FILE, Batch, CollectionError, Project, project_change
 from .session_data import RECOVERY_FILE, TABLE_FIELDS
 
 REGISTRY_DIRECTORY = ".participant-registry"
@@ -170,9 +170,15 @@ def _check_registration_root(root):
 @contextmanager
 def _registry(scope, *, write=False, for_history=False):
     try:
-        if write and isinstance(scope, Batch):
+        project = None
+        if write:
+            if isinstance(scope, Batch):
+                project = scope.project
+            elif os.path.lexists(Path(scope) / PROJECT_FILE):
+                project = Project.open(scope)
+        if project is not None:
             with (
-                project_change(scope.project),
+                project_change(project),
                 _registry_transaction(scope, write=True) as db,
             ):
                 yield db
