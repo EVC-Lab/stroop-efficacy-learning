@@ -6,12 +6,14 @@ import shutil
 import stat
 import subprocess
 import sys
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -206,6 +208,155 @@ def verify_roundtrip(root):
     return project, target
 
 
+def verify_copy_errors(project, target):
+    _, identity = project_backup.backup_destination(project, target)
+
+    def perform():
+        return project_backup.backup_project(
+            project, target, expected_identity=identity
+        )
+
+    ordinary_file = target.parent / "not-a-folder"
+    ordinary_file.touch()
+    assert "实际文件夹" in rejected(
+        lambda: project_backup.backup_destination(project, ordinary_file),
+        CollectionError,
+    )
+
+    assert "文件类型已变化" in rejected(
+        lambda: project_backup._copy_file(target, target / "must-not-exist"),
+        CollectionError,
+    )
+    assert not (target / "must-not-exist").exists()
+
+    with patch.object(project_backup, "_protect_backup_directory"):
+        previous = set(target.iterdir())
+        first = project.batches()[0]
+        invalid_lock = first.root / ".formal-locks" / "S001" / "unexpected.lock"
+        invalid_lock.mkdir()
+        try:
+            assert "无法核对采集锁" in rejected(perform, CollectionError)
+        finally:
+            invalid_lock.rmdir()
+
+        db = (
+            project.root
+            / registration.REGISTRY_DIRECTORY
+            / registration.REGISTRY_FILENAME
+        )
+        held = db.with_suffix(".held")
+        db.rename(held)
+        try:
+            assert "缺少配套的登记库" in rejected(perform, CollectionError)
+            db.mkdir()
+            try:
+                assert "登记库不是普通文件" in rejected(perform, CollectionError)
+            finally:
+                db.rmdir()
+        finally:
+            held.rename(db)
+
+        # A destination becoming unwritable after the project is staged must
+        # not leave a folder that the operator can open as a project.
+        rename = Path.rename
+
+        def fail_publish(source, destination):
+            if source.name == ".project-marker.partial":
+                raise PermissionError("synthetic publication denied")
+            return rename(source, destination)
+
+        with patch.object(Path, "rename", fail_publish):
+            assert "publication denied" in rejected(perform)
+        assert set(target.iterdir()) == previous
+
+        with patch.object(
+            project_backup, "_copy_file", side_effect=RuntimeError("synthetic failure")
+        ):
+            assert "synthetic failure" in rejected(perform, RuntimeError)
+        assert set(target.iterdir()) == previous
+
+        actual_copy = project_backup._copy_file
+        published = []
+
+        def copy_with_collision(source, destination):
+            actual_copy(source, destination)
+            if destination.name == ".project-marker.partial":
+                folder = destination.parent.parent / "project"
+                folder.mkdir()
+                marker = folder / "existing"
+                marker.write_bytes(b"original")
+                published.append(marker)
+
+        with patch.object(
+            project_backup, "_copy_file", side_effect=copy_with_collision
+        ):
+            assert "目标已存在" in rejected(perform, CollectionError)
+        (marker,) = published
+        assert marker.read_bytes() == b"original"
+        assert not (marker.parent / "project.json").exists()
+
+
+def verify_staging_identity(project, target):
+    _, selected = project_backup.backup_destination(project, target)
+    identify = project_backup._identity
+    copy = project_backup._copy_file
+    tree = project_backup._tree
+    previous = set(target.iterdir())
+
+    for checkpoint in ("copy", "readback", "publish"):
+        armed = set()
+
+        def changed(path):
+            if path in armed:
+                armed.remove(path)
+                return (0, 0)
+            return identify(path)
+
+        def pre_copy(project, batches):
+            (reserved,) = set(target.iterdir()) - previous
+            staging = reserved / ".incomplete"
+            armed.add(staging)
+            yield from entries(project, batches)
+
+        def pre_readback(path):
+            yield from tree(path)
+            if path.name == ".incomplete":
+                armed.add(path)
+
+        def pre_publish(src, dst):
+            copy(src, dst)
+            if dst.name == ".project-marker.partial":
+                armed.add(dst.parent.parent / "project")
+
+        def backup():
+            return project_backup.backup_project(
+                project, target, expected_identity=selected
+            )
+
+        entries = project_backup._project_entries
+        with (
+            patch.object(project_backup, "_protect_backup_directory"),
+            patch.object(project_backup, "_identity", side_effect=changed),
+            patch.object(
+                project_backup,
+                "_project_entries",
+                side_effect=pre_copy if checkpoint == "copy" else entries,
+            ),
+            patch.object(
+                project_backup,
+                "_tree",
+                side_effect=pre_readback if checkpoint == "readback" else tree,
+            ),
+            patch.object(
+                project_backup,
+                "_copy_file",
+                side_effect=pre_publish if checkpoint == "publish" else copy,
+            ),
+        ):
+            assert "暂存目录已变化" in rejected(backup, CollectionError)
+        assert set(target.iterdir()) == previous
+
+
 def verify_dialog(project, target):
     foreground = QtCore.QThread.currentThread()
     actual_backup = ui.backup_project
@@ -241,8 +392,86 @@ def verify_dialog(project, target):
         assert "检查连接" not in warning.call_args.args[2]
 
 
+def verify_dialog_errors(project, target):
+    for error, message, storage_hint in (
+        (PermissionError("synthetic disk failure"), "synthetic disk failure", True),
+        (CollectionError("还有场次正在采集"), "还有场次正在采集", False),
+        (RuntimeError("synthetic sensitive detail"), "RuntimeError", False),
+    ):
+        captured = StringIO()
+
+        with (
+            patch.object(
+                QtWidgets.QFileDialog, "getExistingDirectory", return_value=str(target)
+            ),
+            patch.object(ui, "confirm_action", return_value=True),
+            patch.object(ui, "backup_project", side_effect=error),
+            patch.object(QtWidgets.QMessageBox, "information") as success,
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            redirect_stderr(captured),
+        ):
+            ui.request_project_backup(None, project, "合成测试")
+        success.assert_not_called()
+        warning.assert_called_once()
+        detail = warning.call_args.args[2]
+        assert (str(error) if isinstance(error, CollectionError) else message) in detail
+        assert ("检查连接" in detail) == storage_hint
+        if isinstance(error, RuntimeError):
+            assert (
+                "Unexpected project backup failure: RuntimeError" in captured.getvalue()
+            )
+            assert "in run" in captured.getvalue()
+            assert "synthetic sensitive detail" not in captured.getvalue() + detail
+        else:
+            assert not captured.getvalue()
+
+    dialog = ui._BackupProgress()
+    dialog.show()
+    dialog.reject()
+    event = QtGui.QCloseEvent()
+    dialog.closeEvent(event)
+    assert not event.isAccepted() and dialog.isVisible()
+    dialog.accept()
+    assert not dialog.isVisible()
+
+
+def verify_worker_results(project, target):
+    # Qt invokes run from a native thread in the integration test. Test the
+    # worker's result contract directly as well, without relying on Qt delivery.
+    _, identity = project_backup.backup_destination(project, target)
+    expected = target / "synthetic-result"
+    worker = ui._BackupWorker(project, target, identity, None)
+    with patch.object(ui, "backup_project", return_value=expected):
+        worker.run()
+    assert worker.path == expected and worker.error is None
+
+    for failure in (
+        PermissionError("synthetic denied"),
+        RuntimeError("private detail"),
+    ):
+        worker = ui._BackupWorker(project, target, identity, None)
+        output = StringIO()
+        with (
+            patch.object(ui, "backup_project", side_effect=failure),
+            redirect_stderr(output),
+        ):
+            worker.run()
+        assert worker.path is None
+        if isinstance(failure, OSError):
+            assert worker.error is failure and not output.getvalue()
+        else:
+            assert isinstance(worker.error, CollectionError)
+            assert "in run" in output.getvalue()
+            assert "private detail" not in output.getvalue() + str(worker.error)
+
+
 if __name__ == "__main__":
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     with TemporaryDirectory() as directory:
-        verify_dialog(*verify_roundtrip(Path(directory)))
+        project, target = verify_roundtrip(Path(directory))
+        verify_copy_errors(project, target)
+        verify_staging_identity(project, target)
+        verify_dialog(project, target)
+        verify_dialog_errors(project, target)
+        verify_worker_results(project, target)
     print("Full-project backup, restore, and failure checks passed.")

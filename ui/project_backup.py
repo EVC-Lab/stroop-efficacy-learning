@@ -1,5 +1,8 @@
 """Ask the operator to confirm a complete and restricted project backup."""
 
+import sys
+import traceback
+
 from PyQt6 import QtCore, QtWidgets
 
 from stroop_efficacy.collection import CollectionError
@@ -22,6 +25,12 @@ class _BackupWorker(QtCore.QThread):
         except OSError as exc:
             self.error = exc
         except Exception as exc:
+            # Capture the source stack without the exception text or local data.
+            print(
+                f"Unexpected project backup failure: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+            traceback.print_tb(exc.__traceback__)
             self.error = CollectionError(
                 f"项目备份意外中止（{type(exc).__name__}）。未确认备份成功。"
             )
