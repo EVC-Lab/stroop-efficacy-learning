@@ -1,8 +1,10 @@
 """常驻实验员登记与场次结果界面。"""
 
+import sys
 from dataclasses import dataclass
 from math import ceil
 from pathlib import Path
+from platform import python_version
 from tempfile import gettempdir
 
 from PyQt6 import QtCore, QtGui, QtWidgets
@@ -28,7 +30,7 @@ from stroop_efficacy.formal_progress import (
 )
 from stroop_efficacy.collection import CollectionError
 from stroop_efficacy.registration import RegistrationError, require_registered_code
-from stroop_efficacy.runtime import app_data_root
+from stroop_efficacy.runtime import app_data_root, bundled_build_info
 
 from .collection import request_collection
 from .common import confirm_action, open_folder, plain_label
@@ -201,6 +203,26 @@ def formal_preview(
     )
 
 
+def show_local_environment(parent):
+    import psychopy
+    import psychtoolbox
+
+    details = QtWidgets.QMessageBox(parent)
+    details.setWindowTitle("本机 PsychoPy 环境")
+    details.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    details.setText(
+        f"当前使用 Python {python_version()} · PsychoPy {psychopy.__version__}"
+    )
+    details.setInformativeText(
+        f"{sys.executable}\n"
+        f"Qt {QtCore.qVersion()} / PyQt {QtCore.PYQT_VERSION_STR} / "
+        f"Psychtoolbox {getattr(psychtoolbox, '__version__', 'unknown')}\n\n"
+        "如需更换，请关闭本窗口和实验程序，再通过轻量版的 "
+        "--choose-python 选项启动。"
+    )
+    details.exec()
+
+
 def run_operator_panel(root, *, start_session, check_devices, version, collection=None):
     ensureQtApp()
     project = batch = None
@@ -298,6 +320,12 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     devices = QtWidgets.QPushButton("设备检查")
     buttons.addWidget(history)
     buttons.addWidget(devices)
+    info = bundled_build_info()
+    if info and info.get("package_kind") == "studio":
+        local_environment = QtWidgets.QPushButton("本机环境…")
+        local_environment.setAutoDefault(False)
+        local_environment.clicked.connect(lambda: show_local_environment(dialog))
+        buttons.addWidget(local_environment)
     buttons.addStretch()
     layout.addLayout(buttons)
 

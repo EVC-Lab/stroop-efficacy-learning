@@ -63,8 +63,11 @@ jobs:
       - name: Verify release publisher safeguards
         run: python -m coverage run --append tests/check_publisher.py
 
-      - name: Verify Studio launcher and package construction
-        run: python -m coverage run --append tests/check_studio.py
+      - name: Verify Local PsychoPy launcher and package construction
+        run: |
+          python -m coverage run --append tests/check_studio.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m coverage run --append tests/check_local_psychopy.py
 
       - name: Verify device check interaction
         run: python -m coverage run --append tests/check_devices.py
@@ -142,6 +145,7 @@ jobs:
           python -m coverage run tests/check_resilience.py
           python -m coverage run --append tests/check_package_build.py
           python -m coverage run --append tests/check_studio.py
+          python -m coverage run --append tests/check_local_psychopy.py
           python -m coverage run --append tests/check_project_backup_posix.py
 
       - name: Save POSIX coverage data

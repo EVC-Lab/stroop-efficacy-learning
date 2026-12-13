@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run the shipped code with a compatible PsychoPy Studio interpreter.
+# Run the shipped code with a compatible, validated local PsychoPy interpreter.
 set -eu
 
 base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -23,42 +23,120 @@ fi
 version=$(cat "$payload/studio-version.txt")
 display="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
 appdata="${STROOP_STUDIO_APPDATA_DIR:-$appdata}"
-python="$appdata/psychopy4/.python/$version/bin/python"
+cache="$appdata/EVC-Lab/stroop-efficacy-learning/local-psychopy.txt"
+hint="需要 64 位 Python 3.11、PsychoPy $version、PyQt6 和 PTB 键盘。请选择可信环境中的 bin/python，或改用完整独立版（Standalone Bundle）。"
 cd -- "$payload"
+
+# macOS does not ship GNU timeout. Keep the deadline outside the candidate
+# interpreter so a hang during Python or native module startup is bounded too.
+run_probe() (
+  "$1" -B -E -s -X utf8 launch_studio.py --check-environment &
+  child=$!
+  (
+    sleep 60 &
+    sleeper=$!
+    trap 'kill "$sleeper" 2>/dev/null || :; exit 0' TERM
+    wait "$sleeper" || exit 0
+    kill -KILL "$child" 2>/dev/null || :
+  ) </dev/null >/dev/null 2>&1 &
+  timer=$!
+  status=0
+  wait "$child" 2>/dev/null || status=$?
+  kill "$timer" 2>/dev/null || :
+  wait "$timer" 2>/dev/null || :
+  if [ "$status" -eq 137 ]; then printf '%s\n' "PsychoPy 环境检查超时。" >&2; fi
+  exit "$status"
+)
 
 check_python() {
   case "$1" in
-    /*) ;;
-    *) printf '%s\n' '请选择 Python 解释器的绝对路径。' >&2; return 1 ;;
+    /*/python|/*/python3|/*/python3.[0-9]|/*/python3.[0-9][0-9]) ;;
+    *) problem="请选择本机 Python 解释器的完整路径：$1"; return 1 ;;
   esac
   if [ ! -f "$1" ] || [ ! -x "$1" ]; then
-    printf '未找到可运行的 Python：%s\n' "$1" >&2
+    problem="未找到可运行的 Python：$1"
     return 1
   fi
-  "$1" -E -s -X utf8 launch_studio.py --check-environment
+  if ! output=$(run_probe "$1" 2>&1); then
+    problem="${output:-环境检查失败或超时。}"
+    return 1
+  fi
+  report=$(printf '%s\n' "$output" | sed -n 's/^STROOP_ENV=//p' | tail -n 1)
+  if [ -z "$report" ]; then
+    problem="未收到运行环境自检结果。"
+    return 1
+  fi
+  return 0
 }
+
+discover() {
+  saved=''
+  case "$appdata" in
+    /*) ;;
+    *) problem="环境目录必须为绝对路径。"; return 1 ;;
+  esac
+  if [ -f "$cache" ] && [ -r "$cache" ] && [ ! -L "$cache" ]; then
+    IFS= read -r saved < "$cache" || :
+  fi
+  reasons=''
+  for name in saved "$version" current; do
+    if [ "$name" = saved ]; then
+      [ -n "$saved" ] || continue
+      candidate=$saved
+    else
+      venv="$appdata/psychopy4/.python/$name"
+      [ -f "$venv/pyvenv.cfg" ] || continue
+      candidate="$venv/bin/python"
+      if [ ! -x "$candidate" ] && [ -x "$venv/bin/python3" ]; then
+        candidate="$venv/bin/python3"
+      fi
+      [ "$candidate" != "$saved" ] || continue
+    fi
+    if check_python "$candidate"; then
+      python=$candidate
+      return 0
+    fi
+    reasons="$reasons$candidate
+$problem
+"
+  done
+  problem="${reasons:-未找到已验证的本地环境或已初始化的 Studio 环境。}"
+  return 1
+}
+
+remember() (
+  case "$appdata" in /*) ;; *) return 1 ;; esac
+  umask 077
+  directory=$(dirname -- "$cache")
+  mkdir -p -- "$directory" || return 1
+  temp=$(mktemp "$directory/.local-psychopy.XXXXXX") || return 1
+  if ! printf '%s\n' "$python" > "$temp" || ! mv -f -- "$temp" "$cache"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+)
 
 message() {
   printf '%s\n' "$1" >&2
   if [ "$os" = Darwin ]; then
     osascript - "$1" <<'APPLESCRIPT'
 on run argv
-    display alert "Stroop 实验 · Studio 轻量版" message (item 1 of argv)
+    display alert "Stroop 实验 · Local PsychoPy 轻量版" message (item 1 of argv)
 end run
 APPLESCRIPT
   elif [ -n "$display" ] && command -v zenity >/dev/null 2>&1; then
-    zenity --error --text="$1"
+    zenity --error --no-markup --text="$1"
   elif [ -n "$display" ] && command -v kdialog >/dev/null 2>&1; then
     kdialog --error "$1"
   elif [ -n "${DISPLAY:-}" ] && command -v xmessage >/dev/null 2>&1; then
     xmessage -center "$1"
   elif command -v notify-send >/dev/null 2>&1; then
-    notify-send 'Stroop 实验 · Studio 轻量版' "$1"
+    notify-send 'Stroop 实验 · Local PsychoPy 轻量版' "$1"
   fi
 }
 
 pick_python() {
-  prompt="请选择 PsychoPy Studio $version 环境中的 bin/python。也可启动 Studio 初始化环境，或使用完整 Bundle。"
+  prompt="请选择本机 PsychoPy 环境中的 bin/python。"
   if [ "$os" = Darwin ]; then
     osascript - "$prompt" <<'APPLESCRIPT'
 on run argv
@@ -77,33 +155,57 @@ APPLESCRIPT
     printf '%s\n' "$prompt" >&2
     IFS= read -r selection && printf '%s\n' "$selection"
   else
-    message "$prompt 图形文件选择需要 Zenity 或 KDialog。也可在终端以 --python /完整路径/bin/python 启动。" || :
+    message "手动选择需要 Zenity 或 KDialog。也可在终端以 --python /完整路径/bin/python 启动。" || :
     return 2
   fi
 }
 
+python=''
+problem=''
 case "$#" in
-  0) ;;
-  1) [ "$1" = --check-environment ] || exit 2; check_python "$python"; exit ;;
+  0) discover || : ;;
+  1) case "$1" in
+       --check-environment) discover || : ;;
+       --choose-python) ;;
+       *) exit 2 ;;
+     esac ;;
   2) case "$1" in
-       --check-environment) check_python "$2"; exit ;;
-       --python) python=$2 ;;
+       --check-environment|--python)
+         if ! check_python "$2"; then
+           printf '%s\n%s\n%s\n' "$2" "$problem" "$hint" >&2
+           exit 1
+         fi
+         python=$2 ;;
        *) exit 2 ;;
      esac ;;
   *) exit 2 ;;
 esac
 
-while ! problem=$(check_python "$python" 2>&1); do
-  printf '%s\n' "$problem" >&2
-  if python=$(pick_python); then
-    [ -n "$python" ] || exit 0
+if [ "${1:-}" = --check-environment ]; then
+  if [ -z "$python" ]; then
+    printf '%s\n%s\n' "$problem" "$hint" >&2
+    exit 1
+  fi
+  printf '%s\n' "$report"
+  exit 0
+fi
+
+while [ -z "$python" ]; do
+  if [ -n "$problem" ]; then
+    message "$problem
+$hint" || :
+  fi
+  if selected=$(pick_python); then
+    [ -n "$selected" ] || exit 0
+    if check_python "$selected"; then python=$selected; fi
   else
     status=$?
     if [ "$os" = Linux ] && [ "$status" -eq 1 ]; then exit 0; fi
     exit "$status"
   fi
 done
-if ! problem=$("$python" -E -s -X utf8 launch_studio.py 2>&1); then
+remember 2>/dev/null || :
+if ! problem=$("$python" -B -E -s -X utf8 launch_studio.py 2>&1); then
   message "$problem" || :
   exit 1
 fi

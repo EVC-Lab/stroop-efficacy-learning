@@ -153,7 +153,7 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 | JSON key path | Type | 中文含义 / English definition |
 | --- | --- | --- |
 | `app_version` | string | 实际运行的源码版或发行包版本标签。 / Application version label. |
-| `package_kind` | enum | `source` 源码、`standalone` 完整包、`studio` 轻量包。 / Source, standalone bundle, or Studio package. |
+| `package_kind` | enum | `source` 源码、`standalone` 完整包、`studio` Local PsychoPy 轻量包（历史固定代码）。 / Source, standalone bundle, or Local PsychoPy package (legacy code `studio`). |
 | `code_commit` | string | 源码提交或状态标识，例如 `unknown` 或带 `-dirty`。 / Source revision or provenance status. |
 | `entrypoint_sha256` | string | 入口脚本 SHA-256。 / Entrypoint SHA-256. |
 | `module_sha256[].path` | string | 仓库相对路径，也包括指导语文件。 / Repository-relative path, including instructions. |
@@ -162,7 +162,7 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 | `keyboard_backend` | string | 本次使用的定时键盘后端。 / Timed keyboard backend in use. |
 | `refresh_hz` | number or `null` | 有效实测刷新率，单位 Hz；未获得有效测量时为 `null`。 / Valid measured refresh rate in Hz; `null` if no valid measurement is available. |
 | `frame_period_s` | number | 程序实际用于计时估算的帧长，单位秒。`refresh_hz` 为 `null` 时，此字段仍记录所用的备用帧长。 / Frame period used for timing estimates, in seconds. Records the fallback period when `refresh_hz` is `null`. |
-| `runtime_environment.python` | string, optional | 轻量版实际 Python 版本。 / Actual Python version observed in Studio. |
+| `runtime_environment.python` | string, optional | 轻量版实际 Python 版本。 / Actual Python version used by the Local PsychoPy package. |
 | `runtime_environment.psychopy` | string, optional | 轻量版实际 PsychoPy 版本。 / Actual PsychoPy version. |
 | `runtime_environment.psychtoolbox` | string, optional | 轻量版实际 Psychtoolbox 版本。 / Actual Psychtoolbox version. |
 | `build_info` | object or `null` | 发行包构建清单；源码运行时为 `null`。 / Package build manifest, `null` for source runs. |
@@ -175,7 +175,7 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 | `build_info.python_version` | string | 构建 Python 版本。 / Build Python version. |
 | `build_info.psychopy_version` | string | 构建时 PsychoPy 版本。 / Build PsychoPy version. |
 | `build_info.pyinstaller_version` | string, optional | 完整包构建使用的 PyInstaller 版本。 / PyInstaller version for the standalone bundle. |
-| `build_info.package_kind` | enum, optional | 轻量包构建明确记为 `studio`；顶层 `package_kind` 区分所有形态。 / Studio build marker; use the top-level key for all variants. |
+| `build_info.package_kind` | enum, optional | 轻量包构建明确记为 `studio`；顶层 `package_kind` 区分所有形态。 / Legacy marker for the Local PsychoPy build; use the top-level key for all variants. |
 | `build_info.target_platform` | string | 构建目标操作系统标识。 / Build target platform identifier. |
 | `build_info.target_machine` | string | 构建目标架构标识。 / Build target machine architecture. |
 | `build_info.built_at` | string | 带 UTC 偏移的 ISO 8601 构建时间。 / ISO 8601 build time with UTC offset. |

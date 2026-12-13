@@ -1,31 +1,42 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 internal static class StudioLauncher
 {
     private static readonly string Root = Path.Combine(
-        Path.GetFullPath(Path.GetTempPath()), "EVC-Studio-" + Guid.NewGuid().ToString("N"));
-    private const string Title = "Stroop 实验 · Studio 轻量版";
+        Path.GetFullPath(Path.GetTempPath()), "EVC-Local-" + Guid.NewGuid().ToString("N"));
+    private const string Title = "Stroop 实验 · Local PsychoPy 轻量版";
+    private const string Prefix = "STROOP_ENV=";
 
     [STAThread]
     private static int Main(string[] args)
     {
         bool reportOnly = args.Length == 1 && args[0] == "--build-info";
         bool checkOnly = args.Length > 0 && args[0] == "--check-environment";
+        bool choose = args.Length == 1 && args[0] == "--choose-python";
+        bool specified = args.Length == 2 && (checkOnly || args[0] == "--python");
         bool unpacked = false;
         try
         {
-            // Python 自检按 UTF-8 读取重定向的错误信息，不沿用系统代码页。
-            if (checkOnly || reportOnly)
+            if (args.Length > 0 && !choose)
                 Console.SetError(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false))
                     { AutoFlush = true });
+            if (args.Length != 0 && !reportOnly && !choose && !specified &&
+                !(checkOnly && args.Length == 1))
+            {
+                Console.Error.WriteLine("--build-info | --check-environment [python.exe] | --python python.exe | --choose-python");
+                return 2;
+            }
 
             string json;
             using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("StudioPayload"))
@@ -35,68 +46,94 @@ internal static class StudioLauncher
                     json = reader.ReadToEnd();
                 if (reportOnly)
                 {
-                    byte[] bytes = Encoding.UTF8.GetBytes(json);
-                    using (var stdout = Console.OpenStandardOutput())
-                        stdout.Write(bytes, 0, bytes.Length);
+                    WriteOutput(json);
                     return 0;
                 }
                 Directory.CreateDirectory(Root);
                 unpacked = true;
                 zip.ExtractToDirectory(Root);
             }
-            var metadata = new JavaScriptSerializer().DeserializeObject(json)
-                as System.Collections.Generic.Dictionary<string, object>;
+            var metadata = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
             string version = (string)metadata["psychopy_version"];
             Version parsedVersion;
             if (!Version.TryParse(version, out parsedVersion))
                 throw new InvalidDataException("程序包的 PsychoPy 版本无效。");
 
-            string defaultPython = Path.Combine(
-                Environment.GetEnvironmentVariable("STROOP_STUDIO_APPDATA_DIR") ??
-                    Environment.GetEnvironmentVariable("APPDATA") ??
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "psychopy4", ".python", version, "Scripts", "python.exe"
-            );
-            if (checkOnly)
+            // Build smoke checks must not consult the real profile or installed software.
+            string isolated = Environment.GetEnvironmentVariable("STROOP_STUDIO_APPDATA_DIR");
+            string local = isolated ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string roaming = isolated ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string cache = Path.Combine(local, "EVC-Lab", "stroop-efficacy-learning", "local-psychopy.txt");
+            string python = null;
+            string report = null;
+            string hint = "需要 64 位 Python 3.11、PsychoPy " + version + "、PyQt6 和 PTB 键盘。"
+                + "\n请选择可信环境中的 python.exe，或改用完整独立版（Standalone Bundle）。";
+            string problem = null;
+            if (!choose)
             {
-                string diagnostic = CheckPython(args.Length == 2 ? args[1] : defaultPython);
-                if (diagnostic != null)
-                    Console.Error.WriteLine(diagnostic);
-                return diagnostic == null ? 0 : 1;
+                var paths = specified ? new[] { args[1] } :
+                    Candidates(cache, local, roaming, version, isolated != null);
+                var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var reasons = new List<string>();
+                foreach (string path in paths)
+                {
+                    if (!tried.Add(path)) continue;
+                    string failure = CheckPython(path, out report);
+                    if (failure == null)
+                    {
+                        python = path;
+                        break;
+                    }
+                    reasons.Add(path + "\n" + failure);
+                }
+                if (python == null)
+                {
+                    problem = reasons.Count == 0
+                        ? "未找到已安装的 PsychoPy Standalone 或已初始化的 Studio 环境。"
+                        : string.Join("\n\n", reasons);
+                    if (checkOnly || specified)
+                    {
+                        Console.Error.WriteLine(problem + "\n" + hint);
+                        return 1;
+                    }
+                }
+                if (checkOnly)
+                {
+                    WriteOutput(report + "\n");
+                    return 0;
+                }
             }
 
-            string python = defaultPython;
-            string problem = CheckPython(python);
-            while (problem != null)
+            while (python == null)
             {
-                if (MessageBox.Show(
-                    "需要一个可用的 PsychoPy Studio " + version + " 环境。\n\n" + problem +
-                    "\n\n点“确定”选择环境 Scripts 文件夹中的 python.exe。" +
-                    "\n如果尚未初始化环境，请先打开 Studio，或下载完整 Bundle。",
-                    Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information
-                ) != DialogResult.OK)
+                if (problem != null && MessageBox.Show(
+                    problem + "\n\n" + hint, Title, MessageBoxButtons.OKCancel,
+                    MessageBoxIcon.Information) != DialogResult.OK)
                     return 0;
-
                 using (var dialog = new OpenFileDialog())
                 {
-                    dialog.Title = "选择 PsychoPy Studio 环境的 python.exe";
+                    dialog.Title = "选择本机 PsychoPy 环境的 python.exe";
                     dialog.Filter = "Python 解释器 (python.exe)|python.exe";
                     dialog.CheckFileExists = true;
                     if (dialog.ShowDialog() != DialogResult.OK)
                         return 0;
-                    python = dialog.FileName;
+                    problem = CheckPython(dialog.FileName, out report);
+                    if (problem == null)
+                        python = dialog.FileName;
+                    else
+                        problem = dialog.FileName + "\n" + problem;
                 }
-                problem = CheckPython(python);
             }
 
-            string failure = RunPython(python, false);
-            if (failure != null)
-                throw new InvalidOperationException(failure);
+            SaveSelection(cache, python);
+            string error = RunPython(python, false, out report);
+            if (error != null)
+                throw new InvalidOperationException(error);
             return 0;
         }
         catch (Exception error)
         {
-            if (checkOnly || reportOnly)
+            if (checkOnly || reportOnly || specified)
                 Console.Error.WriteLine(error.Message);
             else
                 MessageBox.Show(error.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -113,37 +150,143 @@ internal static class StudioLauncher
         }
     }
 
-    private static string CheckPython(string python)
+    private static void WriteOutput(string message)
     {
-        if (!Path.IsPathRooted(python) ||
-            !string.Equals(Path.GetFileName(python), "python.exe", StringComparison.OrdinalIgnoreCase) ||
-            !File.Exists(python))
-            return "未找到可用的 python.exe。\n" + python;
+        byte[] bytes = Encoding.UTF8.GetBytes(message);
+        using (var stdout = Console.OpenStandardOutput())
+            stdout.Write(bytes, 0, bytes.Length);
+    }
+
+    private static bool LocalPath(string path)
+    {
+        if (string.IsNullOrEmpty(path) || path.Length < 3 || !char.IsLetter(path[0]) ||
+            path[1] != ':' || (path[2] != '\\' && path[2] != '/') ||
+            path.IndexOfAny(Path.GetInvalidPathChars()) != -1)
+            return false;
+        return new DriveInfo(path.Substring(0, 1)).DriveType == DriveType.Fixed;
+    }
+
+    private static string ReadSelection(string path)
+    {
         try
         {
-            return RunPython(python, true);
+            if (LocalPath(path) && File.Exists(path) && new FileInfo(path).Length < 4096)
+                return File.ReadAllText(path, Encoding.UTF8).Trim();
         }
-        catch (Win32Exception error)
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return null;
+    }
+
+    private static void SaveSelection(string path, string python)
+    {
+        // A read-only user profile should not block a verified interpreter.
+        try
         {
-            return error.Message;
+            if (!LocalPath(path) || python == ReadSelection(path)) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temp = path + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(temp, python, new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally { File.Delete(temp); }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private static string RegisteredInstall(RegistryHive hive, RegistryView view)
+    {
+        // PsychoPy's NSIS installer writes UninstallDir, not an executable command.
+        const string key = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PsychoPy";
+        try
+        {
+            using (var basis = RegistryKey.OpenBaseKey(hive, view))
+            using (var record = basis.OpenSubKey(key))
+            {
+                if (record != null && (record.GetValue("Publisher") as string) == "Open Science Tools Ltd")
+                    return record.GetValue("UninstallDir") as string;
+            }
+        }
+        catch (SecurityException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (IOException) { }
+        return null;
+    }
+
+    private static IEnumerable<string> StandaloneRoots(string local, bool isolated)
+    {
+        if (!isolated)
+        {
+            foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+                foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+                    yield return RegisteredInstall(hive, view);
+            yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PsychoPy");
+        }
+        yield return Path.Combine(local, "Programs", "PsychoPy");
+    }
+
+    private static IEnumerable<string> Candidates(string cache, string local, string roaming,
+                                                   string version, bool isolated)
+    {
+        string saved = ReadSelection(cache);
+        if (!string.IsNullOrEmpty(saved)) yield return saved;
+        foreach (string folder in StandaloneRoots(local, isolated))
+        {
+            if (!LocalPath(folder) || !File.Exists(Path.Combine(folder, "uninst.exe"))) continue;
+            string packages = Path.Combine(folder, "Lib", "site-packages");
+            if (File.Exists(Path.Combine(packages, "psychopy", "__init__.py")) &&
+                File.Exists(Path.Combine(packages, "psychopy_app", "psychopyApp.py")))
+                yield return Path.Combine(folder, "python.exe");
+        }
+        if (!LocalPath(roaming)) yield break;
+        foreach (string name in new[] { version, "current" })
+        {
+            string folder = Path.Combine(roaming, "psychopy4", ".python", name);
+            if (File.Exists(Path.Combine(folder, "pyvenv.cfg")))
+                yield return Path.Combine(folder, "Scripts", "python.exe");
         }
     }
 
-    private static string RunPython(string python, bool checkOnly)
+    private static string CheckPython(string python, out string report)
     {
+        report = null;
+        try
+        {
+            if (!LocalPath(python) ||
+                !string.Equals(Path.GetFileName(python), "python.exe", StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(python))
+                return "未找到本机固定磁盘上的 python.exe，请使用完整路径。";
+            return RunPython(python, true, out report);
+        }
+        catch (Win32Exception error) { return error.Message; }
+        catch (IOException error) { return error.Message; }
+        catch (UnauthorizedAccessException error) { return error.Message; }
+        catch (ArgumentException error) { return error.Message; }
+    }
+
+    private static string RunPython(string python, bool checkOnly, out string report)
+    {
+        report = null;
         string script = Path.Combine(Root, "launch_studio.py");
         var start = new ProcessStartInfo(python)
         {
-            Arguments = "-E -s -X utf8 \"" + script + "\"" + (checkOnly ? " --check-environment" : ""),
+            Arguments = "-B -E -s -X utf8 \"" + script + "\"" + (checkOnly ? " --check-environment" : ""),
             WorkingDirectory = Root,
             UseShellExecute = false,
             CreateNoWindow = true,
+            RedirectStandardOutput = checkOnly,
             RedirectStandardError = true,
             StandardErrorEncoding = Encoding.UTF8
         };
+        if (checkOnly) start.StandardOutputEncoding = Encoding.UTF8;
         using (var process = Process.Start(start))
         {
             var errors = process.StandardError.ReadToEndAsync();
+            var output = checkOnly ? process.StandardOutput.ReadToEndAsync() : null;
             if (checkOnly && !process.WaitForExit(60000))
             {
                 process.Kill();
@@ -151,7 +294,13 @@ internal static class StudioLauncher
             }
             process.WaitForExit();
             if (process.ExitCode == 0)
-                return null;
+            {
+                if (!checkOnly) return null;
+                foreach (string line in output.GetAwaiter().GetResult().Split('\n'))
+                    if (line.StartsWith(Prefix, StringComparison.Ordinal))
+                        report = line.Substring(Prefix.Length).Trim();
+                return !string.IsNullOrEmpty(report) ? null : "未收到运行环境自检结果。";
+            }
             string message = errors.GetAwaiter().GetResult().Trim();
             if (message.Length > 1500)
                 message = message.Substring(message.Length - 1500);

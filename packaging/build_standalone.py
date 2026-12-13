@@ -28,7 +28,7 @@ PLATFORM_TAGS = {
     "macos-x64": ("darwin", "x64"),
     "macos-arm64": ("darwin", "arm64"),
 }
-STUDIO_SUFFIXES = {
+LOCAL_PSYCHOPY_SUFFIXES = {
     "windows-x64": ".exe",
     "linux-x64": ".AppImage",
     "macos-x64": ".dmg",
@@ -55,8 +55,8 @@ def package_name(version, platform_tag):
     return f"{APP_NAME}-{version}-{platform_tag}{suffix}"
 
 
-def studio_package_name(version, platform_tag):
-    return f"{APP_NAME}-{version}-{platform_tag}-studio{STUDIO_SUFFIXES[platform_tag]}"
+def local_psychopy_package_name(version, platform_tag):
+    return f"{APP_NAME}-{version}-{platform_tag}-local-psychopy{LOCAL_PSYCHOPY_SUFFIXES[platform_tag]}"
 
 
 def executable_path(dist_root):

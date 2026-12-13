@@ -1,4 +1,4 @@
-"""Exercise Studio launcher validation and lightweight package construction."""
+"""Exercise Local PsychoPy validation and lightweight package construction."""
 
 import hashlib
 import json
@@ -49,6 +49,7 @@ class LauncherTests(unittest.TestCase):
             launch_experiment=unittest.mock.Mock(),
         )
         psychopy = SimpleNamespace(__version__="2026.2.5")
+        qtcore = SimpleNamespace(PYQT_VERSION_STR="6.12.1", QT_VERSION_STR="6.12.1")
         with (
             patch.object(runtime, "bundled_build_info", return_value=info),
             patch.object(
@@ -56,7 +57,16 @@ class LauncherTests(unittest.TestCase):
             ),
             patch.object(launcher.platform, "machine", return_value="x86_64"),
             patch.object(sys, "version_info", (3, 11, 0)),
-            patch.dict(sys.modules, {"psychopy": psychopy, "run": run}),
+            patch.dict(
+                sys.modules,
+                {
+                    "psychopy": psychopy,
+                    "run": run,
+                    "psychtoolbox": SimpleNamespace(__version__="3.0.19.14"),
+                    "PyQt6": SimpleNamespace(QtCore=qtcore),
+                    "PyQt6.QtCore": qtcore,
+                },
+            ),
         ):
             with patch.object(sys, "argv", ["launch_studio.py", "--check-environment"]):
                 launcher.launch()
@@ -84,6 +94,31 @@ class LauncherTests(unittest.TestCase):
             with patch.object(runtime, "bundled_build_info", return_value=None):
                 with self.assertRaisesRegex(RuntimeError, "构建信息"):
                     launcher.launch()
+
+
+def probe_report(executable, *, status=0, stderr=b""):
+    stdout = json.dumps(
+        {
+            "executable": str(executable),
+            "python": "3.11.13",
+            "psychopy": "2026.2.5",
+            "pyqt6": "6.12.1",
+            "qt": "6.12.1",
+            "psychtoolbox": "3.0.19.14",
+        }
+    ).encode()
+    return SimpleNamespace(returncode=status, stderr=stderr, stdout=stdout)
+
+
+def automatic_probe_python(root, version="2026.2.5"):
+    return (
+        root
+        / "CI Studio 环境"
+        / "psychopy4"
+        / ".python"
+        / version
+        / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    )
 
 
 class StudioBuildTests(unittest.TestCase):
@@ -332,7 +367,11 @@ class StudioBuildTests(unittest.TestCase):
             if command[1:3] == ["-m", "venv"]:
                 (Path(command[-1]) / "site-packages").mkdir(parents=True)
                 return SimpleNamespace(returncode=0)
-            return SimpleNamespace(returncode=1 if len(calls) == 1 else 0, stderr=b"")
+            if len(calls) == 1 or "不存在的环境" in command[-1]:
+                return SimpleNamespace(returncode=1, stderr=b"")
+            return probe_report(
+                command[-1] if len(command) == 3 else automatic_probe_python(self.root)
+            )
 
         with (
             patch.object(
@@ -357,7 +396,7 @@ class StudioBuildTests(unittest.TestCase):
         )
         self.assertEqual(pth.read_text(), "ci-site-packages\n")
         self.assertEqual(
-            calls[-1], [str(launcher_path), "--check-environment", sys.executable]
+            calls[-2], [str(launcher_path), "--check-environment", sys.executable]
         )
 
         with patch.object(studio.subprocess, "check_output", return_value=b"{}"):
@@ -391,8 +430,9 @@ class StudioBuildTests(unittest.TestCase):
         def run_with_failure(command, **kwargs):
             if command[1:] == ["--check-environment"]:
                 run_with_failure.calls += 1
-                return SimpleNamespace(
-                    returncode=1 if run_with_failure.calls == 1 else 0, stderr=b""
+                return probe_report(
+                    automatic_probe_python(self.root),
+                    status=1 if run_with_failure.calls == 1 else 0,
                 )
             return run(command, **kwargs)
 
@@ -408,6 +448,44 @@ class StudioBuildTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "invalid interpreter"):
                 studio.check_application(self.root / "launcher", info, self.root)
+
+    def test_application_rejects_unexpected_interpreter_and_silent_fallback(self):
+        info = {"psychopy_version": "2026.2.5"}
+        for expected in ("没有报告预期", "不应回退"):
+            with self.subTest(expected=expected):
+
+                def run(command, **kwargs):
+                    if command[1:3] == ["-m", "venv"]:
+                        (Path(command[-1]) / "site-packages").mkdir(
+                            parents=True, exist_ok=True
+                        )
+                        return SimpleNamespace(returncode=0)
+                    if len(command) == 2 and len(calls) == 0:
+                        calls.append(command)
+                        return SimpleNamespace(returncode=1, stderr=b"")
+                    chosen = (
+                        command[-1]
+                        if len(command) == 3
+                        else automatic_probe_python(self.root)
+                    )
+                    if expected == "没有报告预期":
+                        chosen = self.root / "wrong-python"
+                    return probe_report(chosen)
+
+                calls = []
+                with (
+                    patch.object(
+                        studio.subprocess,
+                        "check_output",
+                        return_value=json.dumps(info).encode(),
+                    ),
+                    patch.object(studio.subprocess, "run", side_effect=run),
+                    patch.object(
+                        studio.sysconfig, "get_path", return_value="ci-site-packages"
+                    ),
+                    self.assertRaisesRegex(RuntimeError, expected),
+                ):
+                    studio.check_application(self.root / "launcher", info, self.root)
 
     def test_appimage_notice_integrity(self):
         notices = self.root / "squashfs-root" / studio.APPIMAGE_NOTICES

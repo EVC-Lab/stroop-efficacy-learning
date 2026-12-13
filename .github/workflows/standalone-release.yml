@@ -67,7 +67,7 @@ jobs:
         run: python packaging/build_standalone.py --tag "$RELEASE_TAG" --validate-tag
         shell: bash
 
-      - name: Build and smoke test the Studio edition
+      - name: Build and smoke test the Local PsychoPy edition
         env:
           PLATFORM_TAG: ${{ matrix.platform_tag }}
         run: |

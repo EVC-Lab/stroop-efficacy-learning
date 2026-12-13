@@ -190,7 +190,7 @@ def check_studio_metadata(root):
             entry_hash,
             module_hashes,
         )
-        assert "Studio" in runtime.display_version(entrypoint)
+        assert "Local PsychoPy" in runtime.display_version(entrypoint)
 
         data = root.parent / "studio-data"
         assert (
@@ -312,7 +312,9 @@ def check_publish_retry(directory):
         archive.with_name(archive.name + ".sha256").write_text(
             f"{builder.sha256(archive)}  {archive.name}\n", encoding="ascii"
         )
-        launcher = directory / builder.studio_package_name(version, platform_tag)
+        launcher = directory / builder.local_psychopy_package_name(
+            version, platform_tag
+        )
         launcher.write_bytes(b"fixture standalone launcher")
         digest = builder.sha256(launcher)
         launcher.with_name(launcher.name + ".sha256").write_text(

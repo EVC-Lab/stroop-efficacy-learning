@@ -647,8 +647,28 @@ def verify_local_modes_without_project(settings, root):
     assert history.call_args.kwargs["quick_root"] == quick_archive
 
 
+def verify_local_environment():
+    shown = []
+
+    def show(dialog):
+        shown.append(dialog)
+        return 0
+
+    with (
+        patch.object(QtWidgets.QMessageBox, "exec", show),
+        patch.object(sys, "executable", "C:/Synthetic <Environment>/python.exe"),
+    ):
+        operator.show_local_environment(None)
+    [dialog] = shown
+    assert dialog.textFormat() is QtCore.Qt.TextFormat.PlainText
+    assert "PsychoPy" in dialog.text()
+    assert "C:/Synthetic <Environment>/python.exe" in dialog.informativeText()
+    assert "--choose-python" in dialog.informativeText()
+
+
 if __name__ == "__main__":
     operator.ensureQtApp()
+    verify_local_environment()
     with TemporaryDirectory() as directory, patch.dict(os.environ, {DATA_DIR_ENV: ""}):
         root = Path(directory)
         store = QtCore.QSettings(

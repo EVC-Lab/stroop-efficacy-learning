@@ -30,7 +30,7 @@ class PublisherTests(unittest.TestCase):
         self.bundle = self.directory / publisher.package_name(
             self.version, self.platform
         )
-        self.studio = self.directory / publisher.studio_package_name(
+        self.local_psychopy = self.directory / publisher.local_psychopy_package_name(
             self.version, self.platform
         )
         self.info = {
@@ -43,21 +43,43 @@ class PublisherTests(unittest.TestCase):
             archive.writestr(
                 f"{publisher.APP_NAME}/build-info.json", json.dumps(self.info)
             )
-        self.studio.write_bytes(b"synthetic launcher")
-        for package in (self.bundle, self.studio):
+        self.local_psychopy.write_bytes(b"synthetic launcher")
+        for package in (self.bundle, self.local_psychopy):
             digest = hashlib.sha256(package.read_bytes()).hexdigest()
             package.with_name(package.name + ".sha256").write_text(
                 f"{digest}  {package.name}\n", encoding="ascii"
             )
-        self.proof = self.studio.with_name(self.studio.name + ".build.json")
+        self.proof = self.local_psychopy.with_name(
+            self.local_psychopy.name + ".build.json"
+        )
         self.proof_info = {
-            "sha256": hashlib.sha256(self.studio.read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256(self.local_psychopy.read_bytes()).hexdigest(),
             "build_info": {**self.info, "package_kind": "studio"},
         }
         self.proof.write_text(json.dumps(self.proof_info), encoding="utf-8")
 
     def verify(self):
         return publisher.verified_files(self.directory, self.version, self.commit)
+
+    def test_local_psychopy_asset_names_are_used_for_all_platforms(self):
+        expected = {
+            "windows-x64": ".exe",
+            "linux-x64": ".AppImage",
+            "macos-arm64": ".dmg",
+            "macos-x64": ".dmg",
+        }
+        for tag, suffix in expected.items():
+            with self.subTest(tag=tag):
+                self.assertEqual(
+                    publisher.local_psychopy_package_name(self.version, tag),
+                    f"{publisher.APP_NAME}-{self.version}-{tag}-local-psychopy{suffix}",
+                )
+        obsolete = self.local_psychopy.with_name(
+            self.local_psychopy.name.replace("-local-psychopy", "-studio")
+        )
+        self.local_psychopy.rename(obsolete)
+        with self.assertRaisesRegex(RuntimeError, "附件目录"):
+            self.verify()
 
     def test_asset_set_checksum_platform_and_kind_must_match(self):
         self.assertEqual(len(self.verify()), 4)
@@ -67,9 +89,11 @@ class PublisherTests(unittest.TestCase):
             self.verify()
         extra.unlink()
 
-        checksum = self.studio.with_name(self.studio.name + ".sha256")
+        checksum = self.local_psychopy.with_name(self.local_psychopy.name + ".sha256")
         original = checksum.read_text(encoding="ascii")
-        checksum.write_text("0" * 64 + "  " + self.studio.name, encoding="ascii")
+        checksum.write_text(
+            "0" * 64 + "  " + self.local_psychopy.name, encoding="ascii"
+        )
         with self.assertRaisesRegex(RuntimeError, "SHA-256"):
             self.verify()
         checksum.write_text(original, encoding="ascii")

@@ -1,16 +1,32 @@
-"""由轻量版启动器执行。使用本机 Studio 环境验证及运行实验。"""
+"""Validate the local interpreter and run the packaged experiment."""
 
+import json
 import platform
 import sys
 from pathlib import Path
 
 
-# 此入口随 Studio 一起打包，构建和发布脚本也可直接复用规则，无需携带构建工具。
 def platform_key(system, machine):
-    """比较时统一架构别名；构建记录仍保留平台报告的原值。"""
+    """Normalize architecture aliases without changing the build record."""
     machine = machine.lower()
     aliases = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}
     return system, aliases.get(machine, machine)
+
+
+def environment_report():
+    """Report the active venv path, not the symlink target of its executable."""
+    import psychopy
+    import psychtoolbox
+    from PyQt6 import QtCore
+
+    return {
+        "executable": sys.executable,
+        "python": platform.python_version(),
+        "psychopy": psychopy.__version__,
+        "pyqt6": QtCore.PYQT_VERSION_STR,
+        "qt": QtCore.qVersion(),
+        "psychtoolbox": psychtoolbox.__version__,
+    }
 
 
 def launch():
@@ -19,7 +35,7 @@ def launch():
 
     info = bundled_build_info(required=True)
     if info is None or info.get("package_kind") != "studio":
-        raise RuntimeError("缺少 Studio 轻量版构建信息。请重新解压整个程序包。")
+        raise RuntimeError("缺少 Local PsychoPy 轻量版构建信息。请重新解压整个程序包。")
     expected = info["psychopy_version"]
     expected_machine = info["target_machine"]
     target = platform_key(info["target_platform"], expected_machine)
@@ -29,7 +45,8 @@ def launch():
         or platform_key(sys.platform, platform.machine()) != target
     ):
         raise RuntimeError(
-            f"请选择 {expected_machine.lower()} 平台的 Python 3.11 环境。"
+            f"需要 {expected_machine.lower()} 平台的 64 位 Python 3.11；"
+            f"当前为 Python {platform.python_version()}（{platform.machine()}）。"
         )
 
     import psychopy
@@ -45,7 +62,7 @@ def launch():
     from run import launch_experiment, open_timed_keyboard
 
     if sys.argv[1:] == ["--check-environment"]:
-        # 通过正常入口导入 Qt、PsychoPy 和 PTB，再验证 PTB 键盘能初始化。
+        # Exercise the real Qt imports and PTB backend, not just package metadata.
         keyboard = open_timed_keyboard()
         keyboard.stop()
     else:
@@ -55,5 +72,10 @@ def launch():
 if __name__ == "__main__":
     try:
         launch()
+        if sys.argv[1:] == ["--check-environment"]:
+            # Launchers strip unrelated library startup messages before reporting.
+            print("\nSTROOP_ENV=" + json.dumps(environment_report()), flush=True)
+    except ModuleNotFoundError as error:
+        sys.exit(f"所选 Python 缺少运行依赖：{error.name}。")
     except Exception as error:
         sys.exit(f"{type(error).__name__}：{error}")

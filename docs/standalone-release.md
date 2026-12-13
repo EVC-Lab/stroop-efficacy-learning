@@ -1,12 +1,12 @@
 # 独立版发布机制
 
-Pull request、`main` 推送和手动 CI 会构建并测试四个平台各自的完整 Bundle 和 Studio 轻量版。若发布采用 `standalone-vX.Y.Z` 或 `standalone-vX.Y.Z-rc.N` 标签的 GitHub Release，八个程序包均通过启动自检后才上传程序包和 SHA-256 文件。
+Pull request、`main` 推送和手动 CI 会构建并测试四个平台各自的完整 Bundle 和 Local PsychoPy 轻量版。若发布采用 `standalone-vX.Y.Z` 或 `standalone-vX.Y.Z-rc.N` 标签的 GitHub Release，八个程序包均通过启动自检后才上传程序包和 SHA-256 文件。
 
 ## 发布步骤
 
 1. 在 `main` 合并已通过常规测试的代码，并完成该版本要求的预测试和设备验收。独立版不替代 Issue #7 的协议锁定。
 2. 确定版本号后，以目标提交创建并发布 GitHub Release，标签使用 `standalone-v1.0.0` 这样的格式。不要复用或移动已经发布的标签。
-3. `Standalone package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，安装 `packaging/requirements-standalone.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。各平台 CI 从实际轻量产物读取构建信息，并验证标准位置、指定解释器和缺少环境三种情况。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
+3. `Standalone package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，安装 `packaging/requirements-standalone.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。各平台 CI 从实际轻量产物读取构建信息，并验证已知位置、指定解释器和缺少环境的情况。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
 4. 八个程序包通过后，发布任务核对标签、包内源码提交和 SHA-256，再按发布事件的 Release ID 上传缺失附件。轻量版的构建任务从实际产物读取版本并与文件摘要一并交给发布任务核对。十六个附件都通过远端摘要核对后，最后上传 `release-manifest.json`，标记整套附件齐备。
 5. 从同一个 Release 下载 `release-manifest.json`、目标平台的程序包及其 `.sha256` 文件。分别计算程序包和 `.sha256` 文件本身的 SHA-256，按文件名逐项与发布清单的 `sha256` 条目比对。若附件或清单条目缺失，或任一摘要不一致，暂停使用并联系发布者核对。在实际采集设备完成下述人工验收后才投入使用。
 
@@ -16,25 +16,40 @@ Pull request、`main` 推送和手动 CI 会构建并测试四个平台各自的
 
 自动生成的目标为：
 
-| Runner | 目标平台 | 完整 Bundle 文件名末尾 | Studio 轻量版文件名末尾 |
+| Runner | 目标平台 | 完整 Bundle 文件名末尾 | Local PsychoPy 轻量版文件名末尾 |
 | --- | --- | --- | --- |
-| `windows-2025` | Windows x64 | `windows-x64.zip` | `windows-x64-studio.exe` |
-| `ubuntu-24.04` | Linux x64 | `linux-x64.tar.gz` | `linux-x64-studio.AppImage` |
-| `macos-15` | macOS Apple Silicon | `macos-arm64.zip` | `macos-arm64-studio.dmg` |
-| `macos-15-intel` | macOS Intel | `macos-x64.zip` | `macos-x64-studio.dmg` |
+| `windows-2025` | Windows x64 | `windows-x64.zip` | `windows-x64-local-psychopy.exe` |
+| `ubuntu-24.04` | Linux x64 | `linux-x64.tar.gz` | `linux-x64-local-psychopy.AppImage` |
+| `macos-15` | macOS Apple Silicon | `macos-arm64.zip` | `macos-arm64-local-psychopy.dmg` |
+| `macos-15-intel` | macOS Intel | `macos-x64.zip` | `macos-x64-local-psychopy.dmg` |
 
-## Studio 轻量版
+## Local PsychoPy 轻量版
 
-1. 首次打开 PsychoPy Studio 2026.2.5，等待 Studio 初始化该版本的 Python 环境。
-2. 下载对应平台的轻量文件。Windows 双击 EXE。macOS 打开 DMG 后启动其中的应用。Linux 为 AppImage 添加执行权限后运行。Linux 如无法使用 FUSE，可在终端用 `--appimage-extract-and-run` 启动。
-3. 启动器检查默认位置。Windows 从 `%APPDATA%`、macOS 从 `~/Library/Application Support`、Linux 从 `$XDG_CONFIG_HOME`（默认 `~/.config`）查找 `psychopy4/.python/2026.2.5`。将环境安装在自定义位置时，在提示窗口选择其中的 `Scripts/python.exe` 或 `bin/python`。Linux 可用 Zenity 或 KDialog 选择，也可在终端用 `--python /完整路径` 指定。启动前检查 Python 3.11、处理器架构、实际 PsychoPy 版本、Qt 和 PTB 键盘。
-4. 没有可用环境时，下载同一 Release 中对应平台的完整 Bundle。两种发行形式共用实验代码和持久数据目录。轻量版在会话元数据中记录实际 Python、PsychoPy 和 Psychtoolbox 版本。
+**先选运行方式。** 轻量版不自带运行环境，也不要求安装 Studio。已具备兼容的本机环境，可以下载 `-local-psychopy`；没有环境或实验室电脑无法在线配置时，优先用完整 Bundle。历史 Release 的 `-studio` 附件和标签保持原样；v7 的历史固定代码 `package_kind=studio` 也不改名。
+
+1. 先使用明确指定或上次验证成功的解释器。未曾指定或已记住的路径失效时，按固定顺序查找支持的本机位置：Windows 官方 PsychoPy Standalone、已初始化的 PsychoPy Studio 环境等。只装 Studio 但未初始化，不会被当成可用环境。
+2. 候选解释器必须通过 Python 3.11、目标架构、运行时 PsychoPy 2026.2.5、Qt 和 PTB 键盘检查。发现不等于兼容。官方 Standalone 请选择匹配的 **Python 3.11** 安装包，实际能否使用以检查结果为准；不把 Python 3.10 包或其他版本当成等价。
+3. 都失败时手选已安装环境的 `python.exe` 或 `bin/python`，也可从命令行用 `--python <完整解释器路径>` 指定。明确指定失败会说明原因，不悄悄切到别的环境。实验员窗口的「本机环境…」显示实际解释器和版本；如要改用其他解释器，关闭程序后用 `--choose-python` 启动轻量版。启动器不联网、安装、升级或改写所选环境。
+4. Windows 双击 EXE；macOS 打开 DMG 并运行包内应用；Linux 为 AppImage 添加执行权限后运行，没有 FUSE 时可用 `--appimage-extract-and-run`。轻量版会在会话元数据记录实际 Python、PsychoPy 和 Psychtoolbox 版本，两类发行形式的实验代码一致。
+
+### 用独立虚拟环境准备运行
+
+例如在联网的 Windows x64 电脑上，用同架构的 Python 3.11 准备 venv（以下三项是本项目本机冒烟测试使用的版本）：
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install "psychopy==2026.2.5" "PyQt6==6.12.1" "psychtoolbox==3.0.19.14"
+```
+
+将该解释器交给轻量启动器检查。所需系统库或可用的依赖轮子可能因平台而异。若要给离线采集机单独准备环境，请在相同操作系统、架构和 Python 版本的联网机器上准备完整 wheelhouse，并在目标机用 `pip install --no-index --find-links <wheelhouse>` 安装；不要假定可把另一台机器的 venv 直接拷过去。部署上更简单的选择是完整 Bundle。
+
+参考：[PsychoPy 官方安装说明](https://psychopy.org/download)、[2026.2.5 上游发布说明](https://github.com/psychopy/psychopy/releases/tag/2026.2.5)。官方安装版实机组合需在采集机逐项验收；CI 的模拟目录不是官方安装实测。
 
 Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、源码和对应的 AppImage 运行时构建材料。使用 `--appimage-extract` 可在解出的 `usr/share/doc/appimage-runtime/` 目录中查看。
 
 ## 源码适配
 
-- `stroop_efficacy/runtime.py` 区分源码／Studio 与 PyInstaller 运行，读取包内 `build-info.json`，并解析持久数据目录。
+- `stroop_efficacy/runtime.py` 区分源码／Local PsychoPy 与 PyInstaller 运行，读取包内 `build-info.json`，并解析持久数据目录。
 - `run.py --standalone-smoke-test` 读取嵌入的构建信息，计算当前可执行文件的 SHA-256 并测试数据目录能否写入。构建脚本把解压后实际运行的文件摘要与归档前的程序比较，同时核对源码版本记录和符号链接。
 - `packaging/build_standalone.py` 强制要求 `--tag` 或 `--version`，拒绝生成无版本包；同时要求工作树来自干净、可识别的 Git 提交。使用 `--output-root` 时，可指定仓库之外或已被 Git 忽略的输出目录。
 - 构建记录包含发布版本、源码提交、入口与模块 SHA-256、Python／PsychoPy／PyInstaller 版本、目标平台和构建时间。包外也附一份供核对。
@@ -50,7 +65,7 @@ Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、
 
 首次使用时在「采集设置」点「选择项目文件夹…」。选择空文件夹并应用以建立项目，选择已存在的项目文件夹以继续。文件夹选择器建议使用上述平台数据位置，源码版建议使用入口脚本旁的 `data/`。程序记住上次选择，批次由实验员在窗口内切换。登记页显示实际写入位置。项目登记库与批次归档的备份步骤见[实验员操作单](operator-guide.md)。
 
-内部演练使用固定的本机应用数据目录。在 Windows 上为 `%LOCALAPPDATA%\EVC-Lab\StroopEfficacyLearning\rehearsal`，macOS 与 Linux 使用上述应用数据位置下的同级 `rehearsal/`。Studio 和发布包共用该位置。无需先创建采集项目，目录可从演练区打开。
+内部演练使用固定的本机应用数据目录。在 Windows 上为 `%LOCALAPPDATA%\EVC-Lab\StroopEfficacyLearning\rehearsal`，macOS 与 Linux 使用上述应用数据位置下的同级 `rehearsal/`。源码和两类发布包共用该位置。无需先创建采集项目，目录可从演练区打开。
 
 自动化测试可以设置 `STROOP_EFFICACY_DATA_DIR` 指定项目根目录。设置生效时实验员界面显示来源，批次仍由项目配置决定。
 
@@ -66,8 +81,8 @@ Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、
 
 启动自检不打开窗口，也不测量显示延迟或实体键盘时间戳。每个目标采集平台仍需：
 
-1. 在未预装 Python／PsychoPy Studio 的环境验证启动、中文界面、全屏、字体、PTB 键盘和中文输入法。
-2. 从同一提交分别运行 Studio 与独立版，不选择项目即可打开内部演练，核对 Studio 和发布包能查到同一演练记录。在「内部演练」下走完三轮练习并用「任务检测」运行任务，核对确认页前 10 段短练习、A/B 分配、288 段正式调度、积分与来源反馈、两类探测、Esc 中断和导出。
+1. 在未预装本机运行环境的采集机验证完整 Bundle 的启动、中文界面、全屏、字体、PTB 键盘和中文输入法。另在 Windows 仅安装已匹配的官方 PsychoPy Standalone 3.11 组合，断网验证轻量版自动识别、设备检查和一个合成场次；无可用环境时验证手选和完整 Bundle 回退。
+2. 从同一提交分别运行 Local PsychoPy 轻量版与完整独立版，不选择项目即可打开内部演练，核对两种发布包能查到同一演练记录。在「内部演练」下走完三轮练习并用「任务检测」运行任务，核对确认页前 10 段短练习、A/B 分配、288 段正式调度、积分与来源反馈、两类探测、Esc 中断和导出。
 3. 用同一个按钮新建和重新打开本地项目。新建两个自动编号的批次并登记合成参与者，重开后核对恢复的项目、批次、独立发号、实际保存路径和练习进度。用一个合成参与者完成三轮练习，从参与者采集区点「开始任务」。第一次在确认页按 Esc，核对短练习已保存。再次启动同一计划采集场次，确认生成新的会话编号，再按第 2 步的检查项走完任务。在「查找场次」中筛选内部演练和参与者采集，核对记录归属。在同一批次用两个窗口尝试启动同一编号的同一计划场次，核对第二个窗口收到占用提示。
 4. 核对常驻登记、失败重试、场次保存状态和关闭。关闭并重开本版，在「登记参与者」按已有编号查找，确认能找回已保存的场次。通过「查看资料」核对合成登记，更正后核对编号和场次进度。
 5. 完成 Issue #7 的完整预测试，并记录采集版锁定的提交、协议参数、设备与预处理口径。

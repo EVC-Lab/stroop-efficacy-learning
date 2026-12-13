@@ -136,7 +136,11 @@ def display_version(entrypoint):
     info = bundled_build_info()
     commit, entry_hash, _ = code_version(entrypoint)
     if info is not None:
-        edition = "Studio 轻量版" if info.get("package_kind") == "studio" else "独立版"
+        edition = (
+            "Local PsychoPy 轻量版"
+            if info.get("package_kind") == "studio"
+            else "独立版"
+        )
         return f"{edition} {info['bundle_version']} · {commit[:12]}" + (
             "（源码已改动）" if commit.endswith("-dirty") else ""
         )

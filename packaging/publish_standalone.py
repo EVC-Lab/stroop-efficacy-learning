@@ -15,7 +15,7 @@ from build_standalone import (
     package_name,
     release_version,
     sha256,
-    studio_package_name,
+    local_psychopy_package_name,
 )
 from launch_studio import platform_key
 
@@ -35,12 +35,15 @@ def package_info(package):
 
 def verified_files(directory, version, commit):
     bundles = {directory / package_name(version, tag): tag for tag in PLATFORM_TAGS}
-    studio = {
-        directory / studio_package_name(version, tag): tag for tag in PLATFORM_TAGS
+    local_psychopy = {
+        directory / local_psychopy_package_name(version, tag): tag
+        for tag in PLATFORM_TAGS
     }
-    packages = {**bundles, **studio}
+    packages = {**bundles, **local_psychopy}
     checksums = {path: path.with_name(path.name + ".sha256") for path in packages}
-    proofs = {path: path.with_name(path.name + ".build.json") for path in studio}
+    proofs = {
+        path: path.with_name(path.name + ".build.json") for path in local_psychopy
+    }
     expected = set(packages) | set(checksums.values()) | set(proofs.values())
     if set(directory.iterdir()) != expected or not all(p.is_file() for p in expected):
         raise RuntimeError("附件目录必须包含两套四平台程序、校验文件和轻量版自检记录。")
@@ -55,7 +58,7 @@ def verified_files(directory, version, commit):
         ]:
             raise RuntimeError(f"{package.name} 与其 SHA-256 文件不一致。")
         expected_kind = "standalone"
-        if package in studio:
+        if package in local_psychopy:
             expected_kind = "studio"
             proof = json.loads(proofs[package].read_text(encoding="utf-8"))
             if proof["sha256"] != digest:

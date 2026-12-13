@@ -22,7 +22,7 @@ from build_standalone import (
     build_info,
     release_version,
     sha256,
-    studio_package_name,
+    local_psychopy_package_name,
 )
 from launch_studio import platform_key
 
@@ -112,7 +112,7 @@ def build_macos(payload, artifact, work, version):
             {
                 "CFBundleExecutable": LAUNCHER_NAME,
                 "CFBundleIdentifier": "org.evc-lab.stroop-efficacy-learning.studio",
-                "CFBundleName": "Stroop Efficacy Studio",
+                "CFBundleName": "Stroop Efficacy Local PsychoPy",
                 "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": version.split("-", 1)[0],
                 "CFBundleVersion": version.split("-", 1)[0],
@@ -127,7 +127,7 @@ def build_macos(payload, artifact, work, version):
             "-format",
             "UDZO",
             "-volname",
-            "Stroop Efficacy Studio",
+            "Stroop Efficacy Local PsychoPy",
             "-srcfolder",
             str(work / "disk-image"),
             str(artifact),
@@ -154,7 +154,7 @@ def build_linux(payload, artifact, work):
     (app_dir / "stroop-studio.desktop").write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=Stroop Efficacy Studio\n"
+        "Name=Stroop Efficacy Local PsychoPy\n"
         "Exec=AppRun\n"
         "Icon=stroop-studio\n"
         "Categories=Science;Education;\n",
@@ -217,10 +217,39 @@ def check_application(launcher, info, work):
     )
     deps = next(environment.rglob("site-packages")) / "ci-dependencies.pth"
     deps.write_text(sysconfig.get_path("purelib") + "\n", encoding="locale")
-    for command in (check, [*check, sys.executable]):
+    automatic = environment / (
+        "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+    )
+    for command, expected in (
+        (check, automatic),
+        ([*check, sys.executable], Path(sys.executable)),
+    ):
         result = subprocess.run(command, env=env, capture_output=True, timeout=75)
         if result.returncode:
             raise RuntimeError(result.stderr.decode("utf-8", errors="replace"))
+        try:
+            report = json.loads(result.stdout)
+            if (
+                Path(report["executable"]).absolute() != expected.absolute()
+                or not report["python"].startswith("3.11.")
+                or report["psychopy"] != info["psychopy_version"]
+                or not all(
+                    isinstance(report[key], str) and report[key]
+                    for key in ("pyqt6", "qt", "psychtoolbox")
+                )
+            ):
+                raise ValueError(
+                    "Environment report does not match selected interpreter"
+                )
+        except (ValueError, KeyError, AttributeError, TypeError) as exc:
+            raise RuntimeError("轻量版没有报告预期的本机环境。") from exc
+
+    absent = work / "不存在的环境" / automatic.name
+    mismatch = subprocess.run(
+        [*check, str(absent)], env=env, capture_output=True, timeout=75
+    )
+    if mismatch.returncode != 1:
+        raise RuntimeError("明确指定不存在的解释器时，启动器不应回退到其他环境。")
     return embedded
 
 
@@ -280,7 +309,9 @@ def build(tag, platform_tag, output_root):
     if not package.is_relative_to(output_root):
         raise RuntimeError(f"发布文件目录超出构建输出目录：{package}")
     output_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="studio-", dir=output_root) as directory:
+    with tempfile.TemporaryDirectory(
+        prefix="local-psychopy-", dir=output_root
+    ) as directory:
         work = Path(directory)
         payload = work / "app"
         for name in ["run.py", *info["module_sha256"]]:
@@ -298,7 +329,7 @@ def build(tag, platform_tag, output_root):
 
         isolated = work / "下载的程序"
         isolated.mkdir()
-        candidate = isolated / studio_package_name(version, platform_tag)
+        candidate = isolated / local_psychopy_package_name(version, platform_tag)
         if sys.platform == "win32":
             build_windows(payload, candidate, work)
         elif sys.platform == "darwin":
