@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -176,6 +177,11 @@ def _verify_enrollments(db, stage, batches):
                     "采集记录的批次或编号与登记不匹配，无法换机续采。"
                 )
             verify_archive_owner(entry, key)
+        else:
+            # Reserve future codes too, including aliases on Windows restores.
+            code = entry.name.rstrip(" .").upper()
+            if (batch_id, code) in owners or re.fullmatch(r"S[0-9]{3,}", code):
+                raise CollectionError("采集编号路径被普通文件占用，无法换机续采。")
 
 
 def _recover_registry(stage, hashes, *, batches=()):

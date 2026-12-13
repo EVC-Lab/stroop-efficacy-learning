@@ -546,6 +546,16 @@ def verify_registry_pairing(root):
     finally:
         held.rename(db)
 
+    formal = second.root / "formal"
+    (formal / other_code).rmdir()
+    for filename in (other_code.lower(), "S003"):
+        occupied = formal / filename
+        occupied.write_bytes(b"synthetic file at a participant directory")
+        assert "路径被普通文件占用" in rejected(perform, CollectionError)
+        assert not tuple(target.iterdir())
+        assert occupied.read_bytes() == b"synthetic file at a participant directory"
+        occupied.unlink()
+    (formal / other_code).mkdir()
     valid = perform()
     assert Project.open(valid).id == project.id
     assert (valid / "batches" / second.id / "formal" / "desktop.ini").is_file()

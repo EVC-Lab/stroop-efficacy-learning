@@ -46,6 +46,19 @@ def verify_posix_privacy(root):
     registration.register_participant(batch, person, reviewed=())
     formal = batch.root / "formal"
     formal.mkdir()
+    # Linux preserves a trailing dot/space, which aliases S001 on Windows.
+    alias = formal / "s001. "
+    alias.touch()
+    try:
+        project_backup.backup_project(project, target, expected_identity=identity)
+    except CollectionError as exc:
+        assert "路径被普通文件占用" in str(exc)
+    else:
+        raise AssertionError(
+            "A Windows alias for a participant directory was accepted."
+        )
+    assert alias.is_file() and len(tuple(target.iterdir())) == 1
+    alias.unlink()
     os.mkfifo(formal / "not-a-regular-file")
     try:
         project_backup.backup_project(project, target, expected_identity=identity)
