@@ -7,6 +7,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Security;
 using System.Text;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -17,6 +18,8 @@ internal static class StudioLauncher
         Path.GetFullPath(Path.GetTempPath()), "EVC-Local-" + Guid.NewGuid().ToString("N"));
     private const string Title = "Stroop 实验 · Local PsychoPy 轻量版";
     private const string Prefix = "STROOP_ENV=";
+    private const int ProbeTimeoutMs = 60000;
+    private const string ProbeTimeout = "PsychoPy 环境检查超时。";
 
     [STAThread]
     private static int Main(string[] args)
@@ -268,6 +271,11 @@ internal static class StudioLauncher
         catch (ArgumentException error) { return error.Message; }
     }
 
+    private static int ProbeTimeLeft(Stopwatch timer)
+    {
+        return (int)Math.Max(0, ProbeTimeoutMs - timer.ElapsedMilliseconds);
+    }
+
     private static string RunPython(string python, bool checkOnly, out string report)
     {
         report = null;
@@ -283,19 +291,41 @@ internal static class StudioLauncher
             StandardErrorEncoding = Encoding.UTF8
         };
         if (checkOnly) start.StandardOutputEncoding = Encoding.UTF8;
+        var timer = Stopwatch.StartNew();
         using (var process = Process.Start(start))
         {
             var errors = process.StandardError.ReadToEndAsync();
             var output = checkOnly ? process.StandardOutput.ReadToEndAsync() : null;
-            if (checkOnly && !process.WaitForExit(60000))
+            if (checkOnly)
             {
-                process.Kill();
-                return "PsychoPy 环境检查超时。";
+                if (!process.WaitForExit(ProbeTimeLeft(timer)))
+                {
+                    try { process.Kill(); }
+                    catch (InvalidOperationException) { } // Exited at the deadline.
+                    return ProbeTimeout;
+                }
             }
-            process.WaitForExit();
+            else
+            {
+                // A live experiment has no deadline. Bound only post-exit diagnostics.
+                process.WaitForExit();
+                if (process.ExitCode == 0) return null;
+            }
+
+            // Descendants can retain either pipe after the interpreter exits.
+            string failure = "PsychoPy 运行失败，退出代码 " + process.ExitCode + "。";
+            var readers = checkOnly ? new Task[] { output, errors } : new Task[] { errors };
+            try
+            {
+                if (!Task.WaitAll(readers, checkOnly ? ProbeTimeLeft(timer) : 2000))
+                    return checkOnly ? ProbeTimeout : failure;
+            }
+            catch (AggregateException)
+            {
+                return checkOnly ? "无法读取 PsychoPy 环境自检结果。" : failure;
+            }
             if (process.ExitCode == 0)
             {
-                if (!checkOnly) return null;
                 foreach (string line in output.GetAwaiter().GetResult().Split('\n'))
                     if (line.StartsWith(Prefix, StringComparison.Ordinal))
                         report = line.Substring(Prefix.Length).Trim();
@@ -304,9 +334,7 @@ internal static class StudioLauncher
             string message = errors.GetAwaiter().GetResult().Trim();
             if (message.Length > 1500)
                 message = message.Substring(message.Length - 1500);
-            return message.Length > 0
-                ? message
-                : "PsychoPy 运行失败，退出代码 " + process.ExitCode + "。";
+            return message.Length > 0 ? message : failure;
         }
     }
 }

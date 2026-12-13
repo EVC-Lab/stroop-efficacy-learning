@@ -11,6 +11,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -76,7 +77,7 @@ class ProbeTests(unittest.TestCase):
 # Exercise the actual compiled EXE / POSIX shell, without starting an experiment.
 # Real Qt/PTB probes are run separately on the packaged release matrix.
 PROBE = """
-import json, os, sys
+import json, os, subprocess, sys
 from pathlib import Path
 
 exe = Path(sys.executable)
@@ -85,6 +86,10 @@ if (exe.parent / "incompatible").exists():
 if (exe.parent / "hang").exists():
     import time
     time.sleep(90)
+if (exe.parent / "inherited-output").exists():
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])
+    if (exe.parent / "inherited-failure").exists():
+        sys.exit("synthetic probe error")
 if (exe.parent / "silent").exists():
     sys.exit(0)
 if sys.argv[1:] == ["--check-environment"]:
@@ -115,11 +120,14 @@ class LocalDiscoveryTests(unittest.TestCase):
             json.dumps({"psychopy_version": VERSION}), encoding="utf-8"
         )
         (payload / "studio-version.txt").write_text(VERSION, encoding="ascii")
+        self.payload = payload
+        self.launcher = self.root / ("test.exe" if WINDOWS else "AppRun")
+        self.build_launcher()
+
+    def build_launcher(self):
         if WINDOWS:
-            self.launcher = self.root / "test.exe"
-            studio.build_windows(payload, self.launcher, self.root)
+            studio.build_windows(self.payload, self.launcher, self.root)
         else:
-            self.launcher = self.root / "AppRun"
             studio.copy_shell_launcher(self.launcher)
 
     def invoke(self, *args, status=0):
@@ -178,6 +186,109 @@ class LocalDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.probe(), current)
         self.invoke("--check-environment", "python", status=1)
         self.invoke("--check-environment", other, current, status=2)
+
+    @unittest.skipUnless(
+        sys.version_info[:2] == (3, 11), "Packaged Python 3.11 compatibility"
+    )
+    def test_real_probe_excludes_plain_and_incomplete_environments(self):
+        payload = self.payload
+        shutil.copyfile(
+            ROOT / "packaging" / "launch_studio.py", payload / "launch_studio.py"
+        )
+        info = {
+            "package_kind": "studio",
+            "psychopy_version": VERSION,
+            "target_platform": sys.platform,
+            "target_machine": studio.platform.machine(),
+            "source_commit": "fixture",
+        }
+        (payload / "build-info.json").write_text(json.dumps(info), encoding="utf-8")
+        package = payload / "stroop_efficacy"
+        package.mkdir()
+        (package / "__init__.py").touch()
+        (package / "runtime.py").write_text(
+            "import json\nfrom pathlib import Path\n"
+            "def bundled_build_info(required):\n"
+            "    return json.loads((Path(__file__).parents[1] / 'build-info.json').read_text())\n",
+            encoding="utf-8",
+        )
+        (package / "session_data.py").write_text(
+            "def code_version(entrypoint): return ('fixture', '', {})\n",
+            encoding="utf-8",
+        )
+        (payload / "run.py").write_text(
+            "from PyQt6 import QtCore\nimport psychtoolbox\n"
+            "def open_timed_keyboard(): return psychtoolbox.open_keyboard()\n"
+            "def launch_experiment(): raise AssertionError('must not launch')\n",
+            encoding="utf-8",
+        )
+        self.build_launcher()
+
+        def site_packages(root):
+            relative = (
+                "Lib/site-packages" if WINDOWS else "lib/python3.11/site-packages"
+            )
+            return root / relative
+
+        bad_root = self.versions / VERSION
+        good_root = self.versions / "current"
+        bad = self.venv(bad_root)
+        good = self.venv(good_root)
+
+        def install_qt(root):
+            packages = site_packages(root)
+            packages.mkdir(parents=True, exist_ok=True)
+            (packages / "PyQt6").mkdir()
+            (packages / "PyQt6" / "__init__.py").touch()
+            (packages / "PyQt6" / "QtCore.py").write_text(
+                "PYQT_VERSION_STR = '6.12.1'\ndef qVersion(): return '6.12.0'\n",
+                encoding="utf-8",
+            )
+
+        install_qt(good_root)
+        good_site = site_packages(good_root)
+        (good_site / "psychopy.py").write_text(
+            f"__version__ = {VERSION!r}\n", encoding="utf-8"
+        )
+        (good_site / "psychtoolbox.py").write_text(
+            "__version__ = '3.0.19.14'\n"
+            "class SyntheticKeyboard:\n    def stop(self): pass\n"
+            "def open_keyboard(): return SyntheticKeyboard()\n",
+            encoding="utf-8",
+        )
+
+        self.assertIn(
+            "psychopy", self.invoke("--check-environment", bad, status=1).stderr
+        )
+        self.assertEqual(self.probe(), good)
+        psychopy = site_packages(bad_root) / "psychopy.py"
+        psychopy.write_text("__version__ = '0.0.0'\n", encoding="utf-8")
+        self.assertIn(
+            "需要 PsychoPy", self.invoke("--check-environment", bad, status=1).stderr
+        )
+        psychopy.write_text(f"__version__ = {VERSION!r}\n", encoding="utf-8")
+        self.assertIn("PyQt6", self.invoke("--check-environment", bad, status=1).stderr)
+        install_qt(bad_root)
+        self.assertIn(
+            "psychtoolbox", self.invoke("--check-environment", bad, status=1).stderr
+        )
+        report = json.loads(self.invoke("--check-environment").stdout)
+        self.assertEqual(Path(report["executable"]), good)
+        self.assertEqual(report["psychopy"], VERSION)
+        self.assertFalse(self.cache.exists())
+
+    @unittest.skipIf(WINDOWS, "POSIX regular-file capture")
+    def test_inherited_output_does_not_delay_probe_completion(self):
+        candidate = self.venv(self.versions / VERSION)
+        (candidate.parent / "inherited-output").touch()
+        start = monotonic()
+        self.assertEqual(self.probe(candidate), candidate)
+        self.assertLess(monotonic() - start, 6)
+        (candidate.parent / "inherited-failure").touch()
+        start = monotonic()
+        result = self.invoke("--check-environment", candidate, status=1)
+        self.assertLess(monotonic() - start, 6)
+        self.assertIn("synthetic probe error", result.stderr)
 
     @unittest.skipIf(WINDOWS, "POSIX launcher timeout")
     def test_hanging_interpreter_does_not_block_fallback(self):

@@ -24,7 +24,7 @@ version=$(cat "$payload/studio-version.txt")
 display="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
 appdata="${STROOP_STUDIO_APPDATA_DIR:-$appdata}"
 cache="$appdata/EVC-Lab/stroop-efficacy-learning/local-psychopy.txt"
-hint="需要 64 位 Python 3.11、PsychoPy $version、PyQt6 和 PTB 键盘。请选择可信环境中的 bin/python，或改用完整独立版（Standalone Bundle）。"
+hint="需要 64 位 Python 3.11、PsychoPy ${version}、PyQt6 和 PTB 键盘。请选择可信环境中的 bin/python，或改用完整独立版（Standalone Bundle）。"
 cd -- "$payload"
 
 # macOS does not ship GNU timeout. Keep the deadline outside the candidate
@@ -48,6 +48,24 @@ run_probe() (
   exit "$status"
 )
 
+# Use an owner-only regular file, not a pipe waiting for EOF. An environment's
+# startup hook can leave a helper with the probed interpreter's output handles.
+capture_python() (
+  umask 077
+  log=$(mktemp "${TMPDIR:-/tmp}/stroop-local-psychopy.XXXXXX") || exit 1
+  trap 'rm -f -- "$log"' 0
+  status=0
+  if [ "$1" = probe ]; then
+    run_probe "$2" >"$log" 2>&1 || status=$?
+  else
+    "$2" -B -E -s -X utf8 launch_studio.py >"$log" 2>&1 || status=$?
+  fi
+  if [ "$1" = probe ] || [ "$status" -ne 0 ]; then
+    tail -c 65536 "$log"
+  fi
+  exit "$status"
+)
+
 check_python() {
   case "$1" in
     /*/python|/*/python3|/*/python3.[0-9]|/*/python3.[0-9][0-9]) ;;
@@ -57,7 +75,7 @@ check_python() {
     problem="未找到可运行的 Python：$1"
     return 1
   fi
-  if ! output=$(run_probe "$1" 2>&1); then
+  if ! output=$(capture_python probe "$1" 2>&1); then
     problem="${output:-环境检查失败或超时。}"
     return 1
   fi
@@ -205,7 +223,7 @@ $hint" || :
   fi
 done
 remember 2>/dev/null || :
-if ! problem=$("$python" -B -E -s -X utf8 launch_studio.py 2>&1); then
+if ! problem=$(capture_python launch "$python" 2>&1); then
   message "$problem" || :
   exit 1
 fi

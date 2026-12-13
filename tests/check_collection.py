@@ -647,30 +647,43 @@ def verify_local_modes_without_project(settings, root):
     assert history.call_args.kwargs["quick_root"] == quick_archive
 
 
-def verify_local_environment():
+def verify_local_environment(root):
     shown = []
 
     def show(dialog):
-        shown.append(dialog)
+        shown.append((dialog.textFormat(), dialog.text(), dialog.informativeText()))
+        return 0
+
+    def drive(dialog):
+        button(dialog, "本机环境…").click()
         return 0
 
     with (
         patch.object(QtWidgets.QMessageBox, "exec", show),
+        patch.object(operator.OperatorDialog, "exec", drive),
+        patch.object(
+            operator, "bundled_build_info", return_value={"package_kind": "studio"}
+        ),
         patch.object(sys, "executable", "C:/Synthetic <Environment>/python.exe"),
     ):
-        operator.show_local_environment(None)
-    [dialog] = shown
-    assert dialog.textFormat() is QtCore.Qt.TextFormat.PlainText
-    assert "PsychoPy" in dialog.text()
-    assert "C:/Synthetic <Environment>/python.exe" in dialog.informativeText()
-    assert "--choose-python" in dialog.informativeText()
+        operator.run_operator_panel(
+            root,
+            start_session=run.start_session,
+            check_devices=run.check_devices,
+            version="v7",
+        )
+    [(format_, heading, details)] = shown
+    assert format_ is QtCore.Qt.TextFormat.PlainText
+    assert "PsychoPy" in heading
+    assert "C:/Synthetic <Environment>/python.exe" in details
+    assert "--choose-python" in details
 
 
 if __name__ == "__main__":
     operator.ensureQtApp()
-    verify_local_environment()
     with TemporaryDirectory() as directory, patch.dict(os.environ, {DATA_DIR_ENV: ""}):
         root = Path(directory)
+        verify_local_environment(root)
         store = QtCore.QSettings(
             str(root / "local.ini"), QtCore.QSettings.Format.IniFormat
         )

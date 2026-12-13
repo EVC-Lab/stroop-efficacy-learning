@@ -68,6 +68,8 @@ jobs:
           python -m coverage run --append tests/check_studio.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m coverage run --append tests/check_local_psychopy.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m coverage run --append tests/check_local_psychopy_windows_timeout.py
 
       - name: Verify device check interaction
         run: python -m coverage run --append tests/check_devices.py
