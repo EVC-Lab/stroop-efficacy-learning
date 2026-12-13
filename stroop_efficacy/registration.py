@@ -346,6 +346,16 @@ def _check_archive_owner(directory, marker):
     return False
 
 
+def _owner_token(key):
+    return uuid5(NAMESPACE_OID, key).hex
+
+
+def verify_archive_owner(directory, owner_key):
+    """Check a copied archive against its enrollment without creating a marker."""
+    marker = directory / f"{ARCHIVE_OWNER_PREFIX}{_owner_token(owner_key)}"
+    _check_archive_owner(directory, marker)
+
+
 def _owner_tokens(db, batch_id, code):
     if db is None:
         return {}
@@ -354,9 +364,7 @@ def _owner_tokens(db, batch_id, code):
     if code is not None:
         query += " AND code = ?"
         params += (code,)
-    return {
-        name: uuid5(NAMESPACE_OID, key).hex for name, key in db.execute(query, params)
-    }
+    return {name: _owner_token(key) for name, key in db.execute(query, params)}
 
 
 def history_owners(scope, code=""):

@@ -12,9 +12,18 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import mkdtemp
 
+from .archive import COLLECTION_MODE
 from .collection import BATCH_FILE, PROJECT_FILE, CollectionError, project_change
 from .file_lock import FileLockBusy, lock_file
-from .registration import REGISTRY_DIRECTORY, REGISTRY_FILENAME
+from .registration import (
+    REGISTRY_DIRECTORY,
+    REGISTRY_FILENAME,
+    RegistrationError,
+    verify_archive_owner,
+)
+
+_REGISTRY = f"{REGISTRY_DIRECTORY}/{REGISTRY_FILENAME}"
+_JOURNALS = ("-journal", "-wal")
 
 
 def _info(path):
@@ -81,7 +90,7 @@ def _project_entries(project, batches):
         _identity(registry)
         yield registry, True
         # Keep persistent SQLite state, including a pending rollback journal or WAL.
-        for suffix in ("", "-journal", "-wal"):
+        for suffix in ("", *_JOURNALS):
             path = registry / (REGISTRY_FILENAME + suffix)
             if os.path.lexists(path):
                 if not stat.S_ISREG(_info(path).st_mode):
@@ -93,7 +102,7 @@ def _project_entries(project, batches):
         _identity(batch.root)
         yield batch.root, True
         yield batch.root / BATCH_FILE, False
-        formal = batch.root / "formal"
+        formal = batch.root / COLLECTION_MODE
         if os.path.lexists(formal):
             yield from _tree(formal)
 
@@ -115,46 +124,83 @@ def _copy_file(source, target):
             os.fsync(out.fileno())
 
 
+def _formal_entries(root, batches):
+    for batch in batches:
+        formal = root / "batches" / batch.id / COLLECTION_MODE
+        if os.path.lexists(formal):
+            _identity(formal)
+            for entry in formal.iterdir():
+                yield batch.id, entry
+
+
+def _check_registry_files(root, batches, *, hashes=None):
+    """Check the source before reserving a target, then the verified copy."""
+    if hashes is None and os.path.lexists(root / REGISTRY_DIRECTORY):
+        _identity(root / REGISTRY_DIRECTORY)
+
+    def present(name):
+        return name in hashes if hashes is not None else os.path.lexists(root / name)
+
+    if present(_REGISTRY):
+        return True
+    if any(present(_REGISTRY + suffix) for suffix in _JOURNALS):
+        raise CollectionError("项目有事务日志，但缺少配套的登记库，无法换机续采。")
+    if any(_formal_entries(root, batches)):
+        raise CollectionError("项目有采集记录，但缺少配套的登记库，无法换机续采。")
+    return False
+
+
+def _verify_enrollments(db, stage, batches):
+    entries = list(_formal_entries(stage, batches))
+    if not entries:
+        return
+    schema = db.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='enrollments'"
+    ).fetchone()
+    rows = (
+        db.execute(
+            "SELECT batch_id, code, owner_key FROM enrollments "
+            "JOIN participants USING (person_id)"
+        )
+        if schema
+        else ()
+    )
+    owners = {(batch_id, code): key for batch_id, code, key in rows}
+    if not owners:
+        raise CollectionError("项目有采集记录，但登记库为空，无法换机续采。")
+    for batch_id, entry in entries:
+        if entry.is_dir():
+            key = owners.get((batch_id, entry.name))
+            if key is None:
+                raise CollectionError(
+                    "采集记录的批次或编号与登记不匹配，无法换机续采。"
+                )
+            verify_archive_owner(entry, key)
+
+
 def _recover_registry(stage, hashes, *, batches=()):
     """Normalize copied SQLite state; never open the source registry for recovery."""
-    relative = f"{REGISTRY_DIRECTORY}/{REGISTRY_FILENAME}"
-    has_formal_data = any(
-        (formal := stage / "batches" / batch.id / "formal").is_dir()
-        and any(formal.iterdir())
-        for batch in batches
-    )
-    if relative not in hashes:
-        if has_formal_data:
-            raise CollectionError("项目有采集记录，但缺少配套的登记库，无法换机续采。")
+    if not _check_registry_files(stage, batches, hashes=hashes):
         return
-    database = stage / relative
+    database = stage / _REGISTRY
     try:
         with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True)) as db:
             if db.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
                 raise CollectionError("登记库事务日志未能合并。")
             if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise CollectionError("登记库完整性校验未通过。")
-            if has_formal_data:
-                schema = db.execute(
-                    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='enrollments'"
-                ).fetchone()
-                if (
-                    schema is None
-                    or db.execute("SELECT 1 FROM enrollments LIMIT 1").fetchone()
-                    is None
-                ):
-                    raise CollectionError(
-                        "项目有采集记录，但登记库为空，无法换机续采。"
-                    )
+            _verify_enrollments(db, stage, batches)
+    except RegistrationError as exc:
+        raise CollectionError(str(exc)) from None
     except sqlite3.Error as exc:
         raise CollectionError("备份副本的登记库无法恢复，未生成完整备份。") from exc
     # The database is now self-contained. A cold journal must not be published.
-    for suffix in ("-journal", "-wal", "-shm"):
-        (stage / (relative + suffix)).unlink(missing_ok=True)
-        hashes.pop(relative + suffix, None)
+    for suffix in (*_JOURNALS, "-shm"):
+        (stage / (_REGISTRY + suffix)).unlink(missing_ok=True)
+        hashes.pop(_REGISTRY + suffix, None)
     with database.open("r+b") as stream:
         os.fsync(stream.fileno())
-    hashes[relative] = _digest(database)
+    hashes[_REGISTRY] = _digest(database)
 
 
 _WINDOWS_PRIVATE_ACL = r"""
@@ -220,6 +266,7 @@ def backup_project(project, chosen, *, expected_identity):
             _identity(project.batches_dir)
         batches = project.batches(writable=False)
         _verify_idle(batches)
+        _check_registry_files(project.root, batches)
         target, identity = backup_destination(project, chosen)
         if identity != expected_identity:
             raise CollectionError("目标已变化，请重新选择并确认。")

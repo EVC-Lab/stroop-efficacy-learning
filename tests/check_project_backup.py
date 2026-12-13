@@ -491,10 +491,115 @@ def verify_registry_recovery(root):
     assert set(target.iterdir()) == previous
 
 
+def verify_registry_pairing(root):
+    project = Project.create(root / "pairing-source")
+    first, second = Batch.create(project), Batch.create(project)
+    destination = root / "pairing-target"
+    destination.mkdir()
+    target, identity = project_backup.backup_destination(project, destination)
+    registry = project.root / registration.REGISTRY_DIRECTORY
+    registry.mkdir(mode=0o700)
+    db = registry / registration.REGISTRY_FILENAME
+
+    def perform():
+        return project_backup.backup_project(
+            project, target, expected_identity=identity
+        )
+
+    # Do not copy or publish transaction sidecars without a main database,
+    # even in a new project with no formal records.
+    for suffix in ("-journal", "-wal"):
+        sidecar = db.with_name(db.name + suffix)
+        sidecar.write_bytes(b"synthetic orphan")
+        with patch.object(
+            project_backup, "_copy_file", wraps=project_backup._copy_file
+        ) as copy:
+            assert "登记库" in rejected(perform, CollectionError)
+            copy.assert_not_called()
+        assert (
+            not tuple(target.iterdir()) and sidecar.read_bytes() == b"synthetic orphan"
+        )
+        sidecar.unlink()
+
+    first_person = registration.Identity("合成甲", "其他", "2000-01-01")
+    second_person = registration.Identity("合成乙", "其他", "2000-02-02")
+    spare = registration.Identity("合成丙", "其他", "2000-03-03")
+    first_code = registration.register_participant(first, first_person, reviewed=())
+    second_code = registration.register_participant(second, second_person, reviewed=())
+    other_code = registration.register_participant(second, spare, reviewed=())
+    assert first_code == second_code and other_code != second_code
+    registration.require_registered_code(second, second_code, prepare_archive=True)
+    (second.root / "formal" / "desktop.ini").write_bytes(b"synthetic auxiliary file")
+    (
+        second.root / "formal" / other_code
+    ).mkdir()  # No owner marker until this code is used.
+
+    held = db.with_suffix(".held")
+    db.rename(held)
+    try:
+        with patch.object(
+            project_backup, "_copy_file", wraps=project_backup._copy_file
+        ) as copy:
+            assert "缺少配套的登记库" in rejected(perform, CollectionError)
+            copy.assert_not_called()
+        assert not tuple(target.iterdir())
+    finally:
+        held.rename(db)
+
+    valid = perform()
+    assert Project.open(valid).id == project.id
+    assert (valid / "batches" / second.id / "formal" / "desktop.ini").is_file()
+    previous = set(target.iterdir())
+    with closing(sqlite3.connect(db)) as source:
+        [owner_key] = source.execute(
+            "SELECT owner_key FROM enrollments WHERE batch_id = ? AND code = ?",
+            (second.id, second_code),
+        ).fetchone()
+        source.execute(
+            "UPDATE enrollments SET owner_key = ? WHERE batch_id = ? AND code = ?",
+            ("0" * 32, second.id, second_code),
+        )
+        source.commit()
+        assert "归属" in rejected(perform, CollectionError)
+        assert set(target.iterdir()) == previous
+        source.execute(
+            "UPDATE enrollments SET owner_key = ? WHERE batch_id = ? AND code = ?",
+            (owner_key, second.id, second_code),
+        )
+        source.execute(
+            "DELETE FROM enrollments WHERE batch_id = ? AND code = ?",
+            (second.id, second_code),
+        )
+        source.commit()
+    before = db.read_bytes()
+    assert (
+        registration.get_registration_by_code(first, first_code).identity
+        == first_person
+    )
+    assert registration.get_registration_by_code(second, other_code).identity == spare
+    assert registration.get_registration_by_code(second, second_code) is None
+    assert "批次或编号与登记不匹配" in rejected(perform, CollectionError)
+    assert set(target.iterdir()) == previous and db.read_bytes() == before
+
+
 def verify_registry_checks(root):
     stage = root / "injected-registry-checks"
     stage.mkdir()
     relative = f"{registration.REGISTRY_DIRECTORY}/{registration.REGISTRY_FILENAME}"
+    for suffix in ("-journal", "-wal"):
+        assert "事务日志" in rejected(
+            lambda: project_backup._recover_registry(
+                stage, {relative + suffix: "orphan"}
+            ),
+            CollectionError,
+        )
+
+    batch = SimpleNamespace(id="synthetic")
+    (stage / "batches" / batch.id / "formal" / "S001").mkdir(parents=True)
+    assert "缺少配套的登记库" in rejected(
+        lambda: project_backup._recover_registry(stage, {}, batches=(batch,)),
+        CollectionError,
+    )
     for journal_result, check_result, expected in (
         (("wal",), [("ok",)], "日志未能合并"),
         (("delete",), [("synthetic page problem",)], "完整性校验未通过"),
@@ -628,6 +733,7 @@ if __name__ == "__main__":
         project, target = verify_roundtrip(Path(directory))
         verify_copy_errors(project, target)
         verify_registry_recovery(Path(directory))
+        verify_registry_pairing(Path(directory))
         verify_registry_checks(Path(directory))
         verify_staging_identity(project, target)
         verify_dialog(project, target)
