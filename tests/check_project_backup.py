@@ -473,8 +473,19 @@ def verify_registry_recovery(root):
             result / db.relative_to(project.root)
         ]
 
-    # Corrupt SQLite bytes must not be published as a restorable project.
+    # A SQLite quick check can succeed even when all enrollment data is gone.
+    registration.require_registered_code(batch, code, prepare_archive=True)
     previous = set(target.iterdir())
+    with closing(sqlite3.connect(db)) as writer:
+        writer.execute("DELETE FROM enrollments")
+        writer.commit()
+    assert "登记库为空" in rejected(perform, CollectionError)
+    assert set(target.iterdir()) == previous
+    db.write_bytes(b"")
+    assert "登记库为空" in rejected(perform, CollectionError)
+    assert db.read_bytes() == b"" and set(target.iterdir()) == previous
+
+    # Corrupt SQLite bytes must not be published as a restorable project.
     db.write_bytes(b"synthetic bytes, not a database")
     assert "登记库无法恢复" in rejected(perform, CollectionError)
     assert set(target.iterdir()) == previous

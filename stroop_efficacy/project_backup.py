@@ -87,11 +87,6 @@ def _project_entries(project, batches):
                 if not stat.S_ISREG(_info(path).st_mode):
                     raise CollectionError("登记库不是普通文件。")
                 yield path, False
-    if not (registry / REGISTRY_FILENAME).is_file() and any(
-        (batch.root / "formal").is_dir() and any((batch.root / "formal").iterdir())
-        for batch in batches
-    ):
-        raise CollectionError("项目有采集记录，但缺少配套的登记库，无法换机续采。")
     if batches:
         yield project.batches_dir, True
     for batch in batches:
@@ -120,10 +115,17 @@ def _copy_file(source, target):
             os.fsync(out.fileno())
 
 
-def _recover_registry(stage, hashes):
+def _recover_registry(stage, hashes, *, batches=()):
     """Normalize copied SQLite state; never open the source registry for recovery."""
     relative = f"{REGISTRY_DIRECTORY}/{REGISTRY_FILENAME}"
+    has_formal_data = any(
+        (formal := stage / "batches" / batch.id / "formal").is_dir()
+        and any(formal.iterdir())
+        for batch in batches
+    )
     if relative not in hashes:
+        if has_formal_data:
+            raise CollectionError("项目有采集记录，但缺少配套的登记库，无法换机续采。")
         return
     database = stage / relative
     try:
@@ -132,6 +134,18 @@ def _recover_registry(stage, hashes):
                 raise CollectionError("登记库事务日志未能合并。")
             if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise CollectionError("登记库完整性校验未通过。")
+            if has_formal_data:
+                schema = db.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='enrollments'"
+                ).fetchone()
+                if (
+                    schema is None
+                    or db.execute("SELECT 1 FROM enrollments LIMIT 1").fetchone()
+                    is None
+                ):
+                    raise CollectionError(
+                        "项目有采集记录，但登记库为空，无法换机续采。"
+                    )
     except sqlite3.Error as exc:
         raise CollectionError("备份副本的登记库无法恢复，未生成完整备份。") from exc
     # The database is now self-contained. A cold journal must not be published.
@@ -257,7 +271,7 @@ def backup_project(project, chosen, *, expected_identity):
             check_target()
             if _identity(stage) != stage_id:
                 raise CollectionError("备份暂存目录已变化。")
-            _recover_registry(stage, hashes)
+            _recover_registry(stage, hashes, batches=batches)
             check_target()
             with (reserved / "backup-manifest.json").open(
                 "x", encoding="utf-8", newline="\n"
