@@ -1,7 +1,7 @@
 """从 PsychoPy Studio 启动色词 Stroop 行为任务。"""
 
 import traceback
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -12,6 +12,7 @@ from stroop_efficacy.archive import (
     participant_code,
     performance_first,
 )
+from stroop_efficacy.collection import project_change
 from stroop_efficacy.device_check import check_devices
 from stroop_efficacy.experiment import SessionInterrupted, StroopEfficacyExp
 from stroop_efficacy.formal_progress import (
@@ -116,7 +117,12 @@ def start_session(
             if batch is not None:
                 archive_root = batch.root
             owner = require_registered_code(batch or archive_root, code)
-        with lock_formal_run(archive_root, code, request.plan, mode=mode):
+        with ExitStack() as active:
+            gate = project_change(batch.project) if batch is not None else nullcontext()
+            with gate:
+                active.enter_context(
+                    lock_formal_run(archive_root, code, request.plan, mode=mode)
+                )
             participant = participant_progress(archive_root, code, mode=mode)
             if new_plan and (
                 stage != "prac1" or participant.next_retest_plan() != plan

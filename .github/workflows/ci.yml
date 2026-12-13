@@ -85,6 +85,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m coverage run --append tests/check_collection.py
 
+      - name: Verify full project backup and restore
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m coverage run --append tests/check_project_backup.py
+
       - name: Verify operator failure handling
         env:
           QT_QPA_PLATFORM: offscreen

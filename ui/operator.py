@@ -32,6 +32,7 @@ from stroop_efficacy.runtime import app_data_root
 
 from .collection import request_collection
 from .common import confirm_action, open_folder, plain_label
+from .project_backup import request_project_backup
 from .registration import request_registration
 from .rehearsal import RehearsalControls
 from .session_browser import browse_sessions
@@ -261,6 +262,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         open_archive.setAutoDefault(False)
         config_actions.addWidget(config)
         config_actions.addWidget(open_archive)
+        backup = QtWidgets.QPushButton("备份项目到…")
+        backup.setAutoDefault(False)
+        config_actions.addWidget(backup)
         layout.addLayout(config_actions)
     layout.addLayout(form)
 
@@ -474,6 +478,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             caption += " · 环境变量指定项目"
         path.setPlainText(caption)
         open_archive.setEnabled(root is not None)
+        backup.setEnabled(project is not None)
         new_code.setEnabled(batch is not None)
 
     def open_registration(*, view_current=False):
@@ -654,6 +659,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     dev_start.clicked.connect(launch_quick)
     if collection is not None:
         config.clicked.connect(show_collection)
+        backup.clicked.connect(lambda: request_project_backup(dialog, project, version))
         open_archive.clicked.connect(lambda: open_folder(formal_root or root, dialog))
         refresh_collection()
         (new_code if batch else config).setFocus()

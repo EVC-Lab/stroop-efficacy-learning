@@ -1,6 +1,7 @@
 """Persistent collection projects and immutable batch settings."""
 
 import json
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +18,17 @@ BATCH_FILE = "batch.json"
 
 class CollectionError(OSError):
     """A project or batch cannot be used safely."""
+
+
+@contextmanager
+def project_change(project):
+    """Gate backup, batch and registry changes, and new formal runs."""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(lock_file(project.root / ".project-change.lock"))
+        except FileLockBusy:
+            raise CollectionError("项目正在备份或更新，请稍后重试。") from None
+        yield
 
 
 def _project_directory(root):
@@ -121,8 +133,8 @@ class Project:
     def batches_dir(self):
         return self.root / "batches"
 
-    def batches(self):
-        self.verify()
+    def batches(self, *, writable=True):
+        self.verify(writable=writable)
         try:
             if self.batches_dir.is_symlink():
                 raise CollectionError("批次保存目录须使用实际目录。")
@@ -166,7 +178,10 @@ class Batch:
     def create(cls, project):
         project.verify()
         try:
-            with lock_file(project.root / ".batch-creation.lock"):
+            with (
+                project_change(project),
+                lock_file(project.root / ".batch-creation.lock"),
+            ):
                 existing = project.batches()
                 batch = cls(
                     project,
