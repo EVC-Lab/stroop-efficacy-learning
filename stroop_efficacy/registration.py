@@ -432,7 +432,9 @@ def export_batch_links(batch, other, destination):
     try:
         with stream:
             writer = csv.writer(stream)
-            writer.writerow(("批次ID1", "参与者编号1", "批次ID2", "参与者编号2"))
+            writer.writerow(
+                ("batch_id_1", "participant_code_1", "batch_id_2", "participant_code_2")
+            )
             writer.writerows(
                 (batch.id, first, other.id, second) for first, second in pairs
             )

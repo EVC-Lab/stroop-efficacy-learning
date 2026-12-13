@@ -254,7 +254,12 @@ def verify_registration(project, first, allowed):
     assert registry.export_batch_links(first, allowed, destination) == 1
     with destination.open(encoding="utf-8-sig", newline="") as stream:
         columns, pair = csv.reader(stream)
-    assert columns == ["批次ID1", "参与者编号1", "批次ID2", "参与者编号2"]
+    assert columns == [
+        "batch_id_1",
+        "participant_code_1",
+        "batch_id_2",
+        "participant_code_2",
+    ]
     assert pair == [first.id, first_code, allowed.id, second_code]
     check_rejected(
         lambda: registry.export_batch_links(first, allowed, destination),

@@ -16,7 +16,7 @@ from zipfile import BadZipFile, ZipFile
 from .instructions import INSTRUCTIONS_RESOURCE, verify_instruction_digest
 
 
-EXPORT_VERSION = 6
+EXPORT_VERSION = 7
 RECOVERY_FILE = ".previous.zip"
 
 # Map runtime row keys to the ordered English CSV headers.
@@ -192,27 +192,72 @@ def code_version(entrypoint, *, git_timeout=2, instruction_sha256=None):
     return commit, source_hash, hashes
 
 
+_EXPORT_ENUMS = {
+    "组别": {"正向": "A", "反向": "B"},
+    "中断阶段": {
+        "": "",
+        "注视中": "fixation",
+        "作答中": "response",
+        "题间空屏": "inter_trial_blank",
+        "反馈前": "pre_feedback",
+        "反馈中": "feedback",
+    },
+    "得分来源": {"": "", "表现": "performance", "抽取": "random"},
+}
+
+
+def _export_value(field, value, row):
+    if field in _EXPORT_ENUMS:
+        return _EXPORT_ENUMS[field][value]
+    if field == "词" and row.get("条件") == "mapping" and value == "色块":
+        return "color_patch"
+    return value
+
+
+def _export_row(row, columns, *, csv_output=False):
+    record = {}
+    for field, value in row.items():
+        value = _export_value(field, value, row)
+        if csv_output and field.endswith("时刻s") and isinstance(value, float):
+            value = f"{value:.6f}"
+        record[columns[field]] = value
+    return record
+
+
+def export_orphan_trial(row):
+    """Use JSON null for missing trial values without rounding timestamps."""
+    record = _export_row(row, _CSV_COLUMNS["trials.csv"])
+    return {field: None if value == "" else value for field, value in record.items()}
+
+
 def stimulus_counts(rows, inks, words):
-    """按字色和字义统计 16 种正式刺激，保留未出现组合的零计数。"""
+    """Count all configured ink/word combinations using color IDs as keys."""
     counts = Counter((r["墨色"], r["词"]) for r in rows)
-    return {ink: {word: counts[ink, word] for word in words} for ink in inks}
+    return {
+        ink: {color: counts[ink, word] for color, word in words.items()} for ink in inks
+    }
 
 
 def checked_snapshot(read_file):
-    """校验三个 CSV 的摘要、表头和记录数。"""
+    """Validate the export version and each CSV digest, header, and row count."""
     try:
         files = {"meta.json": read_file("meta.json")}
         meta = json.loads(files["meta.json"])
+        if not isinstance(meta, dict) or (
+            type(meta.get("export_version")) is not int
+            or meta["export_version"] != EXPORT_VERSION
+        ):
+            return None
         for name, fields in TABLE_FIELDS.items():
             contents = read_file(name)
-            summary = meta["数据表"][name]
-            if hashlib.sha256(contents).hexdigest() != summary["SHA256"]:
+            summary = meta["tables"][Path(name).stem]
+            if hashlib.sha256(contents).hexdigest() != summary["sha256"]:
                 return None
             with StringIO(contents.decode("utf-8-sig"), newline="") as stream:
                 reader = csv.reader(stream, strict=True)
                 if (
                     tuple(next(reader, ())) != fields
-                    or sum(1 for _ in reader) != summary["行数"]
+                    or sum(1 for _ in reader) != summary["row_count"]
                 ):
                     return None
             files[name] = contents
@@ -283,25 +328,24 @@ def write_snapshot(outdir, tables, meta):
                 writer = csv.DictWriter(fh, fieldnames=TABLE_FIELDS[fname])
                 writer.writeheader()
                 writer.writerows(
-                    {
-                        columns[field]: f"{value:.6f}"
-                        if field.endswith("时刻s") and isinstance(value, float)
-                        else value
-                        for field, value in row.items()
-                    }
-                    for row in rows
+                    _export_row(row, columns, csv_output=True) for row in rows
                 )
                 fh.flush()
                 os.fsync(fh.fileno())
             staged_files.append(staged)
-            summaries[fname] = {
-                "行数": len(rows),
-                "SHA256": hashlib.sha256(staged.read_bytes()).hexdigest(),
+            summaries[Path(fname).stem] = {
+                "row_count": len(rows),
+                "sha256": hashlib.sha256(staged.read_bytes()).hexdigest(),
             }
 
         staged_meta = Path(staging) / "meta.json"
         with staged_meta.open("w", encoding="utf-8") as fh:
-            json.dump({**meta, "数据表": summaries}, fh, ensure_ascii=False, indent=2)
+            json.dump(
+                {**meta, "export_version": EXPORT_VERSION, "tables": summaries},
+                fh,
+                ensure_ascii=False,
+                indent=2,
+            )
             fh.flush()
             os.fsync(fh.fileno())
 
