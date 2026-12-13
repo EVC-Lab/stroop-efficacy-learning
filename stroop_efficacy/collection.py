@@ -28,6 +28,10 @@ def project_change(project):
             stack.enter_context(lock_file(project.root / ".project-change.lock"))
         except FileLockBusy:
             raise CollectionError("项目正在备份或更新，请稍后重试。") from None
+        except OSError:
+            raise CollectionError(
+                "无法锁定采集项目。请检查项目目录权限和磁盘空间后重试。"
+            ) from None
         yield
 
 

@@ -4,8 +4,10 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from tempfile import mkdtemp
@@ -116,6 +118,29 @@ def _copy_file(source, target):
             shutil.copyfileobj(inp, out)
             out.flush()
             os.fsync(out.fileno())
+
+
+def _recover_registry(stage, hashes):
+    """Normalize copied SQLite state; never open the source registry for recovery."""
+    relative = f"{REGISTRY_DIRECTORY}/{REGISTRY_FILENAME}"
+    if relative not in hashes:
+        return
+    database = stage / relative
+    try:
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True)) as db:
+            if db.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
+                raise CollectionError("登记库事务日志未能合并。")
+            if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise CollectionError("登记库完整性校验未通过。")
+    except sqlite3.Error as exc:
+        raise CollectionError("备份副本的登记库无法恢复，未生成完整备份。") from exc
+    # The database is now self-contained. A cold journal must not be published.
+    for suffix in ("-journal", "-wal", "-shm"):
+        (stage / (relative + suffix)).unlink(missing_ok=True)
+        hashes.pop(relative + suffix, None)
+    with database.open("r+b") as stream:
+        os.fsync(stream.fileno())
+    hashes[relative] = _digest(database)
 
 
 _WINDOWS_PRIVATE_ACL = r"""
@@ -232,6 +257,8 @@ def backup_project(project, chosen, *, expected_identity):
             check_target()
             if _identity(stage) != stage_id:
                 raise CollectionError("备份暂存目录已变化。")
+            _recover_registry(stage, hashes)
+            check_target()
             with (reserved / "backup-manifest.json").open(
                 "x", encoding="utf-8", newline="\n"
             ) as stream:

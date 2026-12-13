@@ -3,15 +3,16 @@
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
-from contextlib import redirect_stderr
+from contextlib import closing, redirect_stderr
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
@@ -391,6 +392,116 @@ def verify_staging_identity(project, target):
     assert not (partial.parent.parent / "project").exists()
 
 
+_HOT_JOURNAL = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("CREATE TABLE synthetic_padding (payload BLOB)")
+db.commit()
+db.execute("PRAGMA cache_size=5")
+db.execute("BEGIN IMMEDIATE")
+db.execute("UPDATE participants SET name='aborted synthetic name'")
+db.executemany(
+    "INSERT INTO synthetic_padding VALUES (zeroblob(4096))",
+    [()] * 300,
+)
+os._exit(0)
+"""
+
+
+def verify_registry_recovery(root):
+    project = Project.create(root / "recovery-source")
+    batch = Batch.create(project)
+    participant = registration.Identity("合成登记", "其他", "2000-01-01")
+    code = registration.register_participant(batch, participant, reviewed=())
+    registry = project.root / registration.REGISTRY_DIRECTORY
+    db = registry / registration.REGISTRY_FILENAME
+    journal = db.with_name(db.name + "-journal")
+    target = root / "recovery-target"
+    target.mkdir()
+    target, identity = project_backup.backup_destination(project, target)
+
+    def perform():
+        return project_backup.backup_project(
+            project, target, expected_identity=identity
+        )
+
+    subprocess.run([sys.executable, "-c", _HOT_JOURNAL, str(db)], check=True)
+    assert journal.is_file()
+    damaged = db.read_bytes(), journal.read_bytes()
+    with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as source:
+        try:
+            source.execute("SELECT name FROM participants").fetchall()
+        except sqlite3.OperationalError as exc:
+            assert exc.sqlite_errorname == "SQLITE_READONLY_ROLLBACK"
+        else:
+            raise AssertionError(
+                "The synthetic transaction did not leave a hot journal."
+            )
+
+    result = perform()
+    assert (db.read_bytes(), journal.read_bytes()) == damaged
+    [restored] = Project.open(result).batches()
+    assert registration.get_registration_by_code(restored, code).identity == participant
+    copy_db = result / db.relative_to(project.root)
+    assert list(copy_db.parent.iterdir()) == [copy_db]
+    manifest = json.loads((result.parent / "backup-manifest.json").read_text("utf-8"))
+    digests = manifest["files_sha256"]
+    assert all(
+        project_backup._digest(result / name) == digest
+        for name, digest in digests.items()
+    )
+    assert not any(name.endswith(("-journal", "-wal", "-shm")) for name in digests)
+
+    # Recover the synthetic original deliberately, then test a committed WAL
+    # transaction whose pages have not been checkpointed into the base file.
+    with closing(sqlite3.connect(db)) as writer:
+        writer.execute("SELECT name FROM participants").fetchall()
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("UPDATE participants SET name='committed synthetic name'")
+        writer.commit()
+        wal = db.with_name(db.name + "-wal")
+        raw = db.read_bytes(), wal.read_bytes()
+        result = perform()
+        assert (db.read_bytes(), wal.read_bytes()) == raw
+        [restored] = Project.open(result).batches()
+        assert (
+            registration.get_registration_by_code(restored, code).identity.name
+            == "committed synthetic name"
+        )
+        assert list((result / registry.name).iterdir()) == [
+            result / db.relative_to(project.root)
+        ]
+
+    # Corrupt SQLite bytes must not be published as a restorable project.
+    previous = set(target.iterdir())
+    db.write_bytes(b"synthetic bytes, not a database")
+    assert "登记库无法恢复" in rejected(perform, CollectionError)
+    assert set(target.iterdir()) == previous
+
+
+def verify_registry_checks(root):
+    stage = root / "injected-registry-checks"
+    stage.mkdir()
+    relative = f"{registration.REGISTRY_DIRECTORY}/{registration.REGISTRY_FILENAME}"
+    for journal_result, check_result, expected in (
+        (("wal",), [("ok",)], "日志未能合并"),
+        (("delete",), [("synthetic page problem",)], "完整性校验未通过"),
+    ):
+        db = Mock()
+        journal = Mock()
+        journal.fetchone.return_value = journal_result
+        integrity = Mock()
+        integrity.fetchall.return_value = check_result
+        db.execute.side_effect = [journal, integrity]
+        with patch.object(sqlite3, "connect", return_value=db):
+            assert expected in rejected(
+                lambda: project_backup._recover_registry(stage, {relative: "unused"}),
+                CollectionError,
+            )
+        db.close.assert_called_once()
+
+
 def verify_dialog(project, target):
     foreground = QtCore.QThread.currentThread()
     actual_backup = ui.backup_project
@@ -505,6 +616,8 @@ if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         project, target = verify_roundtrip(Path(directory))
         verify_copy_errors(project, target)
+        verify_registry_recovery(Path(directory))
+        verify_registry_checks(Path(directory))
         verify_staging_identity(project, target)
         verify_dialog(project, target)
         verify_dialog_errors(project, target)
