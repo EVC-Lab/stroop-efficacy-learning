@@ -246,7 +246,7 @@ def backup_project(project, chosen, *, expected_identity):
             if _identity(result) != stage_id:
                 raise CollectionError("备份暂存目录已变化。")
             (result / deferred_marker.name).rename(result / PROJECT_FILE)
-        except Exception:
+        except (Exception, KeyboardInterrupt):
             try:
                 check_target()
                 pending = result if not os.path.lexists(stage) else stage

@@ -24,7 +24,7 @@ class _BackupWorker(QtCore.QThread):
             self.path = backup_project(*self.args, expected_identity=self.identity)
         except OSError as exc:
             self.error = exc
-        except Exception as exc:
+        except (Exception, KeyboardInterrupt) as exc:
             # Capture the source stack without the exception text or local data.
             print(
                 f"Unexpected project backup failure: {type(exc).__name__}",

@@ -276,6 +276,15 @@ def verify_copy_errors(project, target):
         assert set(target.iterdir()) == previous
 
         actual_copy = project_backup._copy_file
+
+        def interrupt_copy(source, destination):
+            actual_copy(source, destination)
+            raise KeyboardInterrupt("synthetic interrupt")
+
+        with patch.object(project_backup, "_copy_file", side_effect=interrupt_copy):
+            assert "synthetic interrupt" in rejected(perform, KeyboardInterrupt)
+        assert set(target.iterdir()) == previous
+
         published = []
 
         def copy_with_collision(source, destination):
@@ -355,6 +364,31 @@ def verify_staging_identity(project, target):
         ):
             assert "暂存目录已变化" in rejected(backup, CollectionError)
         assert set(target.iterdir()) == previous
+
+    # After interruption, a directory that no longer matches the one this
+    # backup created must not be cleaned up through the reused path.
+    staged = []
+
+    def copy_then_interrupt(source, destination):
+        copy(source, destination)
+        staged.append(destination)
+        raise KeyboardInterrupt("synthetic interrupt with directory identity loss")
+
+    def cannot_confirm_stage(path):
+        if staged and path == staged[0].parent:
+            return (0, 0)
+        return identify(path)
+
+    with (
+        patch.object(project_backup, "_protect_backup_directory"),
+        patch.object(project_backup, "_identity", side_effect=cannot_confirm_stage),
+        patch.object(project_backup, "_copy_file", side_effect=copy_then_interrupt),
+    ):
+        assert "directory identity loss" in rejected(backup, KeyboardInterrupt)
+    (partial,) = staged
+    assert partial.is_file()
+    assert not (partial.parent / "project.json").exists()
+    assert not (partial.parent.parent / "project").exists()
 
 
 def verify_dialog(project, target):
@@ -448,6 +482,7 @@ def verify_worker_results(project, target):
     for failure in (
         PermissionError("synthetic denied"),
         RuntimeError("private detail"),
+        KeyboardInterrupt("private detail"),
     ):
         worker = ui._BackupWorker(project, target, identity, None)
         output = StringIO()
