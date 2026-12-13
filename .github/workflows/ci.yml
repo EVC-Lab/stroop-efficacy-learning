@@ -85,6 +85,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m coverage run --append tests/check_collection.py
 
+      - name: Verify full project backup and restore
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m coverage run --append tests/check_project_backup.py
+
       - name: Verify operator failure handling
         env:
           QT_QPA_PLATFORM: offscreen
@@ -137,6 +142,7 @@ jobs:
           python -m coverage run tests/check_resilience.py
           python -m coverage run --append tests/check_package_build.py
           python -m coverage run --append tests/check_studio.py
+          python -m coverage run --append tests/check_project_backup_posix.py
 
       - name: Save POSIX coverage data
         run: cp .coverage "${{ runner.temp }}/linux.coverage"

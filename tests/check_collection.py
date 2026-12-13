@@ -16,7 +16,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run
 from stroop_efficacy import registration as registry
 from stroop_efficacy import runtime
-from stroop_efficacy.collection import BATCH_FILE, Batch, CollectionError, Project
+from stroop_efficacy.collection import (
+    BATCH_FILE,
+    Batch,
+    CollectionError,
+    Project,
+    project_change,
+)
 from stroop_efficacy.file_lock import lock_file
 from stroop_efficacy.runtime import DATA_DIR_ENV
 from ui import operator, rehearsal, session_browser
@@ -218,6 +224,18 @@ def verify_second_batch(project, first, settings):
 
 def verify_registration(project, first, allowed):
     identity = registry.Identity("合成参与者", "其他", "2000-01-01")
+    with patch("stroop_efficacy.collection.lock_file", side_effect=PermissionError):
+        check_rejected(
+            lambda: registry.register_participant(first, identity, reviewed=()),
+            registry.RegistrationError,
+            "无法锁定采集项目",
+        )
+
+    def fail_after_lock():
+        with project_change(project):
+            raise PermissionError("operation failed")
+
+    check_rejected(fail_after_lock, PermissionError, "operation failed")
     first_code = registry.register_participant(first, identity, reviewed=())
     pilot_owner = registry.require_registered_code(
         first, first_code, prepare_archive=True

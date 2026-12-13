@@ -19,7 +19,7 @@ from .archive import (
     is_session_directory,
     participant_code,
 )
-from .collection import Batch, CollectionError
+from .collection import PROJECT_FILE, Batch, CollectionError, Project, project_change
 from .session_data import RECOVERY_FILE, TABLE_FIELDS
 
 REGISTRY_DIRECTORY = ".participant-registry"
@@ -169,6 +169,30 @@ def _check_registration_root(root):
 
 @contextmanager
 def _registry(scope, *, write=False, for_history=False):
+    try:
+        project = None
+        if write:
+            if isinstance(scope, Batch):
+                project = scope.project
+            elif os.path.lexists(Path(scope) / PROJECT_FILE):
+                project = Project.open(scope)
+        if project is not None:
+            with (
+                project_change(project),
+                _registry_transaction(scope, write=True) as db,
+            ):
+                yield db
+        else:
+            with _registry_transaction(
+                scope, write=write, for_history=for_history
+            ) as db:
+                yield db
+    except CollectionError as exc:
+        raise RegistrationError(str(exc)) from None
+
+
+@contextmanager
+def _registry_transaction(scope, *, write=False, for_history=False):
     batch = scope if isinstance(scope, Batch) else None
     root = batch.project.root if batch else Path(scope)
     path = root / REGISTRY_DIRECTORY / REGISTRY_FILENAME
@@ -322,6 +346,16 @@ def _check_archive_owner(directory, marker):
     return False
 
 
+def _owner_token(key):
+    return uuid5(NAMESPACE_OID, key).hex
+
+
+def verify_archive_owner(directory, owner_key):
+    """Check a copied archive against its enrollment without creating a marker."""
+    marker = directory / f"{ARCHIVE_OWNER_PREFIX}{_owner_token(owner_key)}"
+    _check_archive_owner(directory, marker)
+
+
 def _owner_tokens(db, batch_id, code):
     if db is None:
         return {}
@@ -330,9 +364,7 @@ def _owner_tokens(db, batch_id, code):
     if code is not None:
         query += " AND code = ?"
         params += (code,)
-    return {
-        name: uuid5(NAMESPACE_OID, key).hex for name, key in db.execute(query, params)
-    }
+    return {name: _owner_token(key) for name, key in db.execute(query, params)}
 
 
 def history_owners(scope, code=""):
