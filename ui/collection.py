@@ -185,7 +185,7 @@ def request_collection(parent, settings, project, batch):
             filename, _ = QtWidgets.QFileDialog.getSaveFileName(
                 dialog,
                 "保存跨批编号对照",
-                str(project.root / "批次编号对照.csv"),
+                str(project.root / "batch_code_mapping.csv"),
                 "CSV (*.csv)",
                 options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite,
             )

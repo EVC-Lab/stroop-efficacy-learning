@@ -152,16 +152,19 @@ class MainSchedule:
         return bisect_right(self.block_ends, interval_index) + 1
 
     def metadata(self):
-        """保留开跑前的完整调度，区段位置以 1 为起点。"""
+        """Record the planned schedule with one-based interval positions."""
         return dict(
-            版本=self.version,
-            来源提交=SOURCE_COMMIT,
-            来源序列=self.sequence,
-            效能概率来源="未取得作者逐段概率",
-            窗长s=self.windows,
-            计分来源=self.sources,
-            组块末段=self.block_ends,
-            探测题=[dict(区段=i + 1, 类型=kind) for i, kind in self.probes.items()],
+            version=self.version,
+            source_commit=SOURCE_COMMIT,
+            sequence=self.sequence,
+            efficacy_probability_source="unavailable",
+            response_windows_s=self.windows,
+            scheduled_sources=self.sources,
+            block_end_intervals=self.block_ends,
+            probes=[
+                dict(after_interval_index=i + 1, probe_type=kind)
+                for i, kind in self.probes.items()
+            ],
         )
 
 

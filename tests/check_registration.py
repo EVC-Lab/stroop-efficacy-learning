@@ -42,14 +42,14 @@ def verify_archive_ownership(root):
     run.mkdir()
     tables = [(csv_name, []) for csv_name in TABLE_FIELDS]
     meta = {
-        "会话编号": run.name,
-        "被试编号": "S001",
-        "运行模式": "formal",
-        "会话状态": "completed",
-        "计划采集场次": 1,
-        "采集阶段": "prac1",
-        "第三轮练习完成": False,
-        "正式任务已确认": False,
+        "session_id": run.name,
+        "participant_code": "S001",
+        "run_mode": "formal",
+        "session_status": "completed",
+        "plan_index": 1,
+        "stage": "prac1",
+        "third_practice_completed": False,
+        "main_confirmed": False,
         archive.SESSION_OWNER_FIELD: archive.session_owner_tag(owner, run.name),
     }
     write_snapshot(run, tables, meta)
@@ -87,7 +87,7 @@ def verify_archive_ownership(root):
     assert archive.describe_session(copied, "S001", "formal").snapshot == "unreadable"
 
     unsigned = duplicate / "formal" / "S001" / archive.new_session_id(2)
-    unsigned_meta = {**meta, "会话编号": unsigned.name, "计划采集场次": 2}
+    unsigned_meta = {**meta, "session_id": unsigned.name, "plan_index": 2}
     unsigned_meta.pop(archive.SESSION_OWNER_FIELD)
     unsigned.mkdir()
     write_snapshot(unsigned, tables, unsigned_meta)
