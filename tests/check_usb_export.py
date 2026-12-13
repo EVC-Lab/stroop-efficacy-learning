@@ -216,7 +216,7 @@ def verify_dialog(first, handoff, root):
         assert list(destination.iterdir()) == [] and not done.called
         dialog_ui.request_usb_export(None, first)
         gather.assert_called_with(first, NOW.date())
-        assert str(destination) in confirm.call_args.args[3]
+        assert str(destination.resolve(strict=True)) in confirm.call_args.args[3]
         assert "3 场" in confirm.call_args.args[3]
         assert "安全弹出" in done.call_args.args[2]
         assert len(list(destination.glob("*/behavior.zip"))) == 1
