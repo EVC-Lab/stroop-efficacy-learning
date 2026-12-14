@@ -43,11 +43,13 @@ py -3.11 -m venv .venv
 
 将该解释器交给轻量启动器检查。所需系统库或可用的依赖轮子可能因平台而异。
 
-若要给离线采集机准备环境，先在相同操作系统、架构与 Python 版本的联网机器上构建或下载这些依赖及其传递依赖的 wheel：
+若要给离线采集机准备环境，先在相同操作系统、架构与 Python 版本的联网机器上下载这些依赖及其传递依赖的预编译 wheel：
 
 ```powershell
-py -3.11 -m pip wheel --wheel-dir .\wheelhouse "psychopy==2026.2.5" "PyQt6==6.12.1" "psychtoolbox==3.0.19.14"
+py -3.11 -m pip download --only-binary=:all: --dest .\wheelhouse "psychopy==2026.2.5" "PyQt6==6.12.1" "psychtoolbox==3.0.19.14"
 ```
+
+此命令不从源码编译。Windows x64 的 [Psychtoolbox 3.0.19.14 发布文件](https://pypi.org/project/psychtoolbox/3.0.19.14/#files)包含适用于 CPython 3.11 的 `cp37-abi3-win_amd64` wheel，可在该页核对 SHA-256。如果命令无法下载全部依赖的匹配 wheel，请使用完整 Bundle。
 
 把 `wheelhouse` 整个目录复制到离线机，在包含该目录的位置重新创建 venv 并安装：
 
