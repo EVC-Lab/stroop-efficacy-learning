@@ -4,13 +4,16 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.IO.Pipes;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 internal static class StudioLauncher
 {
@@ -146,9 +149,15 @@ internal static class StudioLauncher
         {
             if (unpacked)
             {
-                try { Directory.Delete(Root, true); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                // Windows may briefly retain a terminated helper's working directory.
+                for (int attempt = 0; attempt < 10; attempt++)
+                {
+                    try { Directory.Delete(Root, true); break; }
+                    catch (DirectoryNotFoundException) { break; }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    System.Threading.Thread.Sleep(25);
+                }
             }
         }
     }
@@ -276,65 +285,225 @@ internal static class StudioLauncher
         return (int)Math.Max(0, ProbeTimeoutMs - timer.ElapsedMilliseconds);
     }
 
+    // A Python venv launcher can immediately spawn another interpreter. Assign
+    // the process while suspended so the probe tree belongs to one private job.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupInfo
+    {
+        public int Size;
+        public IntPtr Reserved, Desktop, Title;
+        public int X, Y, Width, Height, Columns, Rows, Fill, Flags;
+        public short Show, ReservedLength;
+        public IntPtr ReservedData, Input, Output, Error;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ChildInfo
+    {
+        public IntPtr Process, Thread;
+        public int ProcessId, ThreadId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobAccounting
+    {
+        public long UserTime, KernelTime, PeriodUserTime, PeriodKernelTime;
+        public uint PageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses;
+    }
+
+    // Native JOBOBJECT_EXTENDED_LIMIT_INFORMATION for kill-on-close.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobLimits
+    {
+        public long ProcessTime, JobTime;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSet, MaximumWorkingSet;
+        public uint ProcessLimit;
+        public UIntPtr Affinity;
+        public uint Priority, Scheduling;
+        public ulong Reads, Writes, Other, ReadBytes, WrittenBytes, OtherBytes;
+        public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetInformationJobObject(SafeFileHandle job, int kind,
+        ref JobLimits limits, int size);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle CreateJobObject(IntPtr attributes, string name);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CreateProcess(string application, StringBuilder command,
+        IntPtr processAttributes, IntPtr threadAttributes, bool inherit, int flags,
+        IntPtr environment, string directory, ref StartupInfo startup, out ChildInfo child);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeFileHandle process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint ResumeThread(SafeFileHandle thread);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(SafeFileHandle handle, int milliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(SafeFileHandle process, out int code);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateProcess(SafeFileHandle process, int code);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateJobObject(SafeFileHandle job, int code);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind,
+        out JobAccounting accounting, int size, IntPtr length);
+
+    private static void FinishProbe(SafeFileHandle job, SafeFileHandle process)
+    {
+        // A successful probe may also leave a helper with no redirected streams.
+        if (!TerminateJobObject(job, 1)) throw new Win32Exception();
+        const int JobObjectBasicAccountingInformation = 1;
+        var timer = Stopwatch.StartNew();
+        if (WaitForSingleObject(process, 2000) != 0)
+            throw new IOException("未能确认 PsychoPy 自检进程已退出。");
+        JobAccounting info;
+        do
+        {
+            if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation,
+                out info, Marshal.SizeOf(typeof(JobAccounting)), IntPtr.Zero))
+                throw new Win32Exception();
+            if (info.ActiveProcesses == 0) return;
+            System.Threading.Thread.Sleep(10);
+        } while (timer.ElapsedMilliseconds < 2000);
+        throw new IOException("未能确认 PsychoPy 自检进程已全部退出。");
+    }
+
+    private static Task<string> ReadTail(StreamReader reader, int limit)
+    {
+        // Drain the full pipe, but retain only a bounded tail of noisy library output.
+        return Task.Factory.StartNew(() =>
+        {
+            var text = new StringBuilder();
+            var block = new char[4096];
+            int count;
+            while ((count = reader.Read(block, 0, block.Length)) > 0)
+            {
+                text.Append(block, 0, count);
+                if (text.Length > limit) text.Remove(0, text.Length - limit);
+            }
+            return text.ToString().Trim();
+        }, TaskCreationOptions.LongRunning);
+    }
+
+    private static string RunProbe(string python, string arguments, out string report)
+    {
+        report = null;
+        const int CreateSuspended = 0x4, CreateNoWindow = 0x08000000, UseStdHandles = 0x100;
+        var timer = Stopwatch.StartNew();
+        using (var job = CreateJobObject(IntPtr.Zero, null))
+        using (var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable))
+        using (var output = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
+        using (var error = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
+        {
+            if (job.IsInvalid) throw new Win32Exception();
+            const int JobObjectExtendedLimitInformation = 9, KillOnJobClose = 0x2000;
+            var limits = new JobLimits { LimitFlags = KillOnJobClose };
+            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                ref limits, Marshal.SizeOf(typeof(JobLimits)))) throw new Win32Exception();
+
+            var startup = new StartupInfo {
+                Size = Marshal.SizeOf(typeof(StartupInfo)), Flags = UseStdHandles,
+                Input = input.ClientSafePipeHandle.DangerousGetHandle(),
+                Output = output.ClientSafePipeHandle.DangerousGetHandle(),
+                Error = error.ClientSafePipeHandle.DangerousGetHandle()
+            };
+            var command = new StringBuilder("\"" + python + "\" " + arguments + " --check-environment");
+            ChildInfo child;
+            bool started = CreateProcess(python, command, IntPtr.Zero, IntPtr.Zero, true,
+                CreateSuspended | CreateNoWindow, IntPtr.Zero, Root, ref startup, out child);
+            int startError = Marshal.GetLastWin32Error();
+            input.DisposeLocalCopyOfClientHandle();
+            output.DisposeLocalCopyOfClientHandle();
+            error.DisposeLocalCopyOfClientHandle();
+            input.Close();
+            if (!started) throw new Win32Exception(startError);
+
+            using (var process = new SafeFileHandle(child.Process, true))
+            using (var thread = new SafeFileHandle(child.Thread, true))
+            {
+                if (!AssignProcessToJobObject(job, process))
+                {
+                    int code = Marshal.GetLastWin32Error();
+                    // This suspended child has not executed any Python code.
+                    TerminateProcess(process, 1);
+                    WaitForSingleObject(process, 2000);
+                    throw new Win32Exception(code);
+                }
+                Task<string> stdout, stderr;
+                int exitCode;
+                try
+                {
+                    stdout = ReadTail(new StreamReader(output, Encoding.UTF8), 65536);
+                    stderr = ReadTail(new StreamReader(error, Encoding.UTF8), 1500);
+                    if (ResumeThread(thread) == uint.MaxValue) throw new Win32Exception();
+                    const uint WaitTimeout = 258;
+                    uint waited = WaitForSingleObject(process, ProbeTimeLeft(timer));
+                    if (waited == WaitTimeout) return ProbeTimeout;
+                    if (waited != 0 || !GetExitCodeProcess(process, out exitCode))
+                        throw new Win32Exception();
+                }
+                finally { FinishProbe(job, process); }
+
+                // Reap helpers before waiting for EOF on their inherited handles.
+                try
+                {
+                    if (!Task.WaitAll(new Task[] { stdout, stderr }, ProbeTimeLeft(timer)))
+                        return ProbeTimeout;
+                    if (exitCode != 0)
+                        return stderr.Result.Length > 0 ? stderr.Result :
+                            "PsychoPy 运行失败，退出代码 " + exitCode + "。";
+                    foreach (string line in stdout.Result.Split('\n'))
+                        if (line.StartsWith(Prefix, StringComparison.Ordinal))
+                            report = line.Substring(Prefix.Length).Trim();
+                    return !string.IsNullOrEmpty(report) ? null : "未收到运行环境自检结果。";
+                }
+                catch (AggregateException)
+                {
+                    return "无法读取 PsychoPy 环境自检结果。";
+                }
+            }
+        }
+    }
+
     private static string RunPython(string python, bool checkOnly, out string report)
     {
         report = null;
         string script = Path.Combine(Root, "launch_studio.py");
+        string arguments = "-B -E -s -X utf8 \"" + script + "\"";
+        if (checkOnly) return RunProbe(python, arguments, out report);
+
+        // A live experiment is not a probe: do not impose a deadline or job on it.
         var start = new ProcessStartInfo(python)
         {
-            Arguments = "-B -E -s -X utf8 \"" + script + "\"" + (checkOnly ? " --check-environment" : ""),
+            Arguments = arguments,
             WorkingDirectory = Root,
             UseShellExecute = false,
             CreateNoWindow = true,
-            RedirectStandardOutput = checkOnly,
             RedirectStandardError = true,
             StandardErrorEncoding = Encoding.UTF8
         };
-        if (checkOnly) start.StandardOutputEncoding = Encoding.UTF8;
-        var timer = Stopwatch.StartNew();
         using (var process = Process.Start(start))
         {
-            var errors = process.StandardError.ReadToEndAsync();
-            var output = checkOnly ? process.StandardOutput.ReadToEndAsync() : null;
-            if (checkOnly)
-            {
-                if (!process.WaitForExit(ProbeTimeLeft(timer)))
-                {
-                    try { process.Kill(); }
-                    catch (InvalidOperationException) { } // Exited at the deadline.
-                    return ProbeTimeout;
-                }
-            }
-            else
-            {
-                // A live experiment has no deadline. Bound only post-exit diagnostics.
-                process.WaitForExit();
-                if (process.ExitCode == 0) return null;
-            }
-
-            // Descendants can retain either pipe after the interpreter exits.
-            string failure = "PsychoPy 运行失败，退出代码 " + process.ExitCode + "。";
-            var readers = checkOnly ? new Task[] { output, errors } : new Task[] { errors };
+            var errors = ReadTail(process.StandardError, 1500);
+            process.WaitForExit();
+            if (process.ExitCode == 0) return null;
             try
             {
-                if (!Task.WaitAll(readers, checkOnly ? ProbeTimeLeft(timer) : 2000))
-                    return checkOnly ? ProbeTimeout : failure;
+                if (errors.Wait(2000) && errors.Result.Length > 0) return errors.Result;
             }
-            catch (AggregateException)
-            {
-                return checkOnly ? "无法读取 PsychoPy 环境自检结果。" : failure;
-            }
-            if (process.ExitCode == 0)
-            {
-                foreach (string line in output.GetAwaiter().GetResult().Split('\n'))
-                    if (line.StartsWith(Prefix, StringComparison.Ordinal))
-                        report = line.Substring(Prefix.Length).Trim();
-                return !string.IsNullOrEmpty(report) ? null : "未收到运行环境自检结果。";
-            }
-            string message = errors.GetAwaiter().GetResult().Trim();
-            if (message.Length > 1500)
-                message = message.Substring(message.Length - 1500);
-            return message.Length > 0 ? message : failure;
+            catch (AggregateException) { }
+            return "PsychoPy 运行失败，退出代码 " + process.ExitCode + "。";
         }
     }
 }

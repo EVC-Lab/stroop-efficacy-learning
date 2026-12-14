@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Run the shipped code with a compatible, validated local PsychoPy interpreter.
 set -eu
 
@@ -27,41 +27,70 @@ cache="$appdata/EVC-Lab/stroop-efficacy-learning/local-psychopy.txt"
 hint="需要 64 位 Python 3.11、PsychoPy ${version}、PyQt6 和 PTB 键盘。请选择可信环境中的 bin/python，或改用完整独立版（Standalone Bundle）。"
 cd -- "$payload"
 
-# macOS does not ship GNU timeout. Keep the deadline outside the candidate
-# interpreter so a hang during Python or native module startup is bounded too.
-run_probe() (
-  "$1" -B -E -s -X utf8 launch_studio.py --check-environment &
-  child=$!
-  (
-    sleep 60 &
-    sleeper=$!
-    trap 'kill "$sleeper" 2>/dev/null || :; exit 0' TERM
-    wait "$sleeper" || exit 0
-    kill -KILL "$child" 2>/dev/null || :
-  ) </dev/null >/dev/null 2>&1 &
-  timer=$!
-  status=0
-  wait "$child" 2>/dev/null || status=$?
-  kill "$timer" 2>/dev/null || :
-  wait "$timer" 2>/dev/null || :
-  if [ "$status" -eq 137 ]; then printf '%s\n' "PsychoPy 环境检查超时。" >&2; fi
-  exit "$status"
-)
+# Bash job control gives each asynchronous job a group on both macOS and Linux,
+# even without a terminal. Stop the group even if its original leader exited.
+kill_group() {
+  kill -KILL -- "-$1" 2>/dev/null || :
+}
 
-# Use an owner-only regular file, not a pipe waiting for EOF. An environment's
-# startup hook can leave a helper with the probed interpreter's output handles.
+wait_group() {
+  local pid=$1 seconds=$2 status=0
+  (sleep "$seconds"; kill_group "$pid") </dev/null >/dev/null 2>&1 &
+  watchdog=$!
+  wait "$pid" 2>/dev/null || status=$?
+  kill_group "$pid"
+  kill_group "$watchdog"
+  wait "$watchdog" 2>/dev/null || :
+  watchdog=''
+  return "$status"
+}
+
 capture_python() (
+  set -m
   umask 077
-  log=$(mktemp "${TMPDIR:-/tmp}/stroop-local-psychopy.XXXXXX") || exit 1
-  trap 'rm -f -- "$log"' 0
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/stroop-local-psychopy.XXXXXX") || exit 1
+  child='' reader='' watchdog=''
+  cleanup() {
+    if [ -n "$watchdog" ]; then kill_group "$watchdog"; fi
+    if [ -n "$child" ]; then kill_group "$child"; fi
+    if [ -n "$reader" ]; then kill_group "$reader"; fi
+    rm -f -- "$scratch/output" "$scratch/tail"
+    rmdir -- "$scratch"
+  }
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+  mkfifo "$scratch/output" || exit 1
+
+  # Keep a bounded diagnostic tail rather than writing all output to disk.
+  tail -c 65536 <"$scratch/output" >"$scratch/tail" &
+  reader=$!
   status=0
   if [ "$1" = probe ]; then
-    run_probe "$2" >"$log" 2>&1 || status=$?
+    "$2" -B -E -s -X utf8 launch_studio.py --check-environment \
+      </dev/null >"$scratch/output" 2>&1 &
+    child=$!
+    wait_group "$child" 60 || status=$?
   else
-    "$2" -B -E -s -X utf8 launch_studio.py >"$log" 2>&1 || status=$?
+    "$2" -B -E -s -X utf8 launch_studio.py </dev/null >"$scratch/output" 2>&1 &
+    child=$!
+    # A normal GUI launch is not a probe. Do not stop helpers it opens.
+    wait "$child" 2>/dev/null || status=$?
+  fi
+  child=''
+
+  # A detached helper can still hold the pipe. Even then the reader must exit.
+  read_status=0
+  wait_group "$reader" 2 || read_status=$?
+  reader=''
+  if [ "$read_status" -ne 0 ] && [ "$1" = probe ] && [ "$status" -eq 0 ]; then
+    printf '%s\n' '无法读取 PsychoPy 环境自检结果。' >&2
+    exit 1
   fi
   if [ "$1" = probe ] || [ "$status" -ne 0 ]; then
-    tail -c 65536 "$log"
+    cat "$scratch/tail"
+  fi
+  if [ "$1" = probe ] && [ "$status" -eq 137 ]; then
+    printf '%s\n' 'PsychoPy 环境检查超时。' >&2
   fi
   exit "$status"
 )

@@ -67,6 +67,10 @@ jobs:
         run: python packaging/build_standalone.py --tag "$RELEASE_TAG" --validate-tag
         shell: bash
 
+      - name: Exercise Local PsychoPy launcher cleanup on macOS
+        if: runner.os == 'macOS'
+        run: python tests/check_local_psychopy.py LocalDiscoveryTests
+
       - name: Build and smoke test the Local PsychoPy edition
         env:
           PLATFORM_TAG: ${{ matrix.platform_tag }}

@@ -11,7 +11,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -83,13 +83,22 @@ from pathlib import Path
 exe = Path(sys.executable)
 if (exe.parent / "incompatible").exists():
     sys.exit("incompatible PsychoPy")
+if (exe.parent / "inherited-output").exists():
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])
+    Path(os.environ["SYNTHETIC_CHILD"]).write_text(str(child.pid), encoding="ascii")
+    if (exe.parent / "inherited-failure").exists():
+        sys.exit("synthetic probe error")
 if (exe.parent / "hang").exists():
     import time
     time.sleep(90)
-if (exe.parent / "inherited-output").exists():
-    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])
-    if (exe.parent / "inherited-failure").exists():
-        sys.exit("synthetic probe error")
+if (exe.parent / "noisy").exists():
+    for _ in range(256):
+        os.write(2, b"O" * 16384)
+    scratch = Path(os.environ["TMPDIR"])
+    sizes = [p.stat().st_size for p in scratch.rglob("*") if p.is_file()]
+    print("\\nsize:" + str(max(sizes, default=0)), file=sys.stderr)
+    if sys.argv[1:] != ["--check-environment"]:
+        sys.exit("synthetic launch error")
 if (exe.parent / "silent").exists():
     sys.exit(0)
 if sys.argv[1:] == ["--check-environment"]:
@@ -101,7 +110,9 @@ else:
 """
 
 
-@unittest.skipUnless(WINDOWS or sys.platform == "linux", "EXE or AppImage layout")
+@unittest.skipUnless(
+    WINDOWS or sys.platform in {"darwin", "linux"}, "supported packaged launcher"
+)
 class LocalDiscoveryTests(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
@@ -113,7 +124,26 @@ class LocalDiscoveryTests(unittest.TestCase):
             self.profile / "EVC-Lab/stroop-efficacy-learning/local-psychopy.txt"
         )
         self.launched = self.root / "launched.txt"
-        payload = self.root / "payload"
+        self.child = self.root / "child.txt"
+        self.scratch = self.root / "scratch"
+        self.scratch.mkdir()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        if sys.platform == "darwin":
+            contents = self.root / "Local PsychoPy.app/Contents"
+            self.launcher = contents / "MacOS" / studio.LAUNCHER_NAME
+            self.launcher.parent.mkdir(parents=True)
+            payload = contents / "Resources"
+        else:
+            self.launcher = self.root / ("test.exe" if WINDOWS else "AppRun")
+            payload = self.root / "payload"
+        if not WINDOWS:
+            # Keep the failed-launch assertion headless on GitHub runners.
+            command = "osascript" if sys.platform == "darwin" else "notify-send"
+            dialog = bin_dir / command
+            dialog.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
+            dialog.chmod(0o755)
+        self.path = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
         payload.mkdir()
         (payload / "launch_studio.py").write_text(PROBE, encoding="utf-8")
         (payload / "build-info.json").write_text(
@@ -121,7 +151,6 @@ class LocalDiscoveryTests(unittest.TestCase):
         )
         (payload / "studio-version.txt").write_text(VERSION, encoding="ascii")
         self.payload = payload
-        self.launcher = self.root / ("test.exe" if WINDOWS else "AppRun")
         self.build_launcher()
 
     def build_launcher(self):
@@ -138,6 +167,11 @@ class LocalDiscoveryTests(unittest.TestCase):
                 **os.environ,
                 "STROOP_STUDIO_APPDATA_DIR": str(self.profile),
                 "SYNTHETIC_LAUNCH": str(self.launched),
+                "SYNTHETIC_CHILD": str(self.child),
+                "TMPDIR": str(self.scratch),
+                "PATH": self.path,
+                "DISPLAY": "",
+                "WAYLAND_DISPLAY": "",
             },
             encoding="utf-8",
             capture_output=True,
@@ -277,31 +311,67 @@ class LocalDiscoveryTests(unittest.TestCase):
         self.assertEqual(report["psychopy"], VERSION)
         self.assertFalse(self.cache.exists())
 
-    @unittest.skipIf(WINDOWS, "POSIX regular-file capture")
+    def assert_probe_child_stopped(self):
+        pid = self.child.read_text(encoding="ascii")
+        deadline = monotonic() + 1
+        while True:
+            process = subprocess.run(
+                ["ps", "-o", "stat=", "-p", pid],
+                encoding="ascii",
+                capture_output=True,
+                timeout=2,
+            )
+            state = process.stdout.strip()
+            if not state or state.startswith("Z"):
+                return
+            self.assertLess(monotonic(), deadline, f"Probe child {pid} is still alive")
+            sleep(0.02)
+
+    @unittest.skipIf(WINDOWS, "POSIX process groups")
     def test_inherited_output_does_not_delay_probe_completion(self):
         candidate = self.venv(self.versions / VERSION)
         (candidate.parent / "inherited-output").touch()
         start = monotonic()
         self.assertEqual(self.probe(candidate), candidate)
         self.assertLess(monotonic() - start, 6)
+        self.assert_probe_child_stopped()
         (candidate.parent / "inherited-failure").touch()
         start = monotonic()
         result = self.invoke("--check-environment", candidate, status=1)
         self.assertLess(monotonic() - start, 6)
         self.assertIn("synthetic probe error", result.stderr)
+        self.assert_probe_child_stopped()
+        self.assertFalse(list(self.scratch.iterdir()))
+
+    @unittest.skipIf(WINDOWS, "POSIX capture limit")
+    def test_noisy_probe_and_failed_launch_keep_bounded_diagnostics(self):
+        candidate = self.venv(self.versions / VERSION)
+        (candidate.parent / "noisy").touch()
+        self.assertEqual(self.probe(candidate), candidate)
+        result = self.invoke("--python", candidate, status=1)
+        self.assertIn("synthetic launch error", result.stderr)
+        captured_size = int(result.stderr.split("size:", 1)[1].splitlines()[0])
+        self.assertLessEqual(captured_size, 65536)
+        self.assertLessEqual(len(result.stderr.encode("utf-8")), 65538)
+        self.assertFalse(list(self.scratch.iterdir()))
 
     @unittest.skipIf(WINDOWS, "POSIX launcher timeout")
     def test_hanging_interpreter_does_not_block_fallback(self):
         source = self.launcher.read_text(encoding="utf-8")
         self.launcher.write_text(
-            source.replace("sleep 60 &", "sleep 1 &"), encoding="utf-8"
+            source.replace('wait_group "$child" 60', 'wait_group "$child" 1'),
+            encoding="utf-8",
         )
         broken = self.venv(self.versions / VERSION)
         (broken.parent / "hang").touch()
+        (broken.parent / "inherited-output").touch()
         current = self.venv(self.versions / "current")
         result = self.invoke("--check-environment", broken, status=1)
         self.assertIn("超时", result.stderr)
+        self.assert_probe_child_stopped()
         self.assertEqual(self.probe(), current)
+        self.assert_probe_child_stopped()
+        self.assertFalse(list(self.scratch.iterdir()))
 
     @unittest.skipUnless(WINDOWS, "Windows Standalone layout")
     def test_standalone_evidence_precedes_initialized_studio(self):
