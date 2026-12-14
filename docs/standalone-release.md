@@ -41,7 +41,22 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install "psychopy==2026.2.5" "PyQt6==6.12.1" "psychtoolbox==3.0.19.14"
 ```
 
-将该解释器交给轻量启动器检查。所需系统库或可用的依赖轮子可能因平台而异。若要给离线采集机单独准备环境，请在相同操作系统、架构和 Python 版本的联网机器上准备完整 wheelhouse，并在目标机用 `pip install --no-index --find-links <wheelhouse>` 安装；不要假定可把另一台机器的 venv 直接拷过去。部署上更简单的选择是完整 Bundle。
+将该解释器交给轻量启动器检查。所需系统库或可用的依赖轮子可能因平台而异。
+
+若要给离线采集机准备环境，先在相同操作系统、架构与 Python 版本的联网机器上构建或下载这些依赖及其传递依赖的 wheel：
+
+```powershell
+py -3.11 -m pip wheel --wheel-dir .\wheelhouse "psychopy==2026.2.5" "PyQt6==6.12.1" "psychtoolbox==3.0.19.14"
+```
+
+把 `wheelhouse` 整个目录复制到离线机，在包含该目录的位置重新创建 venv 并安装：
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --no-index --find-links .\wheelhouse "psychopy==2026.2.5" "PyQt6==6.12.1" "psychtoolbox==3.0.19.14"
+```
+
+不要直接复制另一台电脑的 venv。如果缺少匹配的 wheel 或系统库，优先使用完整 Bundle。
 
 参考：[PsychoPy 官方安装说明](https://psychopy.org/download)、[2026.2.5 上游发布说明](https://github.com/psychopy/psychopy/releases/tag/2026.2.5)。官方安装版实机组合需在采集机逐项验收；CI 的模拟目录不是官方安装实测。
 
