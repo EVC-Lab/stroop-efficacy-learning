@@ -49,12 +49,16 @@ capture_python() (
   set -m
   umask 077
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/stroop-local-psychopy.XXXXXX") || exit 1
-  child='' reader='' watchdog=''
+  child='' reader='' watchdog='' mode=$1
   cleanup() {
     if [ -n "$watchdog" ]; then kill_group "$watchdog"; fi
-    if [ -n "$child" ]; then kill_group "$child"; fi
+    if [ -n "$child" ]; then
+      if [ "$mode" = probe ]; then kill_group "$child"
+      else kill -KILL "$child" 2>/dev/null || :
+      fi
+    fi
     if [ -n "$reader" ]; then kill_group "$reader"; fi
-    rm -f -- "$scratch/output" "$scratch/tail"
+    rm -f -- "$scratch/output" "$scratch/tail" "$scratch/report.json"
     rmdir -- "$scratch"
   }
   trap cleanup EXIT
@@ -65,32 +69,43 @@ capture_python() (
   tail -c 65536 <"$scratch/output" >"$scratch/tail" &
   reader=$!
   status=0
-  if [ "$1" = probe ]; then
-    "$2" -B -E -s -X utf8 launch_studio.py --check-environment \
+  if [ "$mode" = probe ]; then
+    "$2" -B -E -s -X utf8 launch_studio.py --check-environment "$scratch/report.json" \
       </dev/null >"$scratch/output" 2>&1 &
     child=$!
     wait_group "$child" 60 || status=$?
   else
+    # In non-monitor mode, wait returns on termination and not on SIGSTOP.
+    set +m
     "$2" -B -E -s -X utf8 launch_studio.py </dev/null >"$scratch/output" 2>&1 &
     child=$!
     # A normal GUI launch is not a probe. Do not stop helpers it opens.
     wait "$child" 2>/dev/null || status=$?
+    child=''
+    set -m
   fi
   child=''
 
   # A detached helper can still hold the pipe. Even then the reader must exit.
-  read_status=0
-  wait_group "$reader" 2 || read_status=$?
+  wait_group "$reader" 2 || :
   reader=''
-  if [ "$read_status" -ne 0 ] && [ "$1" = probe ] && [ "$status" -eq 0 ]; then
-    printf '%s\n' '无法读取 PsychoPy 环境自检结果。' >&2
+  if [ "$mode" = probe ] && [ "$status" -eq 0 ]; then
+    result="$scratch/report.json"
+    if [ -f "$result" ] && [ -s "$result" ] &&
+      [ "$(head -c 65537 <"$result" | wc -c)" -le 65536 ] &&
+      cat "$result"; then
+      exit 0
+    fi
+    printf '%s\n' '未收到运行环境自检结果。' >&2
     exit 1
   fi
-  if [ "$1" = probe ] || [ "$status" -ne 0 ]; then
-    cat "$scratch/tail"
-  fi
-  if [ "$1" = probe ] && [ "$status" -eq 137 ]; then
-    printf '%s\n' 'PsychoPy 环境检查超时。' >&2
+  if [ "$status" -ne 0 ]; then
+    if [ -s "$scratch/tail" ]; then cat "$scratch/tail"; fi
+    if [ "$mode" = probe ] && [ "$status" -eq 137 ]; then
+      printf '%s\n' 'PsychoPy 环境检查超时。' >&2
+    else
+      printf '\nPsychoPy 运行失败，退出代码 %s。\n' "$status" >&2
+    fi
   fi
   exit "$status"
 )
@@ -104,13 +119,8 @@ check_python() {
     problem="未找到可运行的 Python：$1"
     return 1
   fi
-  if ! output=$(capture_python probe "$1" 2>&1); then
-    problem="${output:-环境检查失败或超时。}"
-    return 1
-  fi
-  report=$(printf '%s\n' "$output" | sed -n 's/^STROOP_ENV=//p' | tail -n 1)
-  if [ -z "$report" ]; then
-    problem="未收到运行环境自检结果。"
+  if ! report=$(capture_python probe "$1" 2>&1); then
+    problem="${report:-环境检查失败或超时。}"
     return 1
   fi
   return 0

@@ -67,6 +67,13 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(report["psychtoolbox"], "3.0.19.14")
             self.assertEqual(report["psychopy"], VERSION)
             self.assertTrue(report["python"].startswith("3.11."))
+            with TemporaryDirectory() as directory:
+                result = Path(directory) / "report.json"
+                with patch.object(
+                    sys, "argv", [script, "--check-environment", str(result)]
+                ):
+                    runpy.run_path(script, run_name="__main__")
+                self.assertEqual(json.loads(result.read_text(encoding="utf-8")), report)
             with patch.object(sys, "argv", [script]):
                 runpy.run_path(script, run_name="__main__")
             with patch.dict(sys.modules, {"psychtoolbox": None}):
@@ -81,10 +88,20 @@ import json, os, subprocess, sys
 from pathlib import Path
 
 exe = Path(sys.executable)
+checking = sys.argv[1:2] == ["--check-environment"]
 if (exe.parent / "incompatible").exists():
     sys.exit("incompatible PsychoPy")
 if (exe.parent / "inherited-output").exists():
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])
+    helper = '''
+import os, time
+from pathlib import Path
+stop = Path(os.environ["SYNTHETIC_STOP"])
+for _ in range(600):
+    if stop.exists():
+        break
+    time.sleep(0.1)
+'''
+    child = subprocess.Popen([sys.executable, "-c", helper])
     Path(os.environ["SYNTHETIC_CHILD"]).write_text(str(child.pid), encoding="ascii")
     if (exe.parent / "inherited-failure").exists():
         sys.exit("synthetic probe error")
@@ -97,15 +114,24 @@ if (exe.parent / "noisy").exists():
     scratch = Path(os.environ["TMPDIR"])
     sizes = [p.stat().st_size for p in scratch.rglob("*") if p.is_file()]
     print("\\nsize:" + str(max(sizes, default=0)), file=sys.stderr)
-    if sys.argv[1:] != ["--check-environment"]:
+    if not checking:
         sys.exit("synthetic launch error")
 if (exe.parent / "silent").exists():
     sys.exit(0)
-if sys.argv[1:] == ["--check-environment"]:
-    print("unrelated diagnostic before the probe")
-    print("STROOP_ENV=" + json.dumps({"executable": sys.executable}))
-    print("unrelated diagnostic after the probe")
+if checking:
+    report = json.dumps({"executable": sys.executable})
+    Path(sys.argv[2]).write_text(report, encoding="utf-8")
+    if (exe.parent / "late-noise").exists():
+        os.write(1, b"N" * 131072)
 else:
+    if (exe.parent / "pause-launch").exists():
+        import signal
+        helper = "import os, signal, sys, time; time.sleep(0.5); os.kill(int(sys.argv[1]), signal.SIGCONT)"
+        subprocess.Popen([sys.executable, "-c", helper, str(os.getpid())])
+        os.kill(os.getpid(), signal.SIGSTOP)
+    if (exe.parent / "held-error").exists():
+        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(4)"])
+        sys.exit("synthetic held launch error")
     Path(os.environ["SYNTHETIC_LAUNCH"]).write_text(str(exe), encoding="utf-8")
 """
 
@@ -125,6 +151,7 @@ class LocalDiscoveryTests(unittest.TestCase):
         )
         self.launched = self.root / "launched.txt"
         self.child = self.root / "child.txt"
+        self.addCleanup(self.stop_fixture_child)
         self.scratch = self.root / "scratch"
         self.scratch.mkdir()
         bin_dir = self.root / "bin"
@@ -168,6 +195,7 @@ class LocalDiscoveryTests(unittest.TestCase):
                 "STROOP_STUDIO_APPDATA_DIR": str(self.profile),
                 "SYNTHETIC_LAUNCH": str(self.launched),
                 "SYNTHETIC_CHILD": str(self.child),
+                "SYNTHETIC_STOP": str(self.root / "stop"),
                 "TMPDIR": str(self.scratch),
                 "PATH": self.path,
                 "DISPLAY": "",
@@ -285,8 +313,10 @@ class LocalDiscoveryTests(unittest.TestCase):
             f"__version__ = {VERSION!r}\n", encoding="utf-8"
         )
         (good_site / "psychtoolbox.py").write_text(
+            "import atexit, os\n"
             "__version__ = '3.0.19.14'\n"
-            "class SyntheticKeyboard:\n    def stop(self): pass\n"
+            "class SyntheticKeyboard:\n"
+            "    def stop(self): atexit.register(os.write, 1, b'L' * 131072)\n"
             "def open_keyboard(): return SyntheticKeyboard()\n",
             encoding="utf-8",
         )
@@ -310,6 +340,11 @@ class LocalDiscoveryTests(unittest.TestCase):
         self.assertEqual(Path(report["executable"]), good)
         self.assertEqual(report["psychopy"], VERSION)
         self.assertFalse(self.cache.exists())
+
+    def stop_fixture_child(self):
+        if self.child.is_file():
+            (self.root / "stop").touch()
+            sleep(0.15)  # Give any leaked fixture a chance to see the marker.
 
     def assert_probe_child_stopped(self):
         pid = self.child.read_text(encoding="ascii")
@@ -343,6 +378,26 @@ class LocalDiscoveryTests(unittest.TestCase):
         self.assert_probe_child_stopped()
         self.assertFalse(list(self.scratch.iterdir()))
 
+    def test_probe_ignores_noise_written_after_report(self):
+        candidate = self.venv(self.versions / VERSION)
+        (candidate.parent / "late-noise").touch()
+        self.assertEqual(self.probe(candidate), candidate)
+        self.assertEqual(self.probe(), candidate)
+
+    @unittest.skipIf(WINDOWS, "POSIX stopped process")
+    def test_live_launch_waits_for_resume_and_exit(self):
+        candidate = self.venv(self.versions / VERSION)
+        (candidate.parent / "pause-launch").touch()
+        self.invoke("--python", candidate)
+        self.assertTrue(self.launched.exists())
+
+    @unittest.skipIf(WINDOWS, "POSIX diagnostic pipe")
+    def test_failed_launch_with_held_output_still_reports_exit_status(self):
+        candidate = self.venv(self.versions / VERSION)
+        (candidate.parent / "held-error").touch()
+        result = self.invoke("--python", candidate, status=1)
+        self.assertIn("退出代码 1", result.stderr)
+
     @unittest.skipIf(WINDOWS, "POSIX capture limit")
     def test_noisy_probe_and_failed_launch_keep_bounded_diagnostics(self):
         candidate = self.venv(self.versions / VERSION)
@@ -352,7 +407,8 @@ class LocalDiscoveryTests(unittest.TestCase):
         self.assertIn("synthetic launch error", result.stderr)
         captured_size = int(result.stderr.split("size:", 1)[1].splitlines()[0])
         self.assertLessEqual(captured_size, 65536)
-        self.assertLessEqual(len(result.stderr.encode("utf-8")), 65538)
+        # The bounded tail may be followed by one short exit-status line.
+        self.assertLessEqual(len(result.stderr.encode("utf-8")), 65536 + 128)
         self.assertFalse(list(self.scratch.iterdir()))
 
     @unittest.skipIf(WINDOWS, "POSIX launcher timeout")
@@ -366,7 +422,9 @@ class LocalDiscoveryTests(unittest.TestCase):
         (broken.parent / "hang").touch()
         (broken.parent / "inherited-output").touch()
         current = self.venv(self.versions / "current")
+        start = monotonic()
         result = self.invoke("--check-environment", broken, status=1)
+        self.assertLess(monotonic() - start, 6)
         self.assertIn("超时", result.stderr)
         self.assert_probe_child_stopped()
         self.assertEqual(self.probe(), current)

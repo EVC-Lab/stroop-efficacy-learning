@@ -20,7 +20,6 @@ internal static class StudioLauncher
     private static readonly string Root = Path.Combine(
         Path.GetFullPath(Path.GetTempPath()), "EVC-Local-" + Guid.NewGuid().ToString("N"));
     private const string Title = "Stroop 实验 · Local PsychoPy 轻量版";
-    private const string Prefix = "STROOP_ENV=";
     private const int ProbeTimeoutMs = 60000;
     private const string ProbeTimeout = "PsychoPy 环境检查超时。";
 
@@ -396,6 +395,32 @@ internal static class StudioLauncher
         }, TaskCreationOptions.LongRunning);
     }
 
+    private static string ReadProbeReport(string path, out string report)
+    {
+        report = null;
+        const int limit = 64 * 1024;
+        const string invalid = "运行环境自检结果无效。";
+        try
+        {
+            byte[] bytes;
+            using (var reader = new BinaryReader(File.OpenRead(path)))
+                bytes = reader.ReadBytes(limit + 1);
+            if (bytes.Length > limit) return invalid;
+            string json = new UTF8Encoding(false, true).GetString(bytes);
+            var data = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+            object executable;
+            if (data == null || !data.TryGetValue("executable", out executable) ||
+                string.IsNullOrWhiteSpace(executable as string)) return invalid;
+            report = json.Trim();
+            return null;
+        }
+        catch (FileNotFoundException) { return "未收到运行环境自检结果。"; }
+        catch (ArgumentException) { return invalid; }
+        catch (InvalidOperationException) { return invalid; }
+        catch (FormatException) { return invalid; }
+        catch (OverflowException) { return invalid; }
+    }
+
     private static string RunProbe(string python, string arguments, out string report)
     {
         report = null;
@@ -418,7 +443,10 @@ internal static class StudioLauncher
                 Output = output.ClientSafePipeHandle.DangerousGetHandle(),
                 Error = error.ClientSafePipeHandle.DangerousGetHandle()
             };
-            var command = new StringBuilder("\"" + python + "\" " + arguments + " --check-environment");
+            // A failed candidate's report must never be reused by its successor.
+            string reportPath = Path.Combine(Root, "probe-" + Guid.NewGuid().ToString("N") + ".json");
+            var command = new StringBuilder("\"" + python + "\" " + arguments +
+                " --check-environment \"" + reportPath + "\"");
             ChildInfo child;
             bool started = CreateProcess(python, command, IntPtr.Zero, IntPtr.Zero, true,
                 CreateSuspended | CreateNoWindow, IntPtr.Zero, Root, ref startup, out child);
@@ -440,11 +468,14 @@ internal static class StudioLauncher
                     WaitForSingleObject(process, 2000);
                     throw new Win32Exception(code);
                 }
-                Task<string> stdout, stderr;
+                Task stdout;
+                Task<string> stderr;
                 int exitCode;
                 try
                 {
-                    stdout = ReadTail(new StreamReader(output, Encoding.UTF8), 65536);
+                    // Library diagnostics can arrive even after the probe writes its report.
+                    stdout = Task.Factory.StartNew(() => output.CopyTo(Stream.Null),
+                        TaskCreationOptions.LongRunning);
                     stderr = ReadTail(new StreamReader(error, Encoding.UTF8), 1500);
                     if (ResumeThread(thread) == uint.MaxValue) throw new Win32Exception();
                     const uint WaitTimeout = 258;
@@ -463,10 +494,7 @@ internal static class StudioLauncher
                     if (exitCode != 0)
                         return stderr.Result.Length > 0 ? stderr.Result :
                             "PsychoPy 运行失败，退出代码 " + exitCode + "。";
-                    foreach (string line in stdout.Result.Split('\n'))
-                        if (line.StartsWith(Prefix, StringComparison.Ordinal))
-                            report = line.Substring(Prefix.Length).Trim();
-                    return !string.IsNullOrEmpty(report) ? null : "未收到运行环境自检结果。";
+                    return ReadProbeReport(reportPath, out report);
                 }
                 catch (AggregateException)
                 {

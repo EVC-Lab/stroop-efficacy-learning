@@ -24,11 +24,28 @@ import time
 from pathlib import Path
 
 case = os.environ["SYNTHETIC_CASE"]
-checking = sys.argv[1:] == ["--check-environment"]
+checking = sys.argv[1:2] == ["--check-environment"]
 if checking:
+    assert len(sys.argv) == 3
+    target = Path(sys.argv[2])
+    assert target.is_absolute() and target.parent == Path.cwd() and not target.exists()
+    report = json.dumps({"executable": sys.executable}).encode("utf-8")
+    if case == "missing":
+        print("STROOP_ENV=" + report.decode("utf-8"), flush=True)
+    else:
+        if case in ("at-limit", "oversize"):
+            report = report.ljust(65536 + (case == "oversize"))
+        elif case == "malformed":
+            report = report[:-1]
+        elif case == "wrong-shape":
+            report = b"[]"
+        elif case == "invalid-utf8":
+            report = report.replace(b'": "', b'": "' + bytes([255]), 1)
+        target.write_bytes(report)
     if case == "quiet":
-        print("diagnostic " * 25000)
-    print("STROOP_ENV=" + json.dumps({"executable": sys.executable}), flush=True)
+        # A library can emit megabytes after reporting, even during shutdown.
+        sys.stdout.buffer.write(b"N" * (2 * 1024 * 1024))
+        sys.stdout.flush()
     if case == "launch":
         sys.exit(0)
 
@@ -81,7 +98,7 @@ def process_exited(pid):
 @unittest.skipUnless(sys.platform == "win32", "Windows EXE")
 class WindowsTimeoutTests(unittest.TestCase):
     def test_probe_reaps_descendants_without_stopping_a_live_launch(self):
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory(prefix="本机 自检 ") as directory:
             root = Path(directory)
             source = Path("packaging/studio_launcher.cs")
             (root / source).parent.mkdir()
@@ -105,6 +122,12 @@ class WindowsTimeoutTests(unittest.TestCase):
                 "stdout": None,
                 "stderr": "synthetic probe error",
                 "quiet": None,
+                "missing": "未收到运行环境自检结果",
+                "at-limit": None,
+                "oversize": "运行环境自检结果无效",
+                "malformed": "运行环境自检结果无效",
+                "wrong-shape": "运行环境自检结果无效",
+                "invalid-utf8": "运行环境自检结果无效",
                 "hang": "环境检查超时",
                 "launch": "退出代码 7",
             }

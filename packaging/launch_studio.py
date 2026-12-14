@@ -61,7 +61,7 @@ def launch():
 
     from run import launch_experiment, open_timed_keyboard
 
-    if sys.argv[1:] == ["--check-environment"]:
+    if sys.argv[1:2] == ["--check-environment"]:
         # Exercise the real Qt imports and PTB backend, not just package metadata.
         keyboard = open_timed_keyboard()
         keyboard.stop()
@@ -72,9 +72,14 @@ def launch():
 if __name__ == "__main__":
     try:
         launch()
-        if sys.argv[1:] == ["--check-environment"]:
-            # Launchers strip unrelated library startup messages before reporting.
-            print("\nSTROOP_ENV=" + json.dumps(environment_report()), flush=True)
+        if sys.argv[1:2] == ["--check-environment"]:
+            report = json.dumps(environment_report())
+            if len(sys.argv) == 3:
+                # Native launchers keep the result separate from library logs.
+                with Path(sys.argv[2]).open("x", encoding="utf-8") as result:
+                    result.write(report)
+            else:
+                print("\nSTROOP_ENV=" + report, flush=True)
     except ModuleNotFoundError as error:
         sys.exit(f"所选 Python 缺少运行依赖：{error.name}。")
     except Exception as error:
