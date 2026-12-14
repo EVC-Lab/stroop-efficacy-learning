@@ -4,6 +4,7 @@ import io
 import json
 import os
 import runpy
+import shlex
 import shutil
 import subprocess
 import sys
@@ -120,6 +121,9 @@ if (exe.parent / "silent").exists():
     sys.exit(0)
 if checking:
     report = json.dumps({"executable": sys.executable})
+    invalid = exe.parent / "invalid-report"
+    if invalid.is_file():
+        report = invalid.read_text(encoding="utf-8")
     Path(sys.argv[2]).write_text(report, encoding="utf-8")
     if (exe.parent / "late-noise").exists():
         os.write(1, b"N" * 131072)
@@ -383,6 +387,45 @@ class LocalDiscoveryTests(unittest.TestCase):
         (candidate.parent / "late-noise").touch()
         self.assertEqual(self.probe(candidate), candidate)
         self.assertEqual(self.probe(), candidate)
+
+    def test_probe_rejects_invalid_reports_and_falls_back(self):
+        preferred = self.venv(self.versions / VERSION)
+        fallback = self.venv(self.versions / "current")
+        report = preferred.parent / "invalid-report"
+        for value in (
+            "not json",
+            "[]",
+            "{}",
+            '{"executable": 1}',
+            '{"executable": " "}',
+        ):
+            with self.subTest(value=value):
+                report.write_text(value, encoding="utf-8")
+                result = self.invoke("--check-environment", preferred, status=1)
+                self.assertIn("自检结果", result.stderr)
+                self.assertEqual(self.probe(), fallback)
+
+    @unittest.skipIf(WINDOWS, "POSIX validator deadline")
+    def test_report_validation_shares_probe_deadline(self):
+        candidate = self.venv(self.versions / VERSION)
+        wrapper = self.root / "wrapper" / "python"
+        wrapper.parent.mkdir()
+        wrapper.write_text(
+            '#!/bin/sh\nif [ "$1" = -I ]; then exec sleep 60; fi\n'
+            f'exec {shlex.quote(str(candidate))} "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        source = self.launcher.read_text(encoding="utf-8")
+        self.launcher.write_text(
+            source.replace("deadline=$((SECONDS + 60))", "deadline=$((SECONDS + 2))"),
+            encoding="utf-8",
+        )
+        start = monotonic()
+        result = self.invoke("--check-environment", wrapper, status=1)
+        self.assertLess(monotonic() - start, 6)
+        self.assertIn("超时", result.stderr)
+        self.assertFalse(list(self.scratch.iterdir()))
 
     @unittest.skipIf(WINDOWS, "POSIX stopped process")
     def test_live_launch_waits_for_resume_and_exit(self):

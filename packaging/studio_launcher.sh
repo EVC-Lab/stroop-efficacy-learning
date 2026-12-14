@@ -45,6 +45,25 @@ wait_group() {
   return "$status"
 }
 
+# A compatible Python is already required. Use only its standard library,
+# without site startup hooks or another installed JSON tool.
+validate_report() {
+  exec "$1" -I -S -B -X utf8 -c '
+import json
+import sys
+
+with open(sys.argv[1], "rb") as stream:
+    data = stream.read(65537)
+if len(data) > 65536:
+    sys.exit(1)
+report = json.loads(data.decode("utf-8"))
+executable = report.get("executable") if isinstance(report, dict) else None
+if not isinstance(executable, str) or not executable.strip():
+    sys.exit(1)
+sys.stdout.buffer.write(data)
+' "$2"
+}
+
 capture_python() (
   set -m
   umask 077
@@ -58,7 +77,7 @@ capture_python() (
       fi
     fi
     if [ -n "$reader" ]; then kill_group "$reader"; fi
-    rm -f -- "$scratch/output" "$scratch/tail" "$scratch/report.json"
+    rm -f -- "$scratch/output" "$scratch/tail" "$scratch/report.json" "$scratch/checked.json"
     rmdir -- "$scratch"
   }
   trap cleanup EXIT
@@ -70,6 +89,7 @@ capture_python() (
   reader=$!
   status=0
   if [ "$mode" = probe ]; then
+    deadline=$((SECONDS + 60))
     "$2" -B -E -s -X utf8 launch_studio.py --check-environment "$scratch/report.json" \
       </dev/null >"$scratch/output" 2>&1 &
     child=$!
@@ -91,10 +111,20 @@ capture_python() (
   reader=''
   if [ "$mode" = probe ] && [ "$status" -eq 0 ]; then
     result="$scratch/report.json"
-    if [ -f "$result" ] && [ -s "$result" ] &&
-      [ "$(head -c 65537 <"$result" | wc -c)" -le 65536 ] &&
-      cat "$result"; then
-      exit 0
+    remaining=$((deadline - SECONDS))
+    validated=0
+    if [ "$remaining" -gt 0 ] && [ -f "$result" ] && [ ! -L "$result" ]; then
+      validate_report "$2" "$result" </dev/null >"$scratch/checked.json" 2>/dev/null &
+      child=$!
+      wait_group "$child" "$remaining" || validated=$?
+      child=''
+      if [ "$validated" -eq 0 ] && [ -s "$scratch/checked.json" ] && cat "$scratch/checked.json"; then
+        exit 0
+      fi
+    fi
+    if [ "$remaining" -le 0 ] || [ "$validated" -eq 137 ]; then
+      printf '%s\n' 'PsychoPy 环境检查超时。' >&2
+      exit 1
     fi
     printf '%s\n' '未收到运行环境自检结果。' >&2
     exit 1
