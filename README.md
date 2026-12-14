@@ -64,12 +64,12 @@
 在兼容的 PsychoPy Python 环境下，从仓库根目录运行：
 
 ```powershell
-python tests/check_timing.py --studio
+python tests/check_timing.py --psychopy-window
 ```
 
 脚本在 2、3、4 秒区段验证正常作答、截止前、截止时、截止后和未答。它还覆盖说明页、探测按键以及区段内五个阶段的中断保存、反馈翻屏边界和落盘失败后的文件保留。真实窗口测试使用模拟按键，以软件时间戳核对计时。可加 `--fullscreen` 复测正式全屏。可用 `--isi 0.15` 对照旧版的题间空屏。
 
-去掉 `--studio` 可运行虚拟时钟检查。它会对 A、B 序列各用两种合成作答速度执行第三段连续作答练习及完整的 288 段正式流程，核对预定序列、探测题、练习与正式积分池、历史积分抽样和累计分。
+去掉 `--psychopy-window` 可运行虚拟时钟检查。它会对 A、B 序列各用两种合成作答速度执行第三段连续作答练习及完整的 288 段正式流程，核对预定序列、探测题、练习与正式积分池、历史积分抽样和累计分。
 
 在采集设备上可运行以下命令，按屏幕提示各轻按一次 D 和 J，核对当前设备的原生 PTB 队列是否能收到首键和已松开的短按，并确认同一次按压只记一次。
 
@@ -87,7 +87,7 @@ python tests/check_timing.py --ptb-keyboard --fullscreen
 
 源码支持 PyInstaller 独立运行。PR、`main` 推送和手动 CI 会在 Windows、Linux、macOS Intel 与 Apple Silicon runner 上构建并运行启动自检；发布标签采用 `standalone-vX.Y.Z` 或 `standalone-vX.Y.Z-rc.N` 时，各平台构建与解压自检均通过后才上传程序包和 SHA-256 校验文件。独立版将会话写入实验员选择的项目，登记页显示实际保存位置。版本发布、包名、数据目录和设备验收边界见[独立版发布机制](docs/standalone-release.md)。
 
-可在兼容的 PsychoPy Python 环境运行 `python tests/check_operator.py --studio-ui`，使用合成数据复测登记、查询和重跑确认。
+可在兼容的 PsychoPy Python 环境运行 `python tests/check_operator.py --psychopy-ui`，使用合成数据复测登记、查询和重跑确认。
 
 迁入的研究一色词版本可从 [`v1.2`](https://gitee.com/evclab/stroop-efficacy-learning/tree/v1.2) 查阅。研究二水果版和原说明见 [`exp2-v1.0`](https://gitee.com/evclab/stroop-efficacy-learning/tree/exp2-v1.0)。
 

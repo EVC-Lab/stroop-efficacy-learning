@@ -20,9 +20,9 @@ if [ "$#" -eq 1 ] && [ "$1" = --build-info ]; then
   exec cat "$payload/build-info.json"
 fi
 
-version=$(cat "$payload/studio-version.txt")
+version=$(cat "$payload/psychopy-version.txt")
 display="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
-appdata="${STROOP_STUDIO_APPDATA_DIR:-$appdata}"
+appdata="${STROOP_LOCAL_PSYCHOPY_APPDATA_DIR:-$appdata}"
 cache="$appdata/EVC-Lab/stroop-efficacy-learning/local-psychopy.txt"
 hint="需要 64 位 Python 3.11、PsychoPy ${version}、PyQt6 和 PTB 键盘。请选择可信环境中的 bin/python，或改用完整独立版（Standalone Bundle）。"
 cd -- "$payload"
@@ -90,14 +90,14 @@ capture_python() (
   status=0
   if [ "$mode" = probe ]; then
     deadline=$((SECONDS + 60))
-    "$2" -B -E -s -X utf8 launch_studio.py --check-environment "$scratch/report.json" \
+    "$2" -B -E -s -X utf8 launch_local_psychopy.py --check-environment "$scratch/report.json" \
       </dev/null >"$scratch/output" 2>&1 &
     child=$!
     wait_group "$child" 60 || status=$?
   else
     # In non-monitor mode, wait returns on termination and not on SIGSTOP.
     set +m
-    "$2" -B -E -s -X utf8 launch_studio.py </dev/null >"$scratch/output" 2>&1 &
+    "$2" -B -E -s -X utf8 launch_local_psychopy.py </dev/null >"$scratch/output" 2>&1 &
     child=$!
     # A normal GUI launch is not a probe. Do not stop helpers it opens.
     wait "$child" 2>/dev/null || status=$?

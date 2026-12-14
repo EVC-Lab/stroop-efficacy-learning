@@ -54,7 +54,7 @@ class PublisherTests(unittest.TestCase):
         )
         self.proof_info = {
             "sha256": hashlib.sha256(self.local_psychopy.read_bytes()).hexdigest(),
-            "build_info": {**self.info, "package_kind": "studio"},
+            "build_info": {**self.info, "package_kind": "local_psychopy"},
         }
         self.proof.write_text(json.dumps(self.proof_info), encoding="utf-8")
 

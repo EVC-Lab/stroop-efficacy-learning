@@ -15,7 +15,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
-internal static class StudioLauncher
+internal static class LocalPsychoPyLauncher
 {
     private static readonly string Root = Path.Combine(
         Path.GetFullPath(Path.GetTempPath()), "EVC-Local-" + Guid.NewGuid().ToString("N"));
@@ -44,7 +44,7 @@ internal static class StudioLauncher
             }
 
             string json;
-            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("StudioPayload"))
+            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("LocalPsychoPyPayload"))
             using (var zip = new ZipArchive(resource, ZipArchiveMode.Read))
             {
                 using (var reader = new StreamReader(zip.GetEntry("build-info.json").Open(), Encoding.UTF8))
@@ -65,7 +65,7 @@ internal static class StudioLauncher
                 throw new InvalidDataException("程序包的 PsychoPy 版本无效。");
 
             // Build smoke checks must not consult the real profile or installed software.
-            string isolated = Environment.GetEnvironmentVariable("STROOP_STUDIO_APPDATA_DIR");
+            string isolated = Environment.GetEnvironmentVariable("STROOP_LOCAL_PSYCHOPY_APPDATA_DIR");
             string local = isolated ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string roaming = isolated ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             string cache = Path.Combine(local, "EVC-Lab", "stroop-efficacy-learning", "local-psychopy.txt");
@@ -507,7 +507,7 @@ internal static class StudioLauncher
     private static string RunPython(string python, bool checkOnly, out string report)
     {
         report = null;
-        string script = Path.Combine(Root, "launch_studio.py");
+        string script = Path.Combine(Root, "launch_local_psychopy.py");
         string arguments = "-B -E -s -X utf8 \"" + script + "\"";
         if (checkOnly) return RunProbe(python, arguments, out report);
 

@@ -1,4 +1,4 @@
-"""从 PsychoPy Studio 启动色词 Stroop 行为任务。"""
+"""使用 PsychoPy 启动色词 Stroop 行为任务。"""
 
 import traceback
 from contextlib import ExitStack, nullcontext
@@ -181,7 +181,7 @@ def _start_registered(info, mode, archive_root, *, formal_run=None):
     except (ImportError, OSError, RuntimeError) as exc:
         return SessionResult(
             "startup_failed",
-            detail=f"无法初始化 PTB 键盘。请检查 PsychoPy Studio 环境后重试。\n{exc}",
+            detail=f"无法初始化 PTB 键盘。请检查当前 PsychoPy 环境后重试。\n{exc}",
         )
     return run_registered(info, mode, archive_root, keyboard, formal_run=formal_run)
 

@@ -24,7 +24,7 @@ from build_standalone import (
     sha256,
     local_psychopy_package_name,
 )
-from launch_studio import platform_key
+from launch_local_psychopy import platform_key
 
 
 LAUNCHER_NAME = "Start-StroopEfficacyLearning"
@@ -87,9 +87,9 @@ def build_windows(payload, artifact, work):
             "/reference:System.Web.Extensions.dll",
             "/reference:System.IO.Compression.dll",
             "/reference:System.IO.Compression.FileSystem.dll",
-            f"/resource:{resource},StudioPayload",
+            f"/resource:{resource},LocalPsychoPyPayload",
             f"/out:{artifact}",
-            str(ROOT / "packaging" / "studio_launcher.cs"),
+            str(ROOT / "packaging" / "local_psychopy_launcher.cs"),
         ],
         check=True,
     )
@@ -97,7 +97,9 @@ def build_windows(payload, artifact, work):
 
 def copy_shell_launcher(destination):
     # Git on Windows may check out CRLF. The app must execute as a POSIX script.
-    source = (ROOT / "packaging" / "studio_launcher.sh").read_text(encoding="utf-8")
+    source = (ROOT / "packaging" / "local_psychopy_launcher.sh").read_text(
+        encoding="utf-8"
+    )
     destination.write_text(source, encoding="utf-8", newline="\n")
     destination.chmod(0o755)
 
@@ -111,7 +113,7 @@ def build_macos(payload, artifact, work, version):
         plistlib.dumps(
             {
                 "CFBundleExecutable": LAUNCHER_NAME,
-                "CFBundleIdentifier": "org.evc-lab.stroop-efficacy-learning.studio",
+                "CFBundleIdentifier": "org.evc-lab.stroop-efficacy-learning.local-psychopy",
                 "CFBundleName": "Stroop Efficacy Local PsychoPy",
                 "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": version.split("-", 1)[0],
@@ -151,16 +153,16 @@ def build_linux(payload, artifact, work):
         ROOT / "packaging" / "appimage-runtime-LICENSE.txt",
         app_dir / "appimage-runtime-LICENSE.txt",
     )
-    (app_dir / "stroop-studio.desktop").write_text(
+    (app_dir / "stroop-local-psychopy.desktop").write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=Stroop Efficacy Local PsychoPy\n"
         "Exec=AppRun\n"
-        "Icon=stroop-studio\n"
+        "Icon=stroop-local-psychopy\n"
         "Categories=Science;Education;\n",
         encoding="utf-8",
     )
-    (app_dir / "stroop-studio.svg").write_text(
+    (app_dir / "stroop-local-psychopy.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128">'
         '<rect width="128" height="128" rx="20" fill="#1e293b"/>'
         '<circle cx="42" cy="64" r="19" fill="#e11d48"/>'
@@ -190,11 +192,11 @@ def build_linux(payload, artifact, work):
 
 
 def check_application(launcher, info, work):
-    appdata = work / "CI Studio 环境"
+    appdata = work / "CI PsychoPy 环境"
     environment = appdata / "psychopy4" / ".python" / info["psychopy_version"]
     env = {
         **os.environ,
-        "STROOP_STUDIO_APPDATA_DIR": str(appdata),
+        "STROOP_LOCAL_PSYCHOPY_APPDATA_DIR": str(appdata),
         "QT_QPA_PLATFORM": "offscreen",
         "APPIMAGE_EXTRACT_AND_RUN": "1",
     }
@@ -302,7 +304,7 @@ def build(tag, platform_tag, output_root):
     if platform_key(sys.platform, platform.machine()) != PLATFORM_TAGS[platform_tag]:
         raise RuntimeError(f"{platform_tag} 需要对应平台的构建环境。")
 
-    info = build_info(ROOT, version, studio=True)
+    info = build_info(ROOT, version, local_psychopy=True)
 
     output_root = output_root.resolve()
     package = (output_root / "package").resolve()
@@ -318,12 +320,12 @@ def build(tag, platform_tag, output_root):
             target = payload / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, target)
-        shutil.copy2(ROOT / "packaging" / "launch_studio.py", payload)
+        shutil.copy2(ROOT / "packaging" / "launch_local_psychopy.py", payload)
         shutil.copy2(ROOT / "LICENSE", payload / "LICENSE")
         (payload / "build-info.json").write_text(
             json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        (payload / "studio-version.txt").write_text(
+        (payload / "psychopy-version.txt").write_text(
             info["psychopy_version"] + "\n", encoding="ascii"
         )
 

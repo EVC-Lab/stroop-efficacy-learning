@@ -75,7 +75,7 @@ jobs:
         env:
           PLATFORM_TAG: ${{ matrix.platform_tag }}
         run: |
-          build=(python packaging/build_studio.py --tag "$RELEASE_TAG" --platform-tag "$PLATFORM_TAG")
+          build=(python packaging/build_local_psychopy.py --tag "$RELEASE_TAG" --platform-tag "$PLATFORM_TAG")
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run -a "${build[@]}"
           else

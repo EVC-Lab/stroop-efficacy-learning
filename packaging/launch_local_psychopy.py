@@ -34,7 +34,7 @@ def launch():
     from stroop_efficacy.session_data import code_version
 
     info = bundled_build_info(required=True)
-    if info is None or info.get("package_kind") != "studio":
+    if info is None or info.get("package_kind") != "local_psychopy":
         raise RuntimeError("缺少 Local PsychoPy 轻量版构建信息。请重新解压整个程序包。")
     expected = info["psychopy_version"]
     expected_machine = info["target_machine"]

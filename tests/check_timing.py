@@ -1,7 +1,7 @@
-"""Check interval timing with a virtual clock or a real PsychoPy Studio window.
+"""Check interval timing with a virtual clock or a real PsychoPy window.
 
-Usage: python tests/check_timing.py [--studio | --ptb-keyboard] [--fullscreen] [--isi 0.25]
-Simulated keypresses use the task's normal event and timing logic. With --studio,
+Usage: python tests/check_timing.py [--psychopy-window | --ptb-keyboard] [--fullscreen] [--isi 0.25]
+Simulated keypresses use the task's normal event and timing logic. With --psychopy-window,
 flip times come from PsychoPy; the test does not measure physical display latency.
 """
 
@@ -820,7 +820,7 @@ def check_failed_save(exp):
 
 
 def check_ptb_clock(keyboard):
-    """Check the Studio PTB conversion using its native clock and a constructed event."""
+    """Check the PsychoPy PTB conversion using its native clock and a constructed event."""
     from psychopy.hardware.keyboard import keyNames
     from psychtoolbox import GetSecs
 
@@ -862,7 +862,7 @@ def check_native_keyboard():
         formal_run=FormalRun(1, "main", archive_owner=SYNTHETIC_ARCHIVE_OWNER),
     )
     view = task.visual.TextStim(exp.win, font=CFG["FONT"], height=0.04)
-    exp.win.winHandle.set_caption("PsychoPy Studio PTB test")
+    exp.win.winHandle.set_caption("PsychoPy PTB test")
     try:
         exp.timed_input.keyboard.clearEvents()
         view.text = "PTB 键盘检查 1 / 2\n\n请轻按一次 D 并松开。"
@@ -903,7 +903,7 @@ def check_native_keyboard():
 
 
 def run_intervals(args):
-    if args.studio:
+    if args.psychopy_window:
         exp = task.StroopEfficacyExp(
             {"被试编号": "QA-TIMING", "漂移方向": "正向"},
             entrypoint=ENTRYPOINT,
@@ -1088,12 +1088,12 @@ def run_intervals(args):
         window.flip = real_flip
         exp.word.draw = real_draw
         exp._fb_interval = real_feedback
-        text_stim = task.visual.TextStim if args.studio else VirtualStim
+        text_stim = task.visual.TextStim if args.psychopy_window else VirtualStim
         with patch.object(task.visual, "TextStim", text_stim):
             check_interface_keys(exp)
         check_interval_interruptions(exp)
         check_failed_save(exp)
-        if not args.studio:
+        if not args.psychopy_window:
             check_intertrial_wait_overshoot(exp, task.psylog.defaultClock)
             with patch.object(task, "visual", virtual_visual):
                 check_formal_protocol(exp, color_keys)
@@ -1107,7 +1107,9 @@ def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
-        "--studio", action="store_true", help="Use real flips in a Studio window."
+        "--psychopy-window",
+        action="store_true",
+        help="Use real flips in a PsychoPy window.",
     )
     modes.add_argument(
         "--ptb-keyboard",
@@ -1127,8 +1129,8 @@ def main():
         parser.error(
             "Run without Python optimization so timing assertions remain enabled"
         )
-    if args.fullscreen and not (args.studio or args.ptb_keyboard):
-        parser.error("--fullscreen requires --studio or --ptb-keyboard")
+    if args.fullscreen and not (args.psychopy_window or args.ptb_keyboard):
+        parser.error("--fullscreen requires --psychopy-window or --ptb-keyboard")
     if args.ptb_keyboard:
         with patch.dict(CFG, {"FULLSCR": args.fullscreen}):
             check_native_keyboard()
@@ -1152,7 +1154,7 @@ def main():
         "ISI_BETWEEN": args.isi,
     }
     with patch.dict(CFG, settings):
-        if args.studio:
+        if args.psychopy_window:
             results = run_intervals(args)
         else:
             virtual = VirtualClock()
@@ -1165,7 +1167,7 @@ def main():
     print(
         json.dumps(
             {
-                "studio": args.studio,
+                "psychopy_window": args.psychopy_window,
                 "fullscreen": args.fullscreen,
                 "isi_s": args.isi,
                 "intervals": results,

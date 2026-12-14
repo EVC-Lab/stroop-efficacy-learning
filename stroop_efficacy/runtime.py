@@ -24,7 +24,7 @@ SOURCE_ROOT = Path(__file__).resolve().parent.parent
 
 
 def is_frozen():
-    """区分 PyInstaller 独立包与源码／Studio 运行。"""
+    """区分 PyInstaller 独立包与源码或轻量版运行。"""
     return bool(getattr(sys, "frozen", False))
 
 
@@ -46,7 +46,7 @@ def executable_root():
 
 
 def bundled_build_info(required=False):
-    """读取独立版或 Studio 轻量版随包提供的版本记录。"""
+    """读取独立版或 Local PsychoPy 轻量版随包提供的版本记录。"""
     path = bundle_root() / BUILD_INFO_NAME
     if not is_frozen() and not path.is_file():
         return None
@@ -54,7 +54,7 @@ def bundled_build_info(required=False):
         info = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(info, dict):
             raise ValueError("构建信息必须是对象")
-        if not is_frozen() and info.get("package_kind") != "studio":
+        if not is_frozen() and info.get("package_kind") != "local_psychopy":
             return None
         for key in (
             "bundle_version",
@@ -74,7 +74,7 @@ def bundled_build_info(required=False):
 
 
 def app_data_root(*, environ=None, platform=None, home=None):
-    """每个系统账户的统一应用数据目录，供 Studio 和发布包共用。"""
+    """每个系统账户的统一应用数据目录，供源码和发布包共用。"""
     env = os.environ if environ is None else environ
     platform = sys.platform if platform is None else platform
     home = Path.home() if home is None else Path(home)
@@ -138,7 +138,7 @@ def display_version(entrypoint):
     if info is not None:
         edition = (
             "Local PsychoPy 轻量版"
-            if info.get("package_kind") == "studio"
+            if info.get("package_kind") == "local_psychopy"
             else "独立版"
         )
         return f"{edition} {info['bundle_version']} · {commit[:12]}" + (

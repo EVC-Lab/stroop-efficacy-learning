@@ -12,7 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packaging"))
 
-import build_studio as studio  # noqa: E402
+import build_local_psychopy as builder  # noqa: E402
 
 
 SCRIPT = """
@@ -100,7 +100,7 @@ class WindowsTimeoutTests(unittest.TestCase):
     def test_probe_reaps_descendants_without_stopping_a_live_launch(self):
         with TemporaryDirectory(prefix="本机 自检 ") as directory:
             root = Path(directory)
-            source = Path("packaging/studio_launcher.cs")
+            source = Path("packaging/local_psychopy_launcher.cs")
             (root / source).parent.mkdir()
             # Shorten only the probe deadline in this isolated test build.
             text = (ROOT / source).read_text(encoding="utf-8")
@@ -111,13 +111,13 @@ class WindowsTimeoutTests(unittest.TestCase):
             )
             payload = root / "payload"
             payload.mkdir()
-            (payload / "launch_studio.py").write_text(SCRIPT, encoding="utf-8")
+            (payload / "launch_local_psychopy.py").write_text(SCRIPT, encoding="utf-8")
             (payload / "build-info.json").write_text(
                 json.dumps({"psychopy_version": "2026.2.5"}), encoding="utf-8"
             )
             exe = root / "test.exe"
-            with patch.object(studio, "ROOT", root):
-                studio.build_windows(payload, exe, root)
+            with patch.object(builder, "ROOT", root):
+                builder.build_windows(payload, exe, root)
             cases = {
                 "stdout": None,
                 "stderr": "synthetic probe error",
@@ -141,7 +141,7 @@ class WindowsTimeoutTests(unittest.TestCase):
                             **os.environ,
                             "TMP": str(root),
                             "TEMP": str(root),
-                            "STROOP_STUDIO_APPDATA_DIR": str(root),
+                            "STROOP_LOCAL_PSYCHOPY_APPDATA_DIR": str(root),
                             "SYNTHETIC_CASE": case,
                             "SYNTHETIC_EXIT": str(marker),
                         },

@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- 轻量版发行名称改为 Local PsychoPy（附件后缀 `-local-psychopy`）。它复用已安装的兼容 PsychoPy 环境，不要求安装 Studio；未找到环境时可手选解释器或使用完整独立版。
+- 轻量版改名为 Local PsychoPy，附件后缀为 `-local-psychopy`，构建信息和会话元数据中的 `package_kind` 均为 `local_psychopy`。它复用本机兼容的 PsychoPy 环境，不要求安装 Studio；未找到环境时可手选解释器或使用完整独立版。
 
 - 实验员窗口新增「备份项目到…」，由主试选择受控位置。完整备份包含登记库、批次配置和采集进度，回读校验后可用同一版本换机续采。
 

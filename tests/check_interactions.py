@@ -284,7 +284,9 @@ class ExperimentInteractionTests(unittest.TestCase):
         draw_extra.assert_called_once()
         trial.timed_input.wait_for_ui_key.assert_called_once_with(10.0, ("space",))
 
-    def test_studio_session_metadata_records_actual_environment(self):
+    def test_local_psychopy_session_metadata_records_actual_environment(self):
+        import platform
+
         import psychopy
         import psychtoolbox
 
@@ -297,7 +299,7 @@ class ExperimentInteractionTests(unittest.TestCase):
             rows_probes=[],
             session_status="running",
             settings=settings,
-            build_info={"package_kind": "studio", "bundle_version": "1.2.3"},
+            build_info={"package_kind": "local_psychopy", "bundle_version": "1.2.3"},
             session_id="session",
             subj="QA-01",
             mode="quick",
@@ -321,7 +323,14 @@ class ExperimentInteractionTests(unittest.TestCase):
             experiment.StroopEfficacyExp.save(trial)
         metadata = write.call_args.args[2]
         self.assertIsNone(metadata["yoke_mean_correct_per_s"])
-        self.assertEqual(metadata["package_kind"], "studio")
+        self.assertEqual(metadata["package_kind"], "local_psychopy")
+        self.assertEqual(metadata["build_info"]["package_kind"], "local_psychopy")
+        self.assertEqual(
+            metadata["app_version"], "stroop-efficacy-local_psychopy-1.2.3"
+        )
+        self.assertEqual(
+            metadata["runtime_environment"]["python"], platform.python_version()
+        )
         self.assertEqual(
             metadata["runtime_environment"]["psychopy"], psychopy.__version__
         )

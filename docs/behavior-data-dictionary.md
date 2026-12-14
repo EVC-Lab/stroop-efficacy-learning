@@ -153,7 +153,7 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 | JSON key path | Type | 中文含义 / English definition |
 | --- | --- | --- |
 | `app_version` | string | 实际运行的源码版或发行包版本标签。 / Application version label. |
-| `package_kind` | enum | `source` 源码、`standalone` 完整包、`studio` Local PsychoPy 轻量包（历史固定代码）。 / Source, standalone bundle, or Local PsychoPy package (legacy code `studio`). |
+| `package_kind` | enum | `source` 源码、`standalone` 完整包、`local_psychopy` Local PsychoPy 轻量包。 / Source, standalone bundle, or Local PsychoPy package. |
 | `code_commit` | string | 源码提交或状态标识，例如 `unknown` 或带 `-dirty`。 / Source revision or provenance status. |
 | `entrypoint_sha256` | string | 入口脚本 SHA-256。 / Entrypoint SHA-256. |
 | `module_sha256[].path` | string | 仓库相对路径，也包括指导语文件。 / Repository-relative path, including instructions. |
@@ -175,7 +175,7 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 | `build_info.python_version` | string | 构建 Python 版本。 / Build Python version. |
 | `build_info.psychopy_version` | string | 构建时 PsychoPy 版本。 / Build PsychoPy version. |
 | `build_info.pyinstaller_version` | string, optional | 完整包构建使用的 PyInstaller 版本。 / PyInstaller version for the standalone bundle. |
-| `build_info.package_kind` | enum, optional | 轻量包构建明确记为 `studio`；顶层 `package_kind` 区分所有形态。 / Legacy marker for the Local PsychoPy build; use the top-level key for all variants. |
+| `build_info.package_kind` | enum, optional | 轻量包记为 `local_psychopy`；顶层 `package_kind` 区分所有形态。 / Set to `local_psychopy` for the lightweight package. Use the top-level key for all variants. |
 | `build_info.target_platform` | string | 构建目标操作系统标识。 / Build target platform identifier. |
 | `build_info.target_machine` | string | 构建目标架构标识。 / Build target machine architecture. |
 | `build_info.built_at` | string | 带 UTC 偏移的 ISO 8601 构建时间。 / ISO 8601 build time with UTC offset. |

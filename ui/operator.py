@@ -321,7 +321,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     buttons.addWidget(history)
     buttons.addWidget(devices)
     info = bundled_build_info()
-    if info and info.get("package_kind") == "studio":
+    if info and info.get("package_kind") == "local_psychopy":
         local_environment = QtWidgets.QPushButton("本机环境…")
         local_environment.setAutoDefault(False)
         local_environment.clicked.connect(lambda: show_local_environment(dialog))

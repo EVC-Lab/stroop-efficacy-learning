@@ -18,7 +18,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from launch_studio import platform_key
+from launch_local_psychopy import platform_key
 
 
 APP_NAME = "StroopEfficacyLearning"
@@ -66,7 +66,7 @@ def executable_path(dist_root):
     return dist_root / APP_NAME / f"{APP_NAME}{suffix}"
 
 
-def build_info(root, version, *, studio=False):
+def build_info(root, version, *, local_psychopy=False):
     sys.path.insert(0, str(root))
     from stroop_efficacy.session_data import code_version
 
@@ -103,8 +103,8 @@ def build_info(root, version, *, studio=False):
         "target_machine": platform.machine(),
         "built_at": datetime.now(timezone.utc).isoformat(),
     }
-    if studio:
-        info["package_kind"] = "studio"
+    if local_psychopy:
+        info["package_kind"] = "local_psychopy"
     else:
         info["pyinstaller_version"] = importlib.metadata.version("pyinstaller")
     return info

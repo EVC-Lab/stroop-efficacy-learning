@@ -25,7 +25,7 @@ Pull request、`main` 推送和手动 CI 会构建并测试四个平台各自的
 
 ## Local PsychoPy 轻量版
 
-**先选运行方式。** 轻量版不自带运行环境，也不要求安装 Studio。已具备兼容的本机环境，可以下载 `-local-psychopy`；没有环境或实验室电脑无法在线配置时，优先用完整 Bundle。历史 Release 的 `-studio` 附件和标签保持原样；v7 的历史固定代码 `package_kind=studio` 也不改名。
+**先选运行方式。** 轻量版不自带运行环境，也不要求安装 Studio。已具备兼容的本机环境，可以下载 `-local-psychopy`；没有环境或实验室电脑无法在线配置时，优先用完整 Bundle。轻量版由 `packaging/build_local_psychopy.py` 构建，构建记录和会话元数据均使用 `package_kind=local_psychopy`。历史 Release 的 `-studio` 附件和标签保持原样。
 
 1. 先使用明确指定或上次验证成功的解释器。未曾指定或已记住的路径失效时，按固定顺序查找支持的本机位置：Windows 官方 PsychoPy Standalone、已初始化的 PsychoPy Studio 环境等。只装 Studio 但未初始化，不会被当成可用环境。
 2. 候选解释器必须通过 Python 3.11、目标架构、运行时 PsychoPy 2026.2.5、Qt 和 PTB 键盘检查。发现不等于兼容。官方 Standalone 请选择匹配的 **Python 3.11** 安装包，实际能否使用以检查结果为准；不把 Python 3.10 包或其他版本当成等价。

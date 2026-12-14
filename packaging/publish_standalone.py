@@ -17,7 +17,7 @@ from build_standalone import (
     sha256,
     local_psychopy_package_name,
 )
-from launch_studio import platform_key
+from launch_local_psychopy import platform_key
 
 
 MANIFEST_NAME = "release-manifest.json"
@@ -59,7 +59,7 @@ def verified_files(directory, version, commit):
             raise RuntimeError(f"{package.name} 与其 SHA-256 文件不一致。")
         expected_kind = "standalone"
         if package in local_psychopy:
-            expected_kind = "studio"
+            expected_kind = "local_psychopy"
             proof = json.loads(proofs[package].read_text(encoding="utf-8"))
             if proof["sha256"] != digest:
                 raise RuntimeError(f"{package.name} 与构建自检的 SHA-256 不一致。")

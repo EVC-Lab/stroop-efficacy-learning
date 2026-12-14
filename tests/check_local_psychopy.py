@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "packaging"))
 
-import build_studio as studio  # noqa: E402
+import build_local_psychopy as builder  # noqa: E402
 from stroop_efficacy import runtime, session_data  # noqa: E402
 
 VERSION = "2026.2.5"
@@ -30,13 +30,13 @@ WINDOWS = sys.platform == "win32"
 class ProbeTests(unittest.TestCase):
     def test_actual_interpreter_report_and_missing_dependency(self):
         info = {
-            "package_kind": "studio",
+            "package_kind": "local_psychopy",
             "psychopy_version": VERSION,
             "target_platform": sys.platform,
-            "target_machine": studio.platform.machine(),
+            "target_machine": builder.platform.machine(),
             "source_commit": "synthetic",
         }
-        script = str(ROOT / "packaging" / "launch_studio.py")
+        script = str(ROOT / "packaging" / "launch_local_psychopy.py")
         modules = {
             "psychopy": SimpleNamespace(__version__=VERSION),
             "psychtoolbox": SimpleNamespace(__version__="3.0.19.14"),
@@ -162,7 +162,7 @@ class LocalDiscoveryTests(unittest.TestCase):
         bin_dir.mkdir()
         if sys.platform == "darwin":
             contents = self.root / "Local PsychoPy.app/Contents"
-            self.launcher = contents / "MacOS" / studio.LAUNCHER_NAME
+            self.launcher = contents / "MacOS" / builder.LAUNCHER_NAME
             self.launcher.parent.mkdir(parents=True)
             payload = contents / "Resources"
         else:
@@ -176,19 +176,19 @@ class LocalDiscoveryTests(unittest.TestCase):
             dialog.chmod(0o755)
         self.path = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
         payload.mkdir()
-        (payload / "launch_studio.py").write_text(PROBE, encoding="utf-8")
+        (payload / "launch_local_psychopy.py").write_text(PROBE, encoding="utf-8")
         (payload / "build-info.json").write_text(
             json.dumps({"psychopy_version": VERSION}), encoding="utf-8"
         )
-        (payload / "studio-version.txt").write_text(VERSION, encoding="ascii")
+        (payload / "psychopy-version.txt").write_text(VERSION, encoding="ascii")
         self.payload = payload
         self.build_launcher()
 
     def build_launcher(self):
         if WINDOWS:
-            studio.build_windows(self.payload, self.launcher, self.root)
+            builder.build_windows(self.payload, self.launcher, self.root)
         else:
-            studio.copy_shell_launcher(self.launcher)
+            builder.copy_shell_launcher(self.launcher)
 
     def invoke(self, *args, status=0):
         result = subprocess.run(
@@ -196,7 +196,7 @@ class LocalDiscoveryTests(unittest.TestCase):
             cwd=self.root,
             env={
                 **os.environ,
-                "STROOP_STUDIO_APPDATA_DIR": str(self.profile),
+                "STROOP_LOCAL_PSYCHOPY_APPDATA_DIR": str(self.profile),
                 "SYNTHETIC_LAUNCH": str(self.launched),
                 "SYNTHETIC_CHILD": str(self.child),
                 "SYNTHETIC_STOP": str(self.root / "stop"),
@@ -259,13 +259,14 @@ class LocalDiscoveryTests(unittest.TestCase):
     def test_real_probe_excludes_plain_and_incomplete_environments(self):
         payload = self.payload
         shutil.copyfile(
-            ROOT / "packaging" / "launch_studio.py", payload / "launch_studio.py"
+            ROOT / "packaging" / "launch_local_psychopy.py",
+            payload / "launch_local_psychopy.py",
         )
         info = {
-            "package_kind": "studio",
+            "package_kind": "local_psychopy",
             "psychopy_version": VERSION,
             "target_platform": sys.platform,
-            "target_machine": studio.platform.machine(),
+            "target_machine": builder.platform.machine(),
             "source_commit": "fixture",
         }
         (payload / "build-info.json").write_text(json.dumps(info), encoding="utf-8")

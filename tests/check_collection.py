@@ -662,7 +662,9 @@ def verify_local_environment(root):
         patch.object(QtWidgets.QMessageBox, "exec", show),
         patch.object(operator.OperatorDialog, "exec", drive),
         patch.object(
-            operator, "bundled_build_info", return_value={"package_kind": "studio"}
+            operator,
+            "bundled_build_info",
+            return_value={"package_kind": "local_psychopy"},
         ),
         patch.object(sys, "executable", "C:/Synthetic <Environment>/python.exe"),
     ):
