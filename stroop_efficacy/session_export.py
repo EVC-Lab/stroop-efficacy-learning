@@ -84,7 +84,7 @@ def _build_metadata(build):
     return info
 
 
-def prepare_snapshot(session, *, keyboard_backend, studio_environment=None):
+def prepare_snapshot(session, *, keyboard_backend, runtime_environment=None):
     """Prepare three export tables and move orphan trials into metadata."""
     trials, orphans = _partition_trials(
         session.rows_trials, session.rows_intervals, session.session_status
@@ -142,8 +142,8 @@ def prepare_snapshot(session, *, keyboard_backend, studio_environment=None):
         frame_period_s=session.frame_period,
         **_formal_metadata(session),
     )
-    if studio_environment is not None:
-        meta["runtime_environment"] = studio_environment
+    if runtime_environment is not None:
+        meta["runtime_environment"] = runtime_environment
     if orphans:
         meta["orphan_trials"] = [export_orphan_trial(row) for row in orphans]
     return tables, meta

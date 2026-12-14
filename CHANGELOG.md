@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 轻量版改名为 Local PsychoPy，附件后缀为 `-local-psychopy`，构建信息和会话元数据中的 `package_kind` 均为 `local_psychopy`。它复用本机兼容的 PsychoPy 环境，不要求安装 Studio；未找到环境时可手选解释器或使用完整独立版。
+
 - 实验员窗口新增「备份项目到…」，由主试选择受控位置。完整备份包含登记库、批次配置和采集进度，回读校验后可用同一版本换机续采。
 
 - 导出版本升至 v7：统一 `meta.json`、行为 CSV 和跨批编号对照的英文字段与固定代码，JSON 缺值统一为 `null`，补全[中英数据字典](docs/behavior-data-dictionary.md)。原始色词、计时、计分和施测流程不变；从空项目开始使用，不续采旧版归档。

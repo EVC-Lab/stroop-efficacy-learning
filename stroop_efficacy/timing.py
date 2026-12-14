@@ -12,7 +12,7 @@ def open_timed_keyboard():
     keyboard = Keyboard(backend="ptb", waitForStart=True)
     if keyboard.getBackend() != "ptb":
         raise RuntimeError(
-            "请用 PsychoPy Studio 的 Python 环境运行，并确认 Psychtoolbox 键盘后端可用。"
+            "请在兼容的 PsychoPy 环境中运行，并确认 Psychtoolbox 键盘后端可用。"
         )
     return keyboard
 

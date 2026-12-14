@@ -165,7 +165,7 @@ def check_frozen_metadata(root):
         assert "1.2.3" in version and info["source_commit"][:12] in version
 
 
-def check_studio_metadata(root):
+def check_local_psychopy_metadata(root):
     entrypoint = root / "run.py"
     module = root / "stroop_efficacy" / "session_data.py"
     module.parent.mkdir(parents=True)
@@ -179,7 +179,7 @@ def check_studio_metadata(root):
         info = write_build_info(root)
         _, entry_hash, module_hashes = session_data.code_version(entrypoint)
         info.update(
-            package_kind="studio",
+            package_kind="local_psychopy",
             entrypoint_sha256=entry_hash,
             module_sha256=module_hashes,
         )
@@ -190,9 +190,9 @@ def check_studio_metadata(root):
             entry_hash,
             module_hashes,
         )
-        assert "Studio" in runtime.display_version(entrypoint)
+        assert "Local PsychoPy" in runtime.display_version(entrypoint)
 
-        data = root.parent / "studio-data"
+        data = root.parent / "local-psychopy-data"
         assert (
             runtime.default_archive_root(environ={runtime.DATA_DIR_ENV: str(data)})
             == data.resolve()
@@ -312,7 +312,9 @@ def check_publish_retry(directory):
         archive.with_name(archive.name + ".sha256").write_text(
             f"{builder.sha256(archive)}  {archive.name}\n", encoding="ascii"
         )
-        launcher = directory / builder.studio_package_name(version, platform_tag)
+        launcher = directory / builder.local_psychopy_package_name(
+            version, platform_tag
+        )
         launcher.write_bytes(b"fixture standalone launcher")
         digest = builder.sha256(launcher)
         launcher.with_name(launcher.name + ".sha256").write_text(
@@ -321,7 +323,7 @@ def check_publish_retry(directory):
         proof = launcher.with_name(launcher.name + ".build.json")
         proof_info = {
             "sha256": digest,
-            "build_info": {**info, "package_kind": "studio"},
+            "build_info": {**info, "package_kind": "local_psychopy"},
         }
         proof.write_text(json.dumps(proof_info), encoding="utf-8")
 
@@ -436,7 +438,7 @@ def main():
         check_macos_bundle_boundary(root)
         check_invalid_platform(root)
         check_frozen_metadata(root)
-        check_studio_metadata(root / "studio")
+        check_local_psychopy_metadata(root / "local_psychopy")
         check_smoke_test(root)
         check_missing_info(root)
         check_publish_retry(root / "release-assets")

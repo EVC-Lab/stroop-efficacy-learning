@@ -141,7 +141,7 @@ class ResilienceTests(unittest.TestCase):
     def test_invalid_build_info_is_not_accepted(self):
         path = self.root / runtime.BUILD_INFO_NAME
         valid = {
-            "package_kind": "studio",
+            "package_kind": "local_psychopy",
             "bundle_version": "1.2.3",
             "source_commit": "commit",
             "entrypoint_sha256": "entry",

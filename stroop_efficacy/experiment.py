@@ -330,14 +330,14 @@ class StroopEfficacyExp:
         if self.outdir is None and self.formal_run is None:
             self.outdir = self._make_outdir()
         keyboard_backend = self.timed_input.keyboard.getBackend()
-        studio_environment = None
-        if self.build_info and self.build_info.get("package_kind") == "studio":
+        runtime_environment = None
+        if self.build_info and self.build_info.get("package_kind") == "local_psychopy":
             import platform
 
             import psychopy
             import psychtoolbox
 
-            studio_environment = {
+            runtime_environment = {
                 "python": platform.python_version(),
                 "psychopy": psychopy.__version__,
                 "psychtoolbox": getattr(psychtoolbox, "__version__", "unknown"),
@@ -345,7 +345,7 @@ class StroopEfficacyExp:
         tables, meta = prepare_snapshot(
             self,
             keyboard_backend=keyboard_backend,
-            studio_environment=studio_environment,
+            runtime_environment=runtime_environment,
         )
         if self.outdir is None:
             # Publish a formal attempt only after its first snapshot has been written.

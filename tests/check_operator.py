@@ -1487,7 +1487,7 @@ def check_small_work_area(panel):
     app.processEvents()
 
 
-class StudioDialogTests(unittest.TestCase):
+class PsychoPyDialogTests(unittest.TestCase):
     """每个场景使用独立登记表、存档、窗口和超时保护。"""
 
     @classmethod
@@ -1496,7 +1496,7 @@ class StudioDialogTests(unittest.TestCase):
         cls.app = QtWidgets.QApplication.instance()
 
     def setUp(self):
-        temporary = TemporaryDirectory(prefix="stroop-studio-")
+        temporary = TemporaryDirectory(prefix="stroop-psychopy-ui-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.launches = []
@@ -2149,12 +2149,12 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run without Python optimization.")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--studio-ui", action="store_true")
+    parser.add_argument("--psychopy-ui", action="store_true")
     parser.add_argument(
         "--ui-scenario",
         choices=[
             name.removeprefix("test_")
-            for name in unittest.defaultTestLoader.getTestCaseNames(StudioDialogTests)
+            for name in unittest.defaultTestLoader.getTestCaseNames(PsychoPyDialogTests)
         ],
         help="Run just one isolated Qt scenario, without the archive protocol suite.",
     )
@@ -2168,13 +2168,15 @@ if __name__ == "__main__":
             verify_snapshot_states(root)
             verify_formal_archive_warnings(root / "archive-warnings")
             verify_startup_checks(root)
-    if arguments.studio_ui or arguments.ui_scenario:
+    if arguments.psychopy_ui or arguments.ui_scenario:
         if arguments.ui_scenario:
             suite = unittest.TestSuite(
-                [StudioDialogTests(f"test_{arguments.ui_scenario}")]
+                [PsychoPyDialogTests(f"test_{arguments.ui_scenario}")]
             )
         else:
-            suite = unittest.defaultTestLoader.loadTestsFromTestCase(StudioDialogTests)
+            suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+                PsychoPyDialogTests
+            )
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
             raise SystemExit(1)
     print("Operator checks passed.")

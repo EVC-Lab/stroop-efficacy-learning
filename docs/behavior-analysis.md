@@ -23,7 +23,7 @@
 
 对 `main`、`prac3`、`calibration` 的试次及练习、正式探测，分别以 `session_id + phase + interval_index` 左连接到区段表，检查关联为多对一，再核对组块。`prac1`、`prac2` 的独立单题保留在试次表，区段关联留空属于正常情况。与元数据关联时，在 CSV 和 `meta.json` 中均使用 `session_id`。用批次 ID 和 `participant_code` 识别同批参与者的重复场次。会话异常结束时，已呈现但缺少对应区段记录的 `main`、`prac3` 和 `calibration` 试次保存在 `meta.json` 的 `orphan_trials`。区段层分析使用能关联到区段的试次。
 
-`export_version` 标识字段契约。`code_commit`、脚本与模块的 SHA-256 标识实际运行的实现。`module_sha256` 以路径和摘要的数组记录模块，并包含 `stroop_efficacy/instructions.md` 的摘要，用于追溯参与者看到的指导语。`package_kind` 的取值为 `source`（源码）、`standalone`（完整 Bundle）和 `studio`（Studio 轻量版）。两个发布包都在 `build_info` 中保存发布版本、构建依赖和目标平台，`app_version` 包含对应的发布号。轻量版另在 `runtime_environment` 中记录实际运行的 Python、PsychoPy 和 Psychtoolbox 版本。`settings` 及 `settings_sha256` 记录配置，参数摘要取排序键、紧凑分隔符和 UTF-8 编码的 JSON。`main_schedule` 记录来源提交、A/B 序列、每段窗长、预定来源及探测位置。`main_stimulus_presented_counts` 和 `main_stimulus_responded_counts` 汇总全部已记录的正式试次，含 `orphan_trials` 中的正式记录。分析结果应保留所用版本信息。
+`export_version` 标识字段契约。`code_commit`、脚本与模块的 SHA-256 标识实际运行的实现。`module_sha256` 以路径和摘要的数组记录模块，并包含 `stroop_efficacy/instructions.md` 的摘要，用于追溯参与者看到的指导语。`package_kind` 的取值为 `source`（源码）、`standalone`（完整 Bundle）和 `local_psychopy`（Local PsychoPy 轻量版）。两个发布包都在 `build_info` 中保存发布版本、构建依赖和目标平台，`app_version` 包含对应的发布号。轻量版另在 `runtime_environment` 中记录实际运行的 Python、PsychoPy 和 Psychtoolbox 版本。`settings` 及 `settings_sha256` 记录配置，参数摘要取排序键、紧凑分隔符和 UTF-8 编码的 JSON。`main_schedule` 记录来源提交、A/B 序列、每段窗长、预定来源及探测位置。`main_stimulus_presented_counts` 和 `main_stimulus_responded_counts` 汇总全部已记录的正式试次，含 `orphan_trials` 中的正式记录。分析结果应保留所用版本信息。
 
 内部演练和参与者采集的分阶段存档都记录 `plan_index`、`stage`、`third_practice_completed` 和 `main_confirmed`。参与者采集先筛选 `run_mode=formal`，再用 `batch_id + participant_code + plan_index` 关联同一计划下的独立练习与任务尝试。批内编号可在不同批次重复，不能省略 `batch_id`。内部演练没有批次时，在同一演练归档内用 `run_mode + participant_code + plan_index` 关联。每次尝试有唯一的 `session_id`，新版分阶段存档的会话编号带有 `p<计划采集场次>-` 前缀，用于核对目录与元数据中的场次号。采集阶段为 `prac1`、`prac2`、`prac3` 或 `main`。第三轮练习 `prac3` 单独存档，完成后才可开始同一计划场次的 `main`。`main` 存档中的 `third_practice_completed` 记录该前置条件已满足，`main_confirmed` 标记参与者是否在短练习后通过确认页。首次存档在确认或收尾时一次写入短练习数据和确认状态。确认前按 Esc 会保存该次短练习记录，重试原计划采集场次时以新会话重新做 10 段。分析正式行为时，先按实验记录中纳入的批次 ID 筛选，再取 `run_mode=formal` 且 `phase=main` 的记录。`batch_id + participant_code` 标识一条批内登记，不用于推断两批编号是否属于同一人。三张行为表仍按 `session_id` 关联。确需跨批配对时，由授权人员在「采集设置」单独导出跨批编号对照。对照表只含两个批次的 ID 与批内编号，列名为 `batch_id_1`、`participant_code_1`、`batch_id_2` 和 `participant_code_2`。
 
@@ -58,4 +58,4 @@
 
 ## 回归验证
 
-在 PsychoPy Studio 的 Python 环境下运行 `python tests/check_behavior_export.py`。它用合成输入验证同一被试重跑、空表、区段关联、秒制 RT、探测和中断记录，并模拟替换文件中途失败，核对摘要能识别混合快照。
+在兼容的 PsychoPy Python 环境下运行 `python tests/check_behavior_export.py`。它用合成输入验证同一被试重跑、空表、区段关联、秒制 RT、探测和中断记录，并模拟替换文件中途失败，核对摘要能识别混合快照。

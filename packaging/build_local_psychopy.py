@@ -22,9 +22,9 @@ from build_standalone import (
     build_info,
     release_version,
     sha256,
-    studio_package_name,
+    local_psychopy_package_name,
 )
-from launch_studio import platform_key
+from launch_local_psychopy import platform_key
 
 
 LAUNCHER_NAME = "Start-StroopEfficacyLearning"
@@ -87,9 +87,9 @@ def build_windows(payload, artifact, work):
             "/reference:System.Web.Extensions.dll",
             "/reference:System.IO.Compression.dll",
             "/reference:System.IO.Compression.FileSystem.dll",
-            f"/resource:{resource},StudioPayload",
+            f"/resource:{resource},LocalPsychoPyPayload",
             f"/out:{artifact}",
-            str(ROOT / "packaging" / "studio_launcher.cs"),
+            str(ROOT / "packaging" / "local_psychopy_launcher.cs"),
         ],
         check=True,
     )
@@ -97,7 +97,9 @@ def build_windows(payload, artifact, work):
 
 def copy_shell_launcher(destination):
     # Git on Windows may check out CRLF. The app must execute as a POSIX script.
-    source = (ROOT / "packaging" / "studio_launcher.sh").read_text(encoding="utf-8")
+    source = (ROOT / "packaging" / "local_psychopy_launcher.sh").read_text(
+        encoding="utf-8"
+    )
     destination.write_text(source, encoding="utf-8", newline="\n")
     destination.chmod(0o755)
 
@@ -111,8 +113,8 @@ def build_macos(payload, artifact, work, version):
         plistlib.dumps(
             {
                 "CFBundleExecutable": LAUNCHER_NAME,
-                "CFBundleIdentifier": "org.evc-lab.stroop-efficacy-learning.studio",
-                "CFBundleName": "Stroop Efficacy Studio",
+                "CFBundleIdentifier": "org.evc-lab.stroop-efficacy-learning.local-psychopy",
+                "CFBundleName": "Stroop Efficacy Local PsychoPy",
                 "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": version.split("-", 1)[0],
                 "CFBundleVersion": version.split("-", 1)[0],
@@ -127,7 +129,7 @@ def build_macos(payload, artifact, work, version):
             "-format",
             "UDZO",
             "-volname",
-            "Stroop Efficacy Studio",
+            "Stroop Efficacy Local PsychoPy",
             "-srcfolder",
             str(work / "disk-image"),
             str(artifact),
@@ -151,16 +153,16 @@ def build_linux(payload, artifact, work):
         ROOT / "packaging" / "appimage-runtime-LICENSE.txt",
         app_dir / "appimage-runtime-LICENSE.txt",
     )
-    (app_dir / "stroop-studio.desktop").write_text(
+    (app_dir / "stroop-local-psychopy.desktop").write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=Stroop Efficacy Studio\n"
+        "Name=Stroop Efficacy Local PsychoPy\n"
         "Exec=AppRun\n"
-        "Icon=stroop-studio\n"
+        "Icon=stroop-local-psychopy\n"
         "Categories=Science;Education;\n",
         encoding="utf-8",
     )
-    (app_dir / "stroop-studio.svg").write_text(
+    (app_dir / "stroop-local-psychopy.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128">'
         '<rect width="128" height="128" rx="20" fill="#1e293b"/>'
         '<circle cx="42" cy="64" r="19" fill="#e11d48"/>'
@@ -190,11 +192,11 @@ def build_linux(payload, artifact, work):
 
 
 def check_application(launcher, info, work):
-    appdata = work / "CI Studio 环境"
+    appdata = work / "CI PsychoPy 环境"
     environment = appdata / "psychopy4" / ".python" / info["psychopy_version"]
     env = {
         **os.environ,
-        "STROOP_STUDIO_APPDATA_DIR": str(appdata),
+        "STROOP_LOCAL_PSYCHOPY_APPDATA_DIR": str(appdata),
         "QT_QPA_PLATFORM": "offscreen",
         "APPIMAGE_EXTRACT_AND_RUN": "1",
     }
@@ -217,10 +219,39 @@ def check_application(launcher, info, work):
     )
     deps = next(environment.rglob("site-packages")) / "ci-dependencies.pth"
     deps.write_text(sysconfig.get_path("purelib") + "\n", encoding="locale")
-    for command in (check, [*check, sys.executable]):
+    automatic = environment / (
+        "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+    )
+    for command, expected in (
+        (check, automatic),
+        ([*check, sys.executable], Path(sys.executable)),
+    ):
         result = subprocess.run(command, env=env, capture_output=True, timeout=75)
         if result.returncode:
             raise RuntimeError(result.stderr.decode("utf-8", errors="replace"))
+        try:
+            report = json.loads(result.stdout)
+            if (
+                Path(report["executable"]).absolute() != expected.absolute()
+                or not report["python"].startswith("3.11.")
+                or report["psychopy"] != info["psychopy_version"]
+                or not all(
+                    isinstance(report[key], str) and report[key]
+                    for key in ("pyqt6", "qt", "psychtoolbox")
+                )
+            ):
+                raise ValueError(
+                    "Environment report does not match selected interpreter"
+                )
+        except (ValueError, KeyError, AttributeError, TypeError) as exc:
+            raise RuntimeError("轻量版没有报告预期的本机环境。") from exc
+
+    absent = work / "不存在的环境" / automatic.name
+    mismatch = subprocess.run(
+        [*check, str(absent)], env=env, capture_output=True, timeout=75
+    )
+    if mismatch.returncode != 1:
+        raise RuntimeError("明确指定不存在的解释器时，启动器不应回退到其他环境。")
     return embedded
 
 
@@ -273,32 +304,34 @@ def build(tag, platform_tag, output_root):
     if platform_key(sys.platform, platform.machine()) != PLATFORM_TAGS[platform_tag]:
         raise RuntimeError(f"{platform_tag} 需要对应平台的构建环境。")
 
-    info = build_info(ROOT, version, studio=True)
+    info = build_info(ROOT, version, local_psychopy=True)
 
     output_root = output_root.resolve()
     package = (output_root / "package").resolve()
     if not package.is_relative_to(output_root):
         raise RuntimeError(f"发布文件目录超出构建输出目录：{package}")
     output_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="studio-", dir=output_root) as directory:
+    with tempfile.TemporaryDirectory(
+        prefix="local-psychopy-", dir=output_root
+    ) as directory:
         work = Path(directory)
         payload = work / "app"
         for name in ["run.py", *info["module_sha256"]]:
             target = payload / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, target)
-        shutil.copy2(ROOT / "packaging" / "launch_studio.py", payload)
+        shutil.copy2(ROOT / "packaging" / "launch_local_psychopy.py", payload)
         shutil.copy2(ROOT / "LICENSE", payload / "LICENSE")
         (payload / "build-info.json").write_text(
             json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        (payload / "studio-version.txt").write_text(
+        (payload / "psychopy-version.txt").write_text(
             info["psychopy_version"] + "\n", encoding="ascii"
         )
 
         isolated = work / "下载的程序"
         isolated.mkdir()
-        candidate = isolated / studio_package_name(version, platform_tag)
+        candidate = isolated / local_psychopy_package_name(version, platform_tag)
         if sys.platform == "win32":
             build_windows(payload, candidate, work)
         elif sys.platform == "darwin":

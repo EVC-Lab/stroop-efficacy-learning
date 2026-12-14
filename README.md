@@ -7,11 +7,14 @@
 
 本项目用研究一的四色 Stroop 刺激和按键映射，结合研究二的定长连续作答区段、区段积分与效能反馈。方法来源见 [Grahek 等（2023），Study 2 — Experimental design](https://doi.org/10.1093/cercor/bhac215)。
 
-## 在 PsychoPy Studio 运行
+## 选择运行版本
 
-已初始化 PsychoPy Studio 2026.2.5 的电脑可从 Releases 下载对应平台的单文件轻量版。Windows 用 EXE，macOS 用 DMG，Linux 用 AppImage。启动器会检查默认环境，也可以手动选择环境里的 Python 解释器。没有可用 Studio 环境的电脑可下载对应平台的完整 Bundle。详见[独立版与轻量版发布说明](docs/standalone-release.md)。
+- **完整独立版（Standalone Bundle）**：自带运行环境。离线采集机没有经过验证的本机环境时，优先下载这一版。
+- **Local PsychoPy 轻量版**：文件名含 `-local-psychopy`（Windows EXE、macOS DMG、Linux AppImage），复用本机已经安装的兼容 Python 3.11 / PsychoPy 2026.2.5 环境。没有合格候选时可手选解释器；不要求安装 Studio，也不会自动联网装依赖。
 
-在 PsychoPy Studio 打开 **Coder**，打开仓库根目录的 [run.py](run.py)，点击 **Run**。保留脚本旁的 `stroop_efficacy/` 和 `ui/` 目录。开始招募前，在「采集设置」选择项目文件夹和批次，再在「登记参与者」中登记新人或查找已有编号。核对序列和保存位置后启动。任务中可按 Esc 中断并保存已有记录。场次结束或启动出错后回到同一登记窗口，可以从这里重试或开始下一场。关闭登记窗口即结束本次运行。
+详见[独立版与轻量版发布说明](docs/standalone-release.md)。历史 Releases 的 `-studio` 附件不改名。
+
+源码版可用兼容 Python 解释器运行仓库根目录的 [run.py](run.py)；如使用已初始化的 PsychoPy Studio，也可在 **Coder** 打开该脚本并点击 **Run**。保留脚本旁的 `stroop_efficacy/` 和 `ui/` 目录。开始招募前，在「采集设置」选择项目文件夹和批次，再在「登记参与者」中登记新人或查找已有编号。核对序列和保存位置后启动。任务中可按 Esc 中断并保存已有记录。场次结束或启动出错后回到同一登记窗口，可以从这里重试或开始下一场。关闭登记窗口即结束本次运行。
 
 - **首次登记**在「登记参与者」填写姓名、性别和出生日期。核对已有登记后确认发号。每个批次独立使用 `S001`、`S002` 等编号。补练、续接和复测用原编号。还未开始练习的编号也可从登记窗口查回。
 - **查看与更正资料**使用已选编号旁的「查看资料」。主界面上的编号可复制。更正姓名、性别或出生日期后，继续使用原编号。
@@ -56,17 +59,17 @@
 
 ## 计时核对
 
-区段从首个目标翻屏开始计时。按键有效时段从本题翻屏起，到固定区段截止时刻前。反应时由 PsychoPy Studio 的 Psychtoolbox 按键时间戳减去目标翻屏时间得到。反馈在截止后翻屏，以实际反馈翻屏为起点计时约 1.5 秒。键盘交互统一使用 PTB，在注视、作答、题间空屏、等待反馈或反馈显示时按 Esc，均会保存当前区段和中断时刻。中断时还未答完的题保留呈现时间并标为「试次中断」，正确字段留空。积分在反馈翻屏时结算。Esc 按下时刻早于反馈翻屏时，区段标为「反馈前」并留空得分，实际发生的翻屏与显示时长仍会记录。没有有效实测刷新率时，`meta.json` 中的 `refresh_hz` 记为 `null`，`frame_period_s` 仍记录程序采用的备用帧长。
+区段从首个目标翻屏开始计时。按键有效时段从本题翻屏起，到固定区段截止时刻前。反应时由实际运行环境的 Psychtoolbox 按键时间戳减去目标翻屏时间得到。反馈在截止后翻屏，以实际反馈翻屏为起点计时约 1.5 秒。键盘交互统一使用 PTB，在注视、作答、题间空屏、等待反馈或反馈显示时按 Esc，均会保存当前区段和中断时刻。中断时还未答完的题保留呈现时间并标为「试次中断」，正确字段留空。积分在反馈翻屏时结算。Esc 按下时刻早于反馈翻屏时，区段标为「反馈前」并留空得分，实际发生的翻屏与显示时长仍会记录。没有有效实测刷新率时，`meta.json` 中的 `refresh_hz` 记为 `null`，`frame_period_s` 仍记录程序采用的备用帧长。
 
-在 PsychoPy Studio 的 Python 环境下，从仓库根目录运行：
+在兼容的 PsychoPy Python 环境下，从仓库根目录运行：
 
 ```powershell
-python tests/check_timing.py --studio
+python tests/check_timing.py --psychopy-window
 ```
 
 脚本在 2、3、4 秒区段验证正常作答、截止前、截止时、截止后和未答。它还覆盖说明页、探测按键以及区段内五个阶段的中断保存、反馈翻屏边界和落盘失败后的文件保留。真实窗口测试使用模拟按键，以软件时间戳核对计时。可加 `--fullscreen` 复测正式全屏。可用 `--isi 0.15` 对照旧版的题间空屏。
 
-去掉 `--studio` 可运行虚拟时钟检查。它会对 A、B 序列各用两种合成作答速度执行第三段连续作答练习及完整的 288 段正式流程，核对预定序列、探测题、练习与正式积分池、历史积分抽样和累计分。
+去掉 `--psychopy-window` 可运行虚拟时钟检查。它会对 A、B 序列各用两种合成作答速度执行第三段连续作答练习及完整的 288 段正式流程，核对预定序列、探测题、练习与正式积分池、历史积分抽样和累计分。
 
 在采集设备上可运行以下命令，按屏幕提示各轻按一次 D 和 J，核对当前设备的原生 PTB 队列是否能收到首键和已松开的短按，并确认同一次按压只记一次。
 
@@ -84,7 +87,7 @@ python tests/check_timing.py --ptb-keyboard --fullscreen
 
 源码支持 PyInstaller 独立运行。PR、`main` 推送和手动 CI 会在 Windows、Linux、macOS Intel 与 Apple Silicon runner 上构建并运行启动自检；发布标签采用 `standalone-vX.Y.Z` 或 `standalone-vX.Y.Z-rc.N` 时，各平台构建与解压自检均通过后才上传程序包和 SHA-256 校验文件。独立版将会话写入实验员选择的项目，登记页显示实际保存位置。版本发布、包名、数据目录和设备验收边界见[独立版发布机制](docs/standalone-release.md)。
 
-可在 PsychoPy Studio 的 Python 环境运行 `python tests/check_operator.py --studio-ui`，使用合成数据复测登记、查询和重跑确认。
+可在兼容的 PsychoPy Python 环境运行 `python tests/check_operator.py --psychopy-ui`，使用合成数据复测登记、查询和重跑确认。
 
 迁入的研究一色词版本可从 [`v1.2`](https://gitee.com/evclab/stroop-efficacy-learning/tree/v1.2) 查阅。研究二水果版和原说明见 [`exp2-v1.0`](https://gitee.com/evclab/stroop-efficacy-learning/tree/exp2-v1.0)。
 

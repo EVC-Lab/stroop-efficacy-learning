@@ -63,8 +63,13 @@ jobs:
       - name: Verify release publisher safeguards
         run: python -m coverage run --append tests/check_publisher.py
 
-      - name: Verify Studio launcher and package construction
-        run: python -m coverage run --append tests/check_studio.py
+      - name: Verify Local PsychoPy launcher and package construction
+        run: |
+          python -m coverage run --append tests/check_local_psychopy_build.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m coverage run --append tests/check_local_psychopy.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m coverage run --append tests/check_local_psychopy_windows_timeout.py
 
       - name: Verify device check interaction
         run: python -m coverage run --append tests/check_devices.py
@@ -98,7 +103,7 @@ jobs:
       - name: Verify operator window and session archive
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m coverage run --append tests/check_operator.py --studio-ui
+        run: python -m coverage run --append tests/check_operator.py --psychopy-ui
 
       - name: Generate Python coverage report
         run: |
@@ -141,7 +146,8 @@ jobs:
         run: |
           python -m coverage run tests/check_resilience.py
           python -m coverage run --append tests/check_package_build.py
-          python -m coverage run --append tests/check_studio.py
+          python -m coverage run --append tests/check_local_psychopy_build.py
+          python -m coverage run --append tests/check_local_psychopy.py
           python -m coverage run --append tests/check_project_backup_posix.py
 
       - name: Save POSIX coverage data
