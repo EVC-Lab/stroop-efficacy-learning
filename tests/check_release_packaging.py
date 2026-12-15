@@ -1,4 +1,4 @@
-"""独立版路径、发布标签、冻结版本信息和启动自检的纯逻辑测试。"""
+"""两种发布包的路径、版本信息、启动自检与发布校验。"""
 
 import hashlib
 import json
@@ -447,7 +447,9 @@ def main():
         check_publish_retry(root / "release-assets")
         check_release_target()
         check_upload_address(root)
-    print("Standalone metadata, paths, smoke tests, and release retry checks passed.")
+    print(
+        "Release packaging metadata, paths, smoke tests, and publication checks passed."
+    )
 
 
 if __name__ == "__main__":
