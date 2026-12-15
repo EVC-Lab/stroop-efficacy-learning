@@ -19,7 +19,7 @@
 - **完整 Bundle**：自带运行环境。没有可用的 PsychoPy 环境，或需要离线部署时，优先选这一版。
 - **Local PsychoPy 轻量版**：使用本机已有的兼容 PsychoPy 环境。附件名含 `-local-psychopy`。
 
-两种包运行同一套实验。
+同一版本的两种包运行同一套实验，行为 CSV 可按同一份[数据字典](docs/behavior-data-dictionary.md)分析。
 
 ## 文档
 
