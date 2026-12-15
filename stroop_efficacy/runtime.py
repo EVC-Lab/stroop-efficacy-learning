@@ -73,6 +73,22 @@ def bundled_build_info(required=False):
     return info
 
 
+def local_psychopy_in_matrix(python_version, psychopy_version):
+    """The shipped CI matrix is advisory, never a prerequisite for launching."""
+    path = bundle_root() / "local-psychopy-matrix.json"
+    try:
+        matrix = json.loads(path.read_text(encoding="utf-8"))
+        python_minor = ".".join(python_version.split(".")[:2])
+        return (
+            isinstance(matrix["python"], list)
+            and isinstance(matrix["psychopy"], list)
+            and python_minor in matrix["python"]
+            and psychopy_version in matrix["psychopy"]
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def app_data_root(*, environ=None, platform=None, home=None):
     """每个系统账户的统一应用数据目录，供源码和发布包共用。"""
     env = os.environ if environ is None else environ

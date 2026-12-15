@@ -79,20 +79,23 @@ class LauncherTests(unittest.TestCase):
                 launcher.launch()
             run.launch_experiment.assert_called_once()
 
-            psychopy.__version__ = "wrong"
-            with self.assertRaisesRegex(RuntimeError, "PsychoPy"):
+            psychopy.__version__ = "2099.1.0"
+            with (
+                patch.object(sys, "version_info", (3, 10, 11)),
+                patch.object(sys, "argv", ["launch_local_psychopy.py"]),
+            ):
                 launcher.launch()
-            psychopy.__version__ = info["psychopy_version"]
+            self.assertEqual(run.launch_experiment.call_count, 2)
             with patch.object(
                 session_data, "code_version", return_value=("modified", "", {})
             ):
                 with self.assertRaisesRegex(RuntimeError, "实验代码"):
                     launcher.launch()
             with patch.object(launcher.platform, "machine", return_value="arm64"):
-                with self.assertRaisesRegex(RuntimeError, "Python 3.11"):
+                with self.assertRaisesRegex(RuntimeError, "64 位 Python"):
                     launcher.launch()
-            with patch.object(sys, "version_info", (3, 12, 0)):
-                with self.assertRaisesRegex(RuntimeError, "Python 3.11"):
+            with patch.object(sys, "maxsize", 2**31 - 1):
+                with self.assertRaisesRegex(RuntimeError, "64 位 Python"):
                     launcher.launch()
             with patch.object(runtime, "bundled_build_info", return_value=None):
                 with self.assertRaisesRegex(RuntimeError, "构建信息"):
@@ -129,6 +132,38 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
         self.temporary = TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+
+    def test_platform_specific_matrix_and_advisory_fallback(self):
+        info = {"target_platform": "win32"}
+        windows = builder.runtime_matrix(info)
+        other = builder.runtime_matrix(
+            {
+                "target_platform": "linux",
+                "python_version": "3.11.13",
+                "psychopy_version": "2026.2.5",
+            }
+        )
+        with patch.object(runtime, "bundle_root", return_value=self.root):
+            matches = runtime.local_psychopy_in_matrix
+            matrix = self.root / "local-psychopy-matrix.json"
+            self.assertFalse(matches("3.10.11", "2026.2.5"))
+            for broken in (
+                "{",
+                "[]",
+                "{}",
+                '{"python":"3.10"}',
+                '{"python":[],"psychopy":"2026.2.5"}',
+            ):
+                matrix.write_text(broken, encoding="utf-8")
+                self.assertFalse(matches("3.10.11", "2026.2.5"))
+            matrix.write_text(json.dumps(windows), encoding="utf-8")
+            self.assertTrue(matches("3.10.11", "2026.2.5"))
+            self.assertTrue(matches("3.11.3", "2026.2.4"))
+            self.assertFalse(matches("3.10.11", "2099.1.0"))
+            self.assertFalse(matches("3.99.0", "2026.2.5"))
+            matrix.write_text(json.dumps(other), encoding="utf-8")
+            self.assertFalse(matches("3.10.11", "2026.2.5"))
+            self.assertTrue(matches("3.11.0", "2026.2.5"))
 
     def test_download_digest_and_libfuse_notices(self):
         data = b"fixture"
@@ -190,6 +225,8 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
                     "package_kind": "local_psychopy",
                     "psychopy_version": "2026.2.5",
                     "module_sha256": {},
+                    "target_platform": system,
+                    "python_version": "3.11.13",
                 }
 
                 def build(_payload, artifact, _work, *_args):
@@ -298,6 +335,9 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
         (source / "packaging" / "launch_local_psychopy.py").write_text(
             "launcher", encoding="utf-8"
         )
+        (source / "packaging" / "local-psychopy-windows.json").write_text(
+            '{"python":["3.11"],"psychopy":["2026.2.5"]}', encoding="utf-8"
+        )
         (source / "LICENSE").write_text("license", encoding="utf-8")
         (source / "stroop_efficacy" / "instructions.md").write_text(
             "instruction fixture", encoding="utf-8"
@@ -321,6 +361,10 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
                 (payload / "stroop_efficacy" / "instructions.md").read_text(),
                 "instruction fixture",
             )
+            packaged_matrix = json.loads(
+                (payload / "local-psychopy-matrix.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(packaged_matrix["psychopy"], ["2026.2.5"])
             self.assertEqual(
                 (payload / "psychopy-version.txt").read_text(), "2026.2.5\n"
             )
@@ -372,7 +416,7 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
         self.assertNotIn("pyinstaller_version", proof["build_info"])
 
     def test_application_checks_missing_and_valid_environments(self):
-        info = {"psychopy_version": "2026.2.5"}
+        info = {"python_version": "3.11.13", "psychopy_version": "2026.2.5"}
         launcher_path = self.root / "launcher"
         calls = []
 
@@ -432,7 +476,7 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
                 builder.check_application(launcher_path, info, self.root)
 
     def test_application_rejects_failed_configured_environment(self):
-        info = {"psychopy_version": "2026.2.5"}
+        info = {"python_version": "3.11.13", "psychopy_version": "2026.2.5"}
 
         def run(command, **_kwargs):
             if command[1:3] == ["-m", "venv"]:
@@ -468,7 +512,7 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
                 builder.check_application(self.root / "launcher", info, self.root)
 
     def test_application_rejects_unexpected_interpreter_and_silent_fallback(self):
-        info = {"psychopy_version": "2026.2.5"}
+        info = {"python_version": "3.11.13", "psychopy_version": "2026.2.5"}
         for expected in ("没有报告预期", "不应回退"):
             with self.subTest(expected=expected):
 

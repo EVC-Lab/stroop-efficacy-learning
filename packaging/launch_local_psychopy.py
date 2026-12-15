@@ -18,8 +18,12 @@ def environment_report():
     import psychopy
     import psychtoolbox
     from PyQt6 import QtCore
+    from stroop_efficacy.runtime import local_psychopy_in_matrix
 
     return {
+        "in_ci_matrix": local_psychopy_in_matrix(
+            platform.python_version(), psychopy.__version__
+        ),
         "executable": sys.executable,
         "python": platform.python_version(),
         "psychopy": psychopy.__version__,
@@ -36,23 +40,13 @@ def launch():
     info = bundled_build_info(required=True)
     if info is None or info.get("package_kind") != "local_psychopy":
         raise RuntimeError("缺少 Local PsychoPy 轻量版构建信息。请重新解压整个程序包。")
-    expected = info["psychopy_version"]
     expected_machine = info["target_machine"]
     target = platform_key(info["target_platform"], expected_machine)
-    if (
-        sys.version_info[:2] != (3, 11)
-        or sys.maxsize <= 2**32
-        or platform_key(sys.platform, platform.machine()) != target
-    ):
+    if sys.maxsize <= 2**32 or platform_key(sys.platform, platform.machine()) != target:
         raise RuntimeError(
-            f"需要 {expected_machine.lower()} 平台的 64 位 Python 3.11；"
+            f"需要 {expected_machine.lower()} 平台的 64 位 Python；"
             f"当前为 Python {platform.python_version()}（{platform.machine()}）。"
         )
-
-    import psychopy
-
-    if psychopy.__version__ != expected:
-        raise RuntimeError(f"需要 PsychoPy {expected}，当前为 {psychopy.__version__}。")
 
     entrypoint = Path(__file__).with_name("run.py")
     commit, _, _ = code_version(entrypoint)

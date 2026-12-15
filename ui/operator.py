@@ -30,7 +30,11 @@ from stroop_efficacy.formal_progress import (
 )
 from stroop_efficacy.collection import CollectionError
 from stroop_efficacy.registration import RegistrationError, require_registered_code
-from stroop_efficacy.runtime import app_data_root, bundled_build_info
+from stroop_efficacy.runtime import (
+    app_data_root,
+    bundled_build_info,
+    local_psychopy_in_matrix,
+)
 
 from .collection import request_collection
 from .common import confirm_action, open_folder, plain_label
@@ -322,6 +326,15 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     buttons.addWidget(devices)
     info = bundled_build_info()
     if info and info.get("package_kind") == "local_psychopy":
+        import psychopy
+
+        if not local_psychopy_in_matrix(python_version(), psychopy.__version__):
+            warning = plain_label(
+                f"Python {python_version()} · PsychoPy {psychopy.__version__} "
+                "未纳入本平台自动测试，兼容性未确认。可继续使用，采集前请先检查设备并演练。"
+            )
+            warning.setObjectName("local_environment_warning")
+            layout.insertWidget(0, warning)
         local_environment = QtWidgets.QPushButton("本机环境…")
         local_environment.setAutoDefault(False)
         local_environment.clicked.connect(lambda: show_local_environment(dialog))
