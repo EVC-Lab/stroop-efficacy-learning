@@ -1,8 +1,16 @@
 # 变更记录
 
-## 未发布
+## [0.1.0-beta.5](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/standalone-v0.1.0-beta.5) — 2026-12-15
 
-- Local PsychoPy 轻量版不再因 Python 或 PsychoPy 版本号不同而退出。通过启动检查但未纳入平台自动测试的组合会在登记页提示。修复 Python 3.10 下「备份项目到…」无法计算文件校验值的问题。
+内部演练版，不是 RC，不用于正式采集。
+
+- Local PsychoPy 轻量版不再因 Python 或 PsychoPy 版本号不同而拒绝启动。架构、依赖和 PTB 键盘后端仍须通过检查；未纳入本平台 CI 的组合只显示兼容性提醒。
+- Windows CI 用同一份轻量版 EXE 测试 Python 3.10 / 3.11 与 PsychoPy 2026.2.4 / 2026.2.5 的四种组合。官方 Standalone 安装包上的离线启动、全屏翻帧和实体键盘仍待采集机验收。
+- 修复 Python 3.10 下「备份项目到…」无法计算文件校验值的问题。完整 Bundle 的依赖和 v7 导出格式不变。 [PR #62](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/62)
+
+## [0.1.0-beta.4](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/standalone-v0.1.0-beta.4) — 2026-12-14
+
+内部演练版。
 
 - 轻量版改名为 Local PsychoPy，附件后缀为 `-local-psychopy`，构建信息和会话元数据中的 `package_kind` 均为 `local_psychopy`。它复用本机兼容的 PsychoPy 环境，不要求安装 Studio；未找到环境时可手选解释器或使用完整独立版。
 
