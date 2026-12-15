@@ -1,5 +1,9 @@
 # 变更记录
 
+## 未发布
+
+- 新发布改用项目标签 `vX.Y.Z`（预发布如 `vX.Y.Z-rc.N`），完整 Bundle 和 Local PsychoPy 共用标签、通过附件名区分。既有标签和下载链接不变。
+
 ## [0.1.0-beta.5](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/standalone-v0.1.0-beta.5) — 2026-12-15
 
 内部演练版，不是 RC，不用于正式采集。
@@ -57,4 +61,4 @@
 
 - 统一为一个 PsychoPy Studio 入口。沿用研究一的四色 Stroop 刺激和按键映射，结合研究二的 288 个连续作答区段、区段积分和两类探测。以公开日志核对窗长及计分来源序列，并以实际翻屏和 PTB 按键时间戳记录反应时。 [统一任务 #3](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/3) · [计时 #4](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/4) · [调度 #5](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/5)
 - 新增常驻实验员窗口、设备检查、场次查询和结果核对，支持中断保存与快照恢复。修复启动页的中文字体显示，并在 Windows 任务窗口隔离输入法。 [PR #15](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/15) · [PR #19](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/19) · [PR #23](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/23)
-- 首次提供 Windows x64、Linux x64、macOS Intel 和 Apple Silicon 的完整 Bundle 与 Studio 轻量版。Studio 轻量版自动检测本机环境，也可手动选择解释器。发布附 SHA-256 文件和附件清单。 [PR #24](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/24) · [下载与校验](docs/standalone-release.md)
+- 首次提供 Windows x64、Linux x64、macOS Intel 和 Apple Silicon 的完整 Bundle 与 Studio 轻量版。Studio 轻量版自动检测本机环境，也可手动选择解释器。发布附 SHA-256 文件和附件清单。 [PR #24](https://github.com/EVC-Lab/stroop-efficacy-learning/pull/24) · [当时的下载与校验说明](https://github.com/EVC-Lab/stroop-efficacy-learning/blob/standalone-v0.1.0-alpha.1/docs/standalone-release.md)

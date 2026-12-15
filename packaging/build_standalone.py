@@ -34,19 +34,15 @@ LOCAL_PSYCHOPY_SUFFIXES = {
     "macos-x64": ".dmg",
     "macos-arm64": ".dmg",
 }
-RELEASE_PATTERN = re.compile(
-    r"standalone-v(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"
-)
+RELEASE_PATTERN = re.compile(r"v(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)")
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def release_version(tag):
-    """只接受独立版发布标签，返回不带标签前缀的版本号。"""
+    """只接受项目发布标签，返回不带标签前缀的版本号。"""
     match = RELEASE_PATTERN.fullmatch(tag)
     if match is None:
-        raise ValueError(
-            f"发布标签必须是 standalone-vX.Y.Z 或 standalone-vX.Y.Z-rc.N：{tag}"
-        )
+        raise ValueError(f"发布标签必须是 vX.Y.Z 或 vX.Y.Z-<预发布标识>：{tag}")
     return match["version"]
 
 
@@ -242,7 +238,7 @@ def symlink_targets(directory):
 
 
 def build(version, platform_tag, root=ROOT, output_root=None):
-    version = release_version(f"standalone-v{version}")
+    version = release_version(f"v{version}")
     if platform_tag not in PLATFORM_TAGS:
         raise ValueError(f"不支持的目标平台：{platform_tag}")
     machine = platform.machine()
@@ -311,7 +307,7 @@ def build(version, platform_tag, root=ROOT, output_root=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tag", help="standalone-vX.Y.Z 形式的发布标签")
+    parser.add_argument("--tag", help="vX.Y.Z 形式的发布标签")
     parser.add_argument("--version", help="已确定的 X.Y.Z 发布版本号")
     parser.add_argument("--platform-tag", choices=PLATFORM_TAGS)
     parser.add_argument("--output-root", type=Path)
@@ -324,7 +320,7 @@ def main():
         if args.version and args.version != version:
             parser.error("--version 与 --tag 中的版本不一致。")
     elif args.version:
-        version = release_version(f"standalone-v{args.version}")
+        version = release_version(f"v{args.version}")
     else:
         parser.error("必须提供 --tag 或 --version，拒绝构建无版本程序包。")
     if args.validate_tag:

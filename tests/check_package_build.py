@@ -262,7 +262,7 @@ class PackageBuildTests(unittest.TestCase):
 
     def test_cli_validates_version_and_platform(self):
         for arguments in (
-            ["--tag", "standalone-v1.2.3", "--validate-tag"],
+            ["--tag", "v1.2.3", "--validate-tag"],
             ["--version", "1.2.3", "--validate-tag"],
         ):
             with (
@@ -273,7 +273,7 @@ class PackageBuildTests(unittest.TestCase):
             self.assertEqual(output.getvalue().strip(), "1.2.3")
         for arguments in (
             [],
-            ["--tag", "standalone-v1.2.3", "--version", "1.2.4"],
+            ["--tag", "v1.2.3", "--version", "1.2.4"],
             ["--version", "1.2.3"],
         ):
             with (
@@ -331,7 +331,7 @@ class PackageBuildTests(unittest.TestCase):
             patch.object(
                 sys,
                 "argv",
-                ["build_standalone.py", "--tag", "standalone-v1.2.3", "--validate-tag"],
+                ["build_standalone.py", "--tag", "v1.2.3", "--validate-tag"],
             ),
             contextlib.redirect_stdout(StringIO()) as output,
         ):

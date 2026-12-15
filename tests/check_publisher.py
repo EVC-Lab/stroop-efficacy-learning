@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packaging"))
-import publish_standalone as publisher  # noqa: E402
+import publish_release as publisher  # noqa: E402
 
 
 class PublisherTests(unittest.TestCase):
@@ -124,14 +124,14 @@ class PublisherTests(unittest.TestCase):
 
     def test_release_target_rejects_draft_and_changed_tag(self):
         for release in (
-            {"tag_name": "standalone-v1.2.3", "draft": True},
-            {"tag_name": "standalone-v9.9.9", "draft": False},
+            {"tag_name": "v1.2.3", "draft": True},
+            {"tag_name": "v9.9.9", "draft": False},
         ):
             with self.subTest(release=release):
                 with patch.object(publisher, "gh_json", return_value=release):
                     with self.assertRaisesRegex(RuntimeError, "发布状态"):
                         publisher.verify_release_target(
-                            "test/repo", "release", "standalone-v1.2.3", self.commit
+                            "test/repo", "release", "v1.2.3", self.commit
                         )
 
     def test_paginated_asset_listing(self):
@@ -159,14 +159,14 @@ class PublisherTests(unittest.TestCase):
                 sys,
                 "argv",
                 [
-                    "publish_standalone.py",
+                    "publish_release.py",
                     str(self.directory),
                     "--repo",
                     "test/repo",
                     "--release-id",
                     "42",
                     "--tag",
-                    "standalone-v1.2.3",
+                    "v1.2.3",
                     "--commit",
                     self.commit,
                 ],
@@ -175,7 +175,7 @@ class PublisherTests(unittest.TestCase):
         ):
             publisher.main()
         publish.assert_called_once_with(
-            self.directory, "test/repo", 42, "standalone-v1.2.3", self.commit
+            self.directory, "test/repo", 42, "v1.2.3", self.commit
         )
 
     def test_publish_refuses_missing_assets_after_upload(self):
@@ -185,9 +185,7 @@ class PublisherTests(unittest.TestCase):
             patch.object(publisher, "upload") as upload,
         ):
             with self.assertRaisesRegex(RuntimeError, "未找到所有程序包"):
-                publisher.publish(
-                    self.directory, "test/repo", 1, "standalone-v1.2.3", self.commit
-                )
+                publisher.publish(self.directory, "test/repo", 1, "v1.2.3", self.commit)
         upload.assert_called_once()
         self.assertTrue(
             all(
@@ -209,9 +207,7 @@ class PublisherTests(unittest.TestCase):
             patch.object(publisher, "upload") as upload,
         ):
             with self.assertRaisesRegex(RuntimeError, "附件清单"):
-                publisher.publish(
-                    self.directory, "test/repo", 1, "standalone-v1.2.3", self.commit
-                )
+                publisher.publish(self.directory, "test/repo", 1, "v1.2.3", self.commit)
         self.assertEqual(upload.call_count, 2)
         self.assertEqual(upload.call_args.args[1][0].name, publisher.MANIFEST_NAME)
 

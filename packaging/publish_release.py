@@ -1,4 +1,4 @@
-"""核对完整独立版产物并上传缺失的 GitHub Release 附件。"""
+"""核对完整 Bundle 和 Local PsychoPy 产物并上传缺失的 GitHub Release 附件。"""
 
 import argparse
 import json

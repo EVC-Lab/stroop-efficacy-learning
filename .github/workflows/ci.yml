@@ -45,7 +45,7 @@ jobs:
           "combinations=$($matrix | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
 
       - name: Build one Windows launcher for all runtime combinations
-        run: python packaging/build_local_psychopy.py --tag standalone-v0.0.0-ci.1 --platform-tag windows-x64
+        run: python packaging/build_local_psychopy.py --tag v0.0.0-ci.1 --platform-tag windows-x64
 
       - name: Share the same launcher with all runtime checks
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -73,8 +73,8 @@ jobs:
       - name: Verify synthetic behavior exports and joins
         run: python -m coverage run --append tests/check_behavior_export.py
 
-      - name: Verify standalone release metadata and paths
-        run: python -m coverage run --append tests/check_standalone.py
+      - name: Verify release packaging metadata and paths
+        run: python -m coverage run --append tests/check_release_packaging.py
 
       - name: Verify standalone build and smoke checks
         run: python -m coverage run --append tests/check_package_build.py
