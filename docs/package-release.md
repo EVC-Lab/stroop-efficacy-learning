@@ -81,7 +81,7 @@ Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、
 
 ## 数据位置与升级
 
-两种程序包都不把会话写入程序目录。默认位置为：
+两种程序包都不把会话写入程序目录。「选择项目文件夹…」的建议位置为：
 
 - Windows：`%LOCALAPPDATA%\EVC-Lab\StroopEfficacyLearning\data`
 - macOS：`~/Library/Application Support/EVC-Lab/StroopEfficacyLearning/data`
@@ -91,7 +91,7 @@ Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、
 
 内部演练使用固定的本机应用数据目录。在 Windows 上为 `%LOCALAPPDATA%\EVC-Lab\StroopEfficacyLearning\rehearsal`，macOS 与 Linux 使用上述应用数据位置下的同级 `rehearsal/`。源码和两类发布包共用该位置。无需先创建采集项目，目录可从演练区打开。
 
-自动化测试可以设置 `STROOP_EFFICACY_DATA_DIR` 指定项目根目录。设置生效时实验员界面显示来源，批次仍由项目配置决定。
+统一部署或自动化测试可用 `STROOP_EFFICACY_DATA_DIR` 指定项目根目录，不要指向 `batches/` 下的批次目录。登记页显示环境变量指定的来源；批次仍在「采集设置」中选择。
 
 **首次使用参与者登记。** 建议使用空的保存目录。普通文件（如 `desktop.ini`）和本版快跑记录可以留在原处。发现已有采集归档但登记表缺失、空白或格式有误时，程序暂停发号并提示核对备份。首次登记遇到非预期目录或散落的归档文件时，也会提示核对保存位置。
 
