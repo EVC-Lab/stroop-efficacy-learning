@@ -5,7 +5,7 @@
 [![程序包下载](https://img.shields.io/github/v/release/EVC-Lab/stroop-efficacy-learning?include_prereleases)](https://github.com/EVC-Lab/stroop-efficacy-learning/releases)
 [![PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
-这是一个基于 PsychoPy 的中文行为实验，研究人们如何学会判断自己的表现能在多大程度上决定得分。正式任务中，参与者在限时区段内判断字色；区段结束后，程序显示积分和来源（按表现计分或随机计分）。
+这是一个基于 PsychoPy 的中文行为实验，研究人们如何学会判断自己的表现能在多大程度上决定得分。正式任务中，参与者在限时区段内判断字色；区段结束后，程序显示积分和来源（按表现计分或随机计分）。部分区段还会请参与者判断得分有多依赖表现，或估计获得积分的频率。
 
 本项目沿用 [Grahek 等（2023）研究二](https://doi.org/10.1093/cercor/bhac215)的定长区段与反馈设计，将水果图词干扰任务改为中文色词 Stroop。
 
@@ -14,7 +14,7 @@
 从 [GitHub Releases](https://github.com/EVC-Lab/stroop-efficacy-learning/releases) 选择对应操作系统和处理器的附件。程序包分 Windows x64、Linux x64、macOS Intel 和 macOS Apple Silicon 四种平台。
 
 - **完整 Bundle**：自带运行环境。没有可用的 PsychoPy 环境，或需要离线部署时，优先选这一版。
-- **Local PsychoPy 轻量版**：使用本机已有的兼容 PsychoPy 环境，不要求安装 Studio。附件名含 `-local-psychopy`。
+- **Local PsychoPy 轻量版**：使用本机已有的兼容 PsychoPy 环境。附件名含 `-local-psychopy`。
 
 两种包的实验流程和导出格式相同。
 
@@ -24,7 +24,6 @@
 - [行为数据与分析](docs/behavior-analysis.md) · [中英数据字典](docs/behavior-data-dictionary.md)：输出文件、合表与分析口径。
 - [程序包发布说明](docs/package-release.md) · [版本记录](CHANGELOG.md)：安装环境、文件校验和版本变更。
 - [预实验验收清单](docs/pretest-release-checklist.md)：采集设备核对和正式版锁定。
-- 方法核对记录：[A/B 调度](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/5) · [反馈图标](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/25) · [滑块起点](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/42) · [随机积分](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/47)。
 
 ## 许可
 
