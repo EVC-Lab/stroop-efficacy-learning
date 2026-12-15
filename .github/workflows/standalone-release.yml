@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'standalone-v')
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     name: Build and smoke test (${{ matrix.platform_tag }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -36,7 +36,7 @@ jobs:
             platform_tag: macos-x64
     env:
       PYTHONUTF8: "1"
-      RELEASE_TAG: ${{ github.event.release.tag_name || 'standalone-v0.0.0-ci.1' }}
+      RELEASE_TAG: ${{ github.event.release.tag_name || 'v0.0.0-ci.1' }}
     steps:
       - name: Check out release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,7 +113,7 @@ jobs:
 
   publish:
     name: Attach all packages to release
-    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'standalone-v')
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
     needs: build
     runs-on: ubuntu-24.04
     permissions:

@@ -20,14 +20,17 @@ from stroop_efficacy import runtime, session_data  # noqa: E402
 
 
 def check_release_versions():
-    assert builder.release_version("standalone-v1.2.3") == "1.2.3"
-    assert builder.release_version("standalone-v1.2.3-rc.1") == "1.2.3-rc.1"
+    assert builder.release_version("v1.2.3") == "1.2.3"
+    assert builder.release_version("v1.2.3-rc.1") == "1.2.3-rc.1"
+    assert builder.release_version("v1.2.3-beta.5") == "1.2.3-beta.5"
+    assert builder.release_version("v0.0.0-ci.1") == "0.0.0-ci.1"
     for invalid in (
-        "v1.2.3",
-        "standalone-v1.2",
-        "standalone-v1.2.3+local",
+        "1.2.3",
+        "standalone-v1.2.3",
+        "v1.2",
+        "v1.2.3+local",
         "main",
-        "standalone-v1.2.3/extra",
+        "v1.2.3/extra",
     ):
         try:
             builder.release_version(invalid)
@@ -287,7 +290,7 @@ def check_invalid_platform(root):
 
 def check_publish_retry(directory):
     directory.mkdir()
-    tag = "standalone-v1.2.3"
+    tag = "v1.2.3"
     commit = "a" * 40
     version = builder.release_version(tag)
     asset_count = len(builder.PLATFORM_TAGS) * 4
@@ -412,7 +415,7 @@ def check_release_target():
     repo, release, tag = (
         "test/repo",
         "repos/test/repo/releases/123",
-        "standalone-v1.2.3",
+        "v1.2.3",
     )
     commit = "a" * 40
     for actual in (commit, "b" * 40):

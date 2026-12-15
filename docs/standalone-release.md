@@ -1,11 +1,11 @@
 # 独立版发布机制
 
-Pull request、`main` 推送和手动 CI 会构建并测试四个平台各自的完整 Bundle 和 Local PsychoPy 轻量版。若发布采用 `standalone-vX.Y.Z` 或 `standalone-vX.Y.Z-rc.N` 标签的 GitHub Release，八个程序包均通过启动自检后才上传程序包和 SHA-256 文件。
+Pull request、`main` 推送和手动 CI 会构建并测试四个平台各自的完整 Bundle 和 Local PsychoPy 轻量版。若发布采用 `vX.Y.Z` 或 `vX.Y.Z-<预发布标识>` 标签的 GitHub Release，八个程序包均通过启动自检后才上传程序包和 SHA-256 文件。
 
 ## 发布步骤
 
 1. 在 `main` 合并已通过常规测试的代码，并完成该版本要求的预测试和设备验收。独立版不替代 Issue #7 的协议锁定。
-2. 确定版本号后，以目标提交创建并发布 GitHub Release，标签使用 `standalone-v1.0.0` 这样的格式。不要复用或移动已经发布的标签。
+2. 确定版本号后，以目标提交创建并发布 GitHub Release，标签使用项目版本，如 `v1.0.0`、`v1.0.0-beta.1` 或 `v1.0.0-rc.1`。完整 Bundle 与 Local PsychoPy 共用同一标签，包型通过附件文件名区分。历史发布沿用原有标签及下载链接，不复用、不移动。
 3. `Standalone package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，安装 `packaging/requirements-standalone.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。各平台 CI 从实际轻量产物读取构建信息，并验证已知位置、指定解释器和缺少环境的情况。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
 4. 八个程序包通过后，发布任务核对标签、包内源码提交和 SHA-256，再按发布事件的 Release ID 上传缺失附件。轻量版的构建任务从实际产物读取版本并与文件摘要一并交给发布任务核对。十六个附件都通过远端摘要核对后，最后上传 `release-manifest.json`，标记整套附件齐备。
 5. 从同一个 Release 下载 `release-manifest.json`、目标平台的程序包及其 `.sha256` 文件。分别计算程序包和 `.sha256` 文件本身的 SHA-256，按文件名逐项与发布清单的 `sha256` 条目比对。若附件或清单条目缺失，或任一摘要不一致，暂停使用并联系发布者核对。在实际采集设备完成下述人工验收后才投入使用。

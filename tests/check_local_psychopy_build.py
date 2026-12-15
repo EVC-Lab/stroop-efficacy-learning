@@ -244,7 +244,7 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
                         side_effect=lambda _artifact, metadata, _work: metadata,
                     ),
                 ):
-                    artifact = builder.build("standalone-v1.2.3", tag, self.root / tag)
+                    artifact = builder.build("v1.2.3", tag, self.root / tag)
                 self.assertEqual(artifact.read_bytes(), b"synthetic launcher")
                 (mac if system == "darwin" else linux).assert_called_once()
 
@@ -398,7 +398,7 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
                 side_effect=lambda _artifact, metadata, _work: metadata,
             ),
         ):
-            artifact = builder.build("standalone-v1.2.3", target, self.root / "output")
+            artifact = builder.build("v1.2.3", target, self.root / "output")
         digest = hashlib.sha256(b"checked artifact").hexdigest()
         self.assertEqual(artifact.read_bytes(), b"checked artifact")
         self.assertEqual(
@@ -619,7 +619,7 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
             builder.platform, "machine", return_value="not-a-supported-arch"
         ):
             with self.assertRaisesRegex(RuntimeError, "构建环境"):
-                builder.build("standalone-v1.2.3", "windows-x64", self.root / "output")
+                builder.build("v1.2.3", "windows-x64", self.root / "output")
         self.assertFalse((self.root / "output").exists())
 
     def test_build_rejects_package_directory_link_outside_output(self):
@@ -651,7 +651,7 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
             patch.object(builder, "build_linux") as linux,
         ):
             with self.assertRaisesRegex(RuntimeError, "发布文件目录超出"):
-                builder.build("standalone-v1.2.3", target, output)
+                builder.build("v1.2.3", target, output)
         for build in (windows, macos, linux):
             build.assert_not_called()
         self.assertEqual(list(outside.iterdir()), [])

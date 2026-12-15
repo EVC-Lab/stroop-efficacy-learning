@@ -1,5 +1,9 @@
 # 变更记录
 
+## 未发布
+
+- 新发布改用项目标签 `vX.Y.Z`（预发布如 `vX.Y.Z-rc.N`），完整 Bundle 和 Local PsychoPy 共用标签、通过附件名区分。既有标签和下载链接不变。
+
 ## [0.1.0-beta.5](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/standalone-v0.1.0-beta.5) — 2026-12-15
 
 内部演练版，不是 RC，不用于正式采集。
