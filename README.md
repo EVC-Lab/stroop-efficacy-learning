@@ -85,7 +85,7 @@ python tests/check_timing.py --ptb-keyboard --fullscreen
 
 ## 程序包发布
 
-完整 Bundle 由 PyInstaller 构建。PR、`main` 推送和手动 CI 会在 Windows、Linux、macOS Intel 与 Apple Silicon runner 上构建并运行启动自检；发布标签采用 `vX.Y.Z` 或 `vX.Y.Z-<预发布标识>` 时，各平台构建与解压自检均通过后才上传程序包和 SHA-256 校验文件。两种程序包都将会话写入实验员选择的项目，登记页显示实际保存位置。版本发布、包名、数据目录和设备验收边界见[程序包发布机制](docs/package-release.md)。
+完整 Bundle 由 PyInstaller 构建。PR、`main` 推送和手动 CI 会在 Windows、Linux、macOS Intel 与 Apple Silicon runner 上构建并运行启动自检；发布标签采用 `vX.Y.Z` 或 `vX.Y.Z-<预发布标识>` 时，各平台构建与解压自检均通过后才上传程序包和 SHA-256 校验文件。两种程序包的数据保存规则相同。参与者采集使用实验员所选项目的当前批次，登记页显示实际保存位置。版本发布、包名、数据目录和设备验收边界见[程序包发布机制](docs/package-release.md)。
 
 可在兼容的 PsychoPy Python 环境运行 `python tests/check_operator.py --psychopy-ui`，使用合成数据复测登记、查询和重跑确认。
 
