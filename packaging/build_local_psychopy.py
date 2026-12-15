@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from urllib.request import urlopen
 
-from build_standalone import (
+from release_common import (
     APP_NAME,
     PLATFORM_TAGS,
     ROOT,
@@ -24,7 +24,7 @@ from build_standalone import (
     sha256,
     local_psychopy_package_name,
 )
-from launch_local_psychopy import platform_key
+from stroop_efficacy.package_metadata import LOCAL_PSYCHOPY_KIND, platform_key
 
 
 LAUNCHER_NAME = "Start-StroopEfficacyLearning"
@@ -318,7 +318,7 @@ def build(tag, platform_tag, output_root):
     if platform_key(sys.platform, platform.machine()) != PLATFORM_TAGS[platform_tag]:
         raise RuntimeError(f"{platform_tag} 需要对应平台的构建环境。")
 
-    info = build_info(ROOT, version, local_psychopy=True)
+    info = build_info(ROOT, version, package_kind=LOCAL_PSYCHOPY_KIND)
 
     output_root = output_root.resolve()
     package = (output_root / "package").resolve()

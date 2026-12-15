@@ -17,6 +17,13 @@ from .instructions import (
 )
 
 
+from .package_metadata import (
+    BUILD_INFO_SCHEMA_VERSION,
+    BUNDLE_KIND,
+    LOCAL_PSYCHOPY_KIND,
+)
+
+
 DATA_DIR_ENV = "STROOP_EFFICACY_DATA_DIR"
 SMOKE_REPORT_ENV = "STROOP_EFFICACY_SMOKE_REPORT"
 BUILD_INFO_NAME = "build-info.json"
@@ -24,7 +31,7 @@ SOURCE_ROOT = Path(__file__).resolve().parent.parent
 
 
 def is_frozen():
-    """区分 PyInstaller 独立包与源码或轻量版运行。"""
+    """区分 PyInstaller 完整 Bundle与源码或轻量版运行。"""
     return bool(getattr(sys, "frozen", False))
 
 
@@ -34,7 +41,7 @@ def bundle_root():
 
 
 def executable_root():
-    """程序所在目录，不用来保存独立版的会话数据。"""
+    """程序所在目录，不用来保存会话数据。"""
     if not is_frozen():
         return SOURCE_ROOT
     executable = Path(sys.executable).resolve()
@@ -46,7 +53,7 @@ def executable_root():
 
 
 def bundled_build_info(required=False):
-    """读取独立版或 Local PsychoPy 轻量版随包提供的版本记录。"""
+    """读取完整 Bundle 或 Local PsychoPy 轻量版随包提供的版本记录。"""
     path = bundle_root() / BUILD_INFO_NAME
     if not is_frozen() and not path.is_file():
         return None
@@ -54,10 +61,13 @@ def bundled_build_info(required=False):
         info = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(info, dict):
             raise ValueError("构建信息必须是对象")
-        if not is_frozen() and info.get("package_kind") != "local_psychopy":
-            return None
+        if info.get("schema_version") != BUILD_INFO_SCHEMA_VERSION:
+            raise ValueError("构建清单版本不一致")
+        expected_kind = BUNDLE_KIND if is_frozen() else LOCAL_PSYCHOPY_KIND
+        if info.get("package_kind") != expected_kind:
+            raise ValueError(f"构建类型必须为 {expected_kind}")
         for key in (
-            "bundle_version",
+            "release_version",
             "source_commit",
             "entrypoint_sha256",
             "module_sha256",
@@ -154,21 +164,21 @@ def display_version(entrypoint):
     if info is not None:
         edition = (
             "Local PsychoPy 轻量版"
-            if info.get("package_kind") == "local_psychopy"
-            else "独立版"
+            if info["package_kind"] == LOCAL_PSYCHOPY_KIND
+            else "完整 Bundle"
         )
-        return f"{edition} {info['bundle_version']} · {commit[:12]}" + (
+        return f"{edition} {info['release_version']} · {commit[:12]}" + (
             "（源码已改动）" if commit.endswith("-dirty") else ""
         )
     return commit if commit != "unknown" else f"入口 SHA-256 {entry_hash[:12]}"
 
 
-def standalone_smoke_test(report_path=None):
-    """在不打开实验窗口的情况下验证独立包、版本记录和数据目录。"""
+def bundle_smoke_test(report_path=None):
+    """在不打开实验窗口的情况下验证完整 Bundle、版本记录和数据目录。"""
     result = {"status": "failed"}
     try:
         if not is_frozen():
-            raise RuntimeError("启动自检只适用于 PyInstaller 独立包。")
+            raise RuntimeError("启动自检只适用于 PyInstaller 完整 Bundle。")
         info = bundled_build_info(required=True)
         instructions = load_instructions(bundle_root() / INSTRUCTIONS_RESOURCE)
         verify_instruction_digest(info["module_sha256"], instructions.sha256)
@@ -177,11 +187,12 @@ def standalone_smoke_test(report_path=None):
         root = default_archive_root()
         root.mkdir(parents=True, exist_ok=True)
         with TemporaryFile(dir=root) as probe:
-            probe.write(b"standalone-smoke-test")
+            probe.write(b"bundle-smoke-test")
             probe.flush()
         result = {
             "status": "ok",
-            "bundle_version": info["bundle_version"],
+            "release_version": info["release_version"],
+            "package_kind": info["package_kind"],
             "source_commit": info["source_commit"],
             "entrypoint_sha256": info["entrypoint_sha256"],
             "module_sha256": info["module_sha256"],

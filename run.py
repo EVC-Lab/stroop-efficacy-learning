@@ -202,11 +202,28 @@ def launch_experiment():
 def main():
     import sys
 
-    if "--standalone-smoke-test" in sys.argv:
-        from stroop_efficacy.runtime import standalone_smoke_test
+    if "--bundle-smoke-test" in sys.argv:
+        from stroop_efficacy.runtime import bundle_smoke_test
 
-        standalone_smoke_test()
+        bundle_smoke_test()
         return
+
+    from stroop_efficacy.runtime import bundled_build_info, is_frozen
+
+    if is_frozen():
+        try:
+            bundled_build_info(required=True)
+        except RuntimeError:
+            from PyQt6 import QtWidgets
+            from psychopy.gui.qtgui import ensureQtApp
+
+            ensureQtApp()
+            QtWidgets.QMessageBox.critical(
+                None,
+                "完整 Bundle 无法启动",
+                "程序包构建清单缺失或无效。请重新下载并完整解压发行包。",
+            )
+            raise SystemExit(1) from None
     launch_experiment()
 
 

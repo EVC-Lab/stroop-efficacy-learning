@@ -299,7 +299,7 @@ class ExperimentInteractionTests(unittest.TestCase):
             rows_probes=[],
             session_status="running",
             settings=settings,
-            build_info={"package_kind": "local_psychopy", "bundle_version": "1.2.3"},
+            build_info={"package_kind": "local_psychopy", "release_version": "1.2.3"},
             session_id="session",
             subj="QA-01",
             mode="quick",

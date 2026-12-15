@@ -14,19 +14,20 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "packaging"))
-import build_standalone as builder  # noqa: E402
+import build_bundle as builder  # noqa: E402
+import release_common  # noqa: E402
 import publish_release as publisher  # noqa: E402
 from stroop_efficacy import runtime, session_data  # noqa: E402
 
 
 def check_release_versions():
-    assert builder.release_version("v1.2.3") == "1.2.3"
-    assert builder.release_version("v1.2.3-rc.1") == "1.2.3-rc.1"
-    assert builder.release_version("v1.2.3-beta.5") == "1.2.3-beta.5"
-    assert builder.release_version("v0.0.0-ci.1") == "0.0.0-ci.1"
+    assert release_common.release_version("v1.2.3") == "1.2.3"
+    assert release_common.release_version("v1.2.3-rc.1") == "1.2.3-rc.1"
+    assert release_common.release_version("v1.2.3-beta.5") == "1.2.3-beta.5"
+    assert release_common.release_version("v0.0.0-ci.1") == "0.0.0-ci.1"
     for invalid in (
         "1.2.3",
-        "standalone-v1.2.3",
+        "release-v1.2.3",
         "v1.2",
         "v1.2.3+local",
         "main",
@@ -34,7 +35,7 @@ def check_release_versions():
         "v1.2.3/extra",
     ):
         try:
-            builder.release_version(invalid)
+            release_common.release_version(invalid)
         except ValueError:
             continue
         raise AssertionError(f"接受了无有效发布版本的标签：{invalid}")
@@ -109,10 +110,12 @@ def check_macos_bundle_boundary(root):
             raise AssertionError(f"允许在 app 内保存数据：{subfolder}")
 
 
-def write_build_info(directory, version="1.2.3"):
+def write_build_info(directory, version="1.2.3", *, package_kind="bundle"):
     instruction_bytes = (ROOT / "stroop_efficacy" / "instructions.md").read_bytes()
     info = {
-        "bundle_version": version,
+        "schema_version": 2,
+        "package_kind": package_kind,
+        "release_version": version,
         "source_commit": "a" * 40,
         "entrypoint_sha256": "b" * 64,
         "module_sha256": {
@@ -164,7 +167,7 @@ def check_frozen_metadata(root):
         except ValueError as exc:
             assert "指导语文件的 SHA-256" in str(exc)
         else:
-            raise AssertionError("独立包接受了与构建记录不符的指导语。")
+            raise AssertionError("完整 Bundle接受了与构建记录不符的指导语。")
         version = runtime.display_version(root / "missing.py")
         assert "1.2.3" in version and info["source_commit"][:12] in version
 
@@ -180,10 +183,9 @@ def check_local_psychopy_metadata(root):
         patch.object(session_data, "__file__", str(module)),
     ):
         assert runtime.bundled_build_info(required=True) is None
-        info = write_build_info(root)
+        info = write_build_info(root, package_kind="local_psychopy")
         _, entry_hash, module_hashes = session_data.code_version(entrypoint)
         info.update(
-            package_kind="local_psychopy",
             entrypoint_sha256=entry_hash,
             module_sha256=module_hashes,
         )
@@ -235,24 +237,22 @@ def check_smoke_test(root):
         runtime.SMOKE_REPORT_ENV: str(report),
     }
     with patches[0], patches[1], patches[2], patch.dict(os.environ, env, clear=False):
-        result = runtime.standalone_smoke_test()
+        result = runtime.bundle_smoke_test()
         builder.validate_smoke_report(result, info, expected)
         with patch.dict(os.environ, {runtime.SMOKE_REPORT_ENV: ""}):
-            reportless = runtime.standalone_smoke_test()
+            reportless = runtime.bundle_smoke_test()
         instructions = bundle / "stroop_efficacy" / "instructions.md"
         original = instructions.read_bytes()
         instructions.write_bytes(original + b"\n")
         try:
-            runtime.standalone_smoke_test(
-                report_path=report.parent / "instructions.json"
-            )
+            runtime.bundle_smoke_test(report_path=report.parent / "instructions.json")
         except RuntimeError as exc:
             assert "指导语文件的 SHA-256" in str(exc)
         else:
             raise AssertionError("指导语内容不匹配时仍通过构建自检。")
         instructions.write_bytes(original)
         executable.write_bytes(payload + b"modified")
-        tampered = runtime.standalone_smoke_test(
+        tampered = runtime.bundle_smoke_test(
             report_path=report.parent / "tampered.json"
         )
         try:
@@ -262,7 +262,8 @@ def check_smoke_test(root):
         else:
             raise AssertionError("可执行文件内容不匹配时仍通过构建自检。")
     assert result["status"] == "ok"
-    assert result["bundle_version"] == "2.0.0-rc.1"
+    assert result["release_version"] == "2.0.0-rc.1"
+    assert result["package_kind"] == "bundle"
     assert Path(result["archive_root"]) == data.resolve()
     assert json.loads(report.read_text(encoding="utf-8")) == result
     assert reportless["status"] == "ok"
@@ -276,7 +277,7 @@ def check_missing_info(root):
             runtime.bundled_build_info(required=True)
         except RuntimeError:
             return
-    raise AssertionError("独立包缺少构建信息时没有报错。")
+    raise AssertionError("完整 Bundle缺少构建信息时没有报错。")
 
 
 def check_invalid_platform(root):
@@ -293,18 +294,20 @@ def check_publish_retry(directory):
     directory.mkdir()
     tag = "v1.2.3"
     commit = "a" * 40
-    version = builder.release_version(tag)
+    version = release_common.release_version(tag)
     asset_count = len(builder.PLATFORM_TAGS) * 4
     member = f"{builder.APP_NAME}/build-info.json"
     for platform_tag, (system, machine) in builder.PLATFORM_TAGS.items():
         info = {
             "source_commit": commit,
-            "bundle_version": version,
+            "schema_version": 2,
+            "package_kind": "bundle",
+            "release_version": version,
             "target_platform": system,
             "target_machine": machine,
         }
         metadata = json.dumps(info).encode()
-        archive = directory / builder.package_name(version, platform_tag)
+        archive = directory / release_common.bundle_package_name(version, platform_tag)
         if archive.suffix == ".gz":
             with tarfile.open(archive, "w:gz") as bundle:
                 entry = tarfile.TarInfo(member)
@@ -316,10 +319,10 @@ def check_publish_retry(directory):
         archive.with_name(archive.name + ".sha256").write_text(
             f"{builder.sha256(archive)}  {archive.name}\n", encoding="ascii"
         )
-        launcher = directory / builder.local_psychopy_package_name(
+        launcher = directory / release_common.local_psychopy_package_name(
             version, platform_tag
         )
-        launcher.write_bytes(b"fixture standalone launcher")
+        launcher.write_bytes(b"fixture local PsychoPy launcher")
         digest = builder.sha256(launcher)
         launcher.with_name(launcher.name + ".sha256").write_text(
             f"{digest}  {launcher.name}\n", encoding="ascii"
@@ -399,14 +402,14 @@ def check_publish_retry(directory):
 
 
 def check_upload_address(directory):
-    artifact = directory / "standalone.zip"
+    artifact = directory / "bundle.zip"
     with patch.object(publisher.subprocess, "run") as command:
         publisher.upload("repos/test/repo/releases/123", [artifact])
     (argv,) = command.call_args.args
     assert argv[:3] == [
         "gh",
         "api",
-        "https://uploads.github.com/repos/test/repo/releases/123/assets?name=standalone.zip",
+        "https://uploads.github.com/repos/test/repo/releases/123/assets?name=bundle.zip",
     ]
     assert argv[argv.index("--method") + 1] == "POST"
     assert argv[argv.index("--input") + 1] == str(artifact)

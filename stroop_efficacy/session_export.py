@@ -101,7 +101,7 @@ def prepare_snapshot(session, *, keyboard_backend, runtime_environment=None):
     words = settings["WORD"]
     exported_settings = {key.lower(): value for key, value in settings.items()}
     build = session.build_info
-    package_kind = build.get("package_kind", "standalone") if build else "source"
+    package_kind = build["package_kind"] if build else "source"
     meta = dict(
         session_id=session.session_id,
         rt_unit="s",
@@ -127,7 +127,7 @@ def prepare_snapshot(session, *, keyboard_backend, runtime_environment=None):
             (row for row in main_trials if row["反应键"]), inks, words
         ),
         app_version=(
-            f"stroop-efficacy-{package_kind}-{build['bundle_version']}"
+            f"stroop-efficacy-{package_kind}-{build['release_version']}"
             if build
             else "stroop-efficacy-dev"
         ),

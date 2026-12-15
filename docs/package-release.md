@@ -4,9 +4,9 @@ Pull request、`main` 推送和手动 CI 会构建并测试四个平台各自的
 
 ## 发布步骤
 
-1. 在 `main` 合并已通过常规测试的代码，并完成该版本要求的预测试和设备验收。独立版不替代 Issue #7 的协议锁定。
+1. 在 `main` 合并已通过常规测试的代码，并完成该版本要求的预测试和设备验收。自动构建与自检不替代 Issue #7 的协议锁定。
 2. 确定版本号后，以目标提交创建并发布 GitHub Release，标签使用项目版本，如 `v1.0.0`、`v1.0.0-beta.1` 或 `v1.0.0-rc.1`。完整 Bundle 与 Local PsychoPy 共用同一标签，包型通过附件文件名区分。历史发布沿用原有标签及下载链接，不复用、不移动。
-3. `Package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，安装 `packaging/requirements-standalone.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。各平台 CI 从实际轻量产物读取构建信息，并验证已知位置、指定解释器和缺少环境的情况。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
+3. `Package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，用构建环境的 Python 3.11 安装 `packaging/requirements-release-build.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。各平台 CI 从实际轻量产物读取构建信息，并验证已知位置、指定解释器和缺少环境的情况。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
 4. 八个程序包通过后，发布任务核对标签、包内源码提交和 SHA-256，再按发布事件的 Release ID 上传缺失附件。轻量版的构建任务从实际产物读取版本并与文件摘要一并交给发布任务核对。十六个附件都通过远端摘要核对后，最后上传 `release-manifest.json`，标记整套附件齐备。
 5. 从同一个 Release 下载 `release-manifest.json`、目标平台的程序包及其 `.sha256` 文件。分别计算程序包和 `.sha256` 文件本身的 SHA-256，按文件名逐项与发布清单的 `sha256` 条目比对。若附件或清单条目缺失，或任一摘要不一致，暂停使用并联系发布者核对。在实际采集设备完成下述人工验收后才投入使用。
 
@@ -74,14 +74,14 @@ Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、
 ## 源码适配
 
 - `stroop_efficacy/runtime.py` 区分源码／Local PsychoPy 与 PyInstaller 运行，读取包内 `build-info.json`，并解析持久数据目录。
-- `run.py --standalone-smoke-test` 读取嵌入的构建信息，计算当前可执行文件的 SHA-256 并测试数据目录能否写入。构建脚本把解压后实际运行的文件摘要与归档前的程序比较，同时核对源码版本记录和符号链接。
-- `packaging/build_standalone.py` 强制要求 `--tag` 或 `--version`，拒绝生成无版本包；同时要求工作树来自干净、可识别的 Git 提交。使用 `--output-root` 时，可指定仓库之外或已被 Git 忽略的输出目录。
-- 构建记录包含发布版本、源码提交、入口与模块 SHA-256、Python／PsychoPy／PyInstaller 版本、目标平台和构建时间。包外也附一份供核对。
-- `packaging/standalone-README.txt` 是包内的 `START-HERE.txt`，说明启动、数据位置和验收限制。
+- `run.py --bundle-smoke-test` 读取嵌入的构建信息，计算当前可执行文件的 SHA-256 并测试数据目录能否写入。构建脚本把解压后实际运行的文件摘要与归档前的程序比较，同时核对源码版本记录和符号链接。
+- `packaging/build_bundle.py` 强制要求 `--tag` 或 `--version`，拒绝生成无版本包；同时要求工作树来自干净、可识别的 Git 提交。使用 `--output-root` 时，可指定仓库之外或已被 Git 忽略的输出目录。
+- 两种包共用 `packaging/release_common.py` 解析项目标签、命名附件并生成构建记录。`build-info.json` 的 `schema_version` 为 2，`package_kind` 是 `bundle` 或 `local_psychopy`，`release_version` 是发布版本；其余包含源码提交、入口与模块 SHA-256、Python／PsychoPy 版本、目标平台和构建时间。只有完整 Bundle 写入 PyInstaller 版本。
+- `packaging/bundle-README.txt` 是包内的 `START-HERE.txt`，说明启动、数据位置和验收限制。
 
 ## 数据位置与升级
 
-独立版不把会话写入程序目录。默认位置为：
+两种程序包都不把会话写入程序目录。「选择项目文件夹…」的建议位置为：
 
 - Windows：`%LOCALAPPDATA%\EVC-Lab\StroopEfficacyLearning\data`
 - macOS：`~/Library/Application Support/EVC-Lab/StroopEfficacyLearning/data`
@@ -91,7 +91,7 @@ Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、
 
 内部演练使用固定的本机应用数据目录。在 Windows 上为 `%LOCALAPPDATA%\EVC-Lab\StroopEfficacyLearning\rehearsal`，macOS 与 Linux 使用上述应用数据位置下的同级 `rehearsal/`。源码和两类发布包共用该位置。无需先创建采集项目，目录可从演练区打开。
 
-自动化测试可以设置 `STROOP_EFFICACY_DATA_DIR` 指定项目根目录。设置生效时实验员界面显示来源，批次仍由项目配置决定。
+统一部署或自动化测试可用 `STROOP_EFFICACY_DATA_DIR` 指定项目根目录，不要指向 `batches/` 下的批次目录。登记页显示环境变量指定的来源；批次仍在「采集设置」中选择。
 
 **首次使用参与者登记。** 建议使用空的保存目录。普通文件（如 `desktop.ini`）和本版快跑记录可以留在原处。发现已有采集归档但登记表缺失、空白或格式有误时，程序暂停发号并提示核对备份。首次登记遇到非预期目录或散落的归档文件时，也会提示核对保存位置。
 
@@ -106,7 +106,7 @@ Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、
 启动自检不打开窗口，也不测量显示延迟或实体键盘时间戳。每个目标采集平台仍需：
 
 1. 在未预装本机运行环境的采集机验证完整 Bundle 的启动、中文界面、全屏、字体、PTB 键盘和中文输入法。另在不装 Studio 的 Windows x64 上，分别用官方 PsychoPy Standalone 的 Python 3.10 和 3.11 安装包断网验证轻量版自动识别、中文界面、全屏翻帧、实体 PTB 键盘和一个合成场次的保存与回读；无可用环境时验证手选和完整 Bundle 回退。
-2. 从同一提交分别运行 Local PsychoPy 轻量版与完整独立版，不选择项目即可打开内部演练，核对两种发布包能查到同一演练记录。在「内部演练」下走完三轮练习并用「任务检测」运行任务，核对确认页前 10 段短练习、A/B 分配、288 段正式调度、积分与来源反馈、两类探测、Esc 中断和导出。
+2. 从同一提交分别运行 Local PsychoPy 轻量版与完整 Bundle，不选择项目即可打开内部演练，核对两种发布包能查到同一演练记录。在「内部演练」下走完三轮练习并用「任务检测」运行任务，核对确认页前 10 段短练习、A/B 分配、288 段正式调度、积分与来源反馈、两类探测、Esc 中断和导出。
 3. 用同一个按钮新建和重新打开本地项目。新建两个自动编号的批次并登记合成参与者，重开后核对恢复的项目、批次、独立发号、实际保存路径和练习进度。用一个合成参与者完成三轮练习，从参与者采集区点「开始任务」。第一次在确认页按 Esc，核对短练习已保存。再次启动同一计划采集场次，确认生成新的会话编号，再按第 2 步的检查项走完任务。在「查找场次」中筛选内部演练和参与者采集，核对记录归属。在同一批次用两个窗口尝试启动同一编号的同一计划场次，核对第二个窗口收到占用提示。
 4. 核对常驻登记、失败重试、场次保存状态和关闭。关闭并重开本版，在「登记参与者」按已有编号查找，确认能找回已保存的场次。通过「查看资料」核对合成登记，更正后核对编号和场次进度。
 5. 完成 Issue #7 的完整预测试，并记录采集版锁定的提交、协议参数、设备与预处理口径。

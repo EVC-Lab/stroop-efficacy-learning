@@ -141,8 +141,9 @@ class ResilienceTests(unittest.TestCase):
     def test_invalid_build_info_is_not_accepted(self):
         path = self.root / runtime.BUILD_INFO_NAME
         valid = {
+            "schema_version": 2,
             "package_kind": "local_psychopy",
-            "bundle_version": "1.2.3",
+            "release_version": "1.2.3",
             "source_commit": "commit",
             "entrypoint_sha256": "entry",
             "module_sha256": {"module": "digest"},
@@ -150,6 +151,8 @@ class ResilienceTests(unittest.TestCase):
         cases = [
             "not json",
             json.dumps([]),
+            json.dumps({**valid, "schema_version": -1}),
+            json.dumps({**valid, "package_kind": "other"}),
             json.dumps({**valid, "source_commit": ""}),
             json.dumps({**valid, "module_sha256": "not a mapping"}),
         ]
@@ -160,16 +163,12 @@ class ResilienceTests(unittest.TestCase):
                     self.assertIsNone(runtime.bundled_build_info())
                     with self.assertRaisesRegex(RuntimeError, "构建信息无效"):
                         runtime.bundled_build_info(required=True)
-            path.write_text(
-                json.dumps({**valid, "package_kind": "other"}), encoding="utf-8"
-            )
-            self.assertIsNone(runtime.bundled_build_info(required=True))
 
     def test_failed_unfrozen_smoke_test_writes_failure_report(self):
         report = self.root / "report" / "smoke.json"
         with patch.object(runtime, "is_frozen", return_value=False):
             with self.assertRaisesRegex(RuntimeError, "只适用于"):
-                runtime.standalone_smoke_test(report_path=report)
+                runtime.bundle_smoke_test(report_path=report)
         result = json.loads(report.read_text(encoding="utf-8"))
         self.assertEqual(result["status"], "failed")
         self.assertIn("RuntimeError", result["error"])

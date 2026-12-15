@@ -2,17 +2,17 @@
 
 [![Stroop CI](https://github.com/EVC-Lab/stroop-efficacy-learning/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/EVC-Lab/stroop-efficacy-learning/actions/workflows/ci.yml)
 [![Codecov 覆盖率](https://codecov.io/gh/EVC-Lab/stroop-efficacy-learning/branch/main/graph/badge.svg)](https://app.codecov.io/gh/EVC-Lab/stroop-efficacy-learning)
-[![独立版下载](https://img.shields.io/github/v/release/EVC-Lab/stroop-efficacy-learning?include_prereleases)](https://github.com/EVC-Lab/stroop-efficacy-learning/releases)
+[![程序包下载](https://img.shields.io/github/v/release/EVC-Lab/stroop-efficacy-learning?include_prereleases)](https://github.com/EVC-Lab/stroop-efficacy-learning/releases)
 [![PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
 本项目用研究一的四色 Stroop 刺激和按键映射，结合研究二的定长连续作答区段、区段积分与效能反馈。方法来源见 [Grahek 等（2023），Study 2 — Experimental design](https://doi.org/10.1093/cercor/bhac215)。
 
 ## 选择运行版本
 
-- **完整独立版（Standalone Bundle）**：自带运行环境。离线采集机没有经过验证的本机环境时，优先下载这一版。
+- **完整 Bundle**：自带运行环境。离线采集机没有经过验证的本机环境时，优先下载这一版。
 - **Local PsychoPy 轻量版**：文件名含 `-local-psychopy`（Windows EXE、macOS DMG、Linux AppImage），复用本机安装的 PsychoPy 环境。只要架构、依赖和 PTB 键盘后端等检查通过，就能启动；[自动测试范围](docs/package-release.md#local-psychopy-轻量版)以外的版本组合会在登记页提醒，不因版本号拦截。没有合格候选时可手选解释器；不要求安装 Studio，也不会自动联网装依赖。
 
-详见[独立版与轻量版发布说明](docs/package-release.md)。历史 Releases 的 `-studio` 附件不改名。
+详见[两种程序包的发布说明](docs/package-release.md)。历史 Releases 的 `-studio` 附件不改名。
 
 源码版可用兼容 Python 解释器运行仓库根目录的 [run.py](run.py)；如使用已初始化的 PsychoPy Studio，也可在 **Coder** 打开该脚本并点击 **Run**。保留脚本旁的 `stroop_efficacy/` 和 `ui/` 目录。开始招募前，在「采集设置」选择项目文件夹和批次，再在「登记参与者」中登记新人或查找已有编号。核对序列和保存位置后启动。任务中可按 Esc 中断并保存已有记录。场次结束或启动出错后回到同一登记窗口，可以从这里重试或开始下一场。关闭登记窗口即结束本次运行。
 
@@ -79,13 +79,13 @@ python tests/check_timing.py --ptb-keyboard --fullscreen
 
 ## 输出与版本
 
-每次运行在归档目录的 `<模式>/<参与者编码>/<会话编号>/` 写出 `trials.csv`、`intervals.csv`、`probes.csv` 和 `meta.json`。内部演练保存在本机应用数据目录，参与者采集保存在所选项目的批次目录，快跑保存在系统临时目录。同一编码重跑有新的会话编号。单题 RT 以秒保存，并区分有效作答、截止未答与中断。元数据记录模式、时间、状态、调度、代码和参数版本、各表行数及 SHA-256。导出版本 v7 的 JSON 字段、CSV 列名和固定代码统一为英文，真实的中文色词原样保留。JSON 字段缺值用 `null`，CSV 仍使用空单元格。程序仅校验和恢复 v7 归档；v6 及更早的归档不能在新版续采或恢复，也不会自动迁移。新版采集请从空项目开始。字段、枚举与空值见[中英数据字典](docs/behavior-data-dictionary.md)。若当前文件校验失败，查找场次会标出是否有可恢复的上一份快照。
+每次运行在归档目录的 `<模式>/<参与者编码>/<会话编号>/` 写出 `trials.csv`、`intervals.csv`、`probes.csv` 和 `meta.json`。内部演练保存在本机应用数据目录，参与者采集保存在所选项目的批次目录，快跑保存在系统临时目录。同一编码重跑有新的会话编号。单题 RT 以秒保存，并区分有效作答、截止未答与中断。元数据记录模式、时间、状态、调度、代码和参数版本、各表行数及 SHA-256。导出版本 v8 的 JSON 字段、CSV 列名和固定代码统一为英文，真实的中文色词原样保留。JSON 字段缺值用 `null`，CSV 仍使用空单元格。程序仅校验和恢复 v8 归档；旧版归档不能在新版续采或恢复，也不会自动迁移。新版采集请从空项目开始。字段、枚举与空值见[中英数据字典](docs/behavior-data-dictionary.md)。若当前文件校验失败，查找场次会标出是否有可恢复的上一份快照。
 
 三张行为 CSV 使用英文表头。各列的定义见[中英数据字典](docs/behavior-data-dictionary.md)。合表键、反馈前模型预期和 DDM 筛选参见[行为数据导出与分析说明](docs/behavior-analysis.md)。真实被试数据保存在采集端。`data/` 已由 Git 忽略。
 
-## 独立版发布
+## 程序包发布
 
-源码支持 PyInstaller 独立运行。PR、`main` 推送和手动 CI 会在 Windows、Linux、macOS Intel 与 Apple Silicon runner 上构建并运行启动自检；发布标签采用 `vX.Y.Z` 或 `vX.Y.Z-<预发布标识>` 时，各平台构建与解压自检均通过后才上传程序包和 SHA-256 校验文件。独立版将会话写入实验员选择的项目，登记页显示实际保存位置。版本发布、包名、数据目录和设备验收边界见[程序包发布机制](docs/package-release.md)。
+完整 Bundle 由 PyInstaller 构建。PR、`main` 推送和手动 CI 会在 Windows、Linux、macOS Intel 与 Apple Silicon runner 上构建并运行启动自检；发布标签采用 `vX.Y.Z` 或 `vX.Y.Z-<预发布标识>` 时，各平台构建与解压自检均通过后才上传程序包和 SHA-256 校验文件。两种程序包的数据保存规则相同。参与者采集使用实验员所选项目的当前批次，登记页显示实际保存位置。版本发布、包名、数据目录和设备验收边界见[程序包发布机制](docs/package-release.md)。
 
 可在兼容的 PsychoPy Python 环境运行 `python tests/check_operator.py --psychopy-ui`，使用合成数据复测登记、查询和重跑确认。
 

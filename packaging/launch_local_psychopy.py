@@ -6,13 +6,6 @@ import sys
 from pathlib import Path
 
 
-def platform_key(system, machine):
-    """Normalize architecture aliases without changing the build record."""
-    machine = machine.lower()
-    aliases = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}
-    return system, aliases.get(machine, machine)
-
-
 def environment_report():
     """Report the active venv path, not the symlink target of its executable."""
     import psychopy
@@ -34,11 +27,12 @@ def environment_report():
 
 
 def launch():
+    from stroop_efficacy.package_metadata import platform_key
     from stroop_efficacy.runtime import bundled_build_info
     from stroop_efficacy.session_data import code_version
 
     info = bundled_build_info(required=True)
-    if info is None or info.get("package_kind") != "local_psychopy":
+    if info is None:
         raise RuntimeError("缺少 Local PsychoPy 轻量版构建信息。请重新解压整个程序包。")
     expected_machine = info["target_machine"]
     target = platform_key(info["target_platform"], expected_machine)

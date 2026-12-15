@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: standalone-${{ github.event.release.id || github.event.pull_request.number || github.ref }}
+  group: package-release-${{ github.event.release.id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
 
       - name: Check project version format
-        run: python3 packaging/build_standalone.py --tag "$RELEASE_TAG" --validate-tag
+        run: python3 packaging/release_common.py "$RELEASE_TAG"
 
   build:
     needs: validate
@@ -66,7 +66,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: packaging/requirements-standalone.txt
+          cache-dependency-path: packaging/requirements-release-build.txt
 
       - name: Install Linux runtime libraries
         if: runner.os == 'Linux'
@@ -78,7 +78,7 @@ jobs:
             libxcb-icccm4 libxcb-keysyms1 xvfb xauth squashfs-tools
 
       - name: Install pinned build dependencies
-        run: python -m pip install -r packaging/requirements-standalone.txt
+        run: python -m pip install -r packaging/requirements-release-build.txt
 
       - name: Exercise Local PsychoPy launcher cleanup on macOS
         if: runner.os == 'macOS'
@@ -96,11 +96,11 @@ jobs:
           fi
         shell: bash
 
-      - name: Build and smoke test standalone package
+      - name: Build and smoke test full Bundle
         env:
           PLATFORM_TAG: ${{ matrix.platform_tag }}
         run: |
-          build=(python packaging/build_standalone.py --tag "$RELEASE_TAG" --platform-tag "$PLATFORM_TAG")
+          build=(python packaging/build_bundle.py --tag "$RELEASE_TAG" --platform-tag "$PLATFORM_TAG")
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run -a "${build[@]}"
           else
@@ -112,7 +112,7 @@ jobs:
         if: github.event_name == 'release'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: standalone-${{ matrix.platform_tag }}
+          name: package-release-${{ matrix.platform_tag }}
           path: |
             dist/package/*.zip
             dist/package/*.tar.gz
@@ -143,7 +143,7 @@ jobs:
       - name: Download verified platform packages
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: standalone-*
+          pattern: package-release-*
           path: release-assets
           merge-multiple: true
 

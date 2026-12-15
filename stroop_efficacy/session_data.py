@@ -16,7 +16,7 @@ from zipfile import BadZipFile, ZipFile
 from .instructions import INSTRUCTIONS_RESOURCE, verify_instruction_digest
 
 
-EXPORT_VERSION = 7
+EXPORT_VERSION = 8
 RECOVERY_FILE = ".previous.zip"
 
 # Map runtime row keys to the ordered English CSV headers.

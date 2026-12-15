@@ -72,7 +72,7 @@ internal static class LocalPsychoPyLauncher
             string python = null;
             string report = null;
             string hint = "需要架构匹配的 64 位 Python、PsychoPy、PyQt6 和 PTB 键盘。"
-                + "\n请选择可信环境中的 python.exe，或改用完整独立版（Standalone Bundle）。";
+                + "\n请选择可信环境中的 python.exe，或改用完整 Bundle。";
             string problem = null;
             if (!choose)
             {
@@ -228,7 +228,7 @@ internal static class LocalPsychoPyLauncher
         return null;
     }
 
-    private static IEnumerable<string> StandaloneRoots(string local, bool isolated)
+    private static IEnumerable<string> PsychoPyStandaloneRoots(string local, bool isolated)
     {
         if (!isolated)
         {
@@ -245,7 +245,7 @@ internal static class LocalPsychoPyLauncher
     {
         string saved = ReadSelection(cache);
         if (!string.IsNullOrEmpty(saved)) yield return saved;
-        foreach (string folder in StandaloneRoots(local, isolated))
+        foreach (string folder in PsychoPyStandaloneRoots(local, isolated))
         {
             if (!LocalPath(folder) || !File.Exists(Path.Combine(folder, "uninst.exe"))) continue;
             string packages = Path.Combine(folder, "Lib", "site-packages");
