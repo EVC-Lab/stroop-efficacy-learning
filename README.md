@@ -14,10 +14,12 @@
 
 从 [GitHub Releases](https://github.com/EVC-Lab/stroop-efficacy-learning/releases) 选择对应操作系统和处理器的附件。程序包分 Windows x64、Linux x64、macOS Intel 和 macOS Apple Silicon 四种平台。
 
+正式采集前，请在 [#7 验收记录](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/7) 确认已锁定的正式版本。
+
 - **完整 Bundle**：自带运行环境。没有可用的 PsychoPy 环境，或需要离线部署时，优先选这一版。
 - **Local PsychoPy 轻量版**：使用本机已有的兼容 PsychoPy 环境。附件名含 `-local-psychopy`。
 
-两种包的实验流程和导出格式相同。
+两种包运行同一套实验。
 
 ## 文档
 
