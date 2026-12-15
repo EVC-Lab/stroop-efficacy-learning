@@ -1,4 +1,4 @@
-name: Standalone package build and release
+name: Package build and release
 
 # Pull request 和 main 推送都构建并自检所有平台；只有发布 Release 才上传附件。
 on:
@@ -139,6 +139,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 packaging/publish_standalone.py release-assets \
+          python3 packaging/publish_release.py release-assets \
             --repo "$GITHUB_REPOSITORY" --release-id "$RELEASE_ID" \
             --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
