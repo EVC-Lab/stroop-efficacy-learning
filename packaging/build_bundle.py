@@ -69,7 +69,7 @@ def run_pyinstaller(root, work, dist, info_path):
 
 def validate_smoke_report(result, info, executable_sha256):
     if result.get("status") != "ok":
-        raise RuntimeError(f"独立包启动自检报告无效：{result}")
+        raise RuntimeError(f"完整 Bundle启动自检报告无效：{result}")
     for field in (
         "release_version",
         "package_kind",
@@ -78,9 +78,11 @@ def validate_smoke_report(result, info, executable_sha256):
         "module_sha256",
     ):
         if result.get(field) != info[field]:
-            raise RuntimeError(f"独立包启动自检的 {field} 与构建记录不一致。")
+            raise RuntimeError(f"完整 Bundle启动自检的 {field} 与构建记录不一致。")
     if result.get("executable_sha256") != executable_sha256:
-        raise RuntimeError("独立包实际运行的可执行文件与构建产物的 SHA-256 不一致。")
+        raise RuntimeError(
+            "完整 Bundle实际运行的可执行文件与构建产物的 SHA-256 不一致。"
+        )
 
 
 def smoke_test(executable, info, executable_sha256, work):
@@ -105,7 +107,7 @@ def smoke_test(executable, info, executable_sha256, work):
         )
         if completed.returncode != 0 or not report.is_file():
             raise RuntimeError(
-                "独立包启动自检失败。\n"
+                "完整 Bundle启动自检失败。\n"
                 f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
             )
         result = json.loads(report.read_text(encoding="utf-8"))

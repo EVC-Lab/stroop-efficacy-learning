@@ -31,7 +31,7 @@ SOURCE_ROOT = Path(__file__).resolve().parent.parent
 
 
 def is_frozen():
-    """区分 PyInstaller 独立包与源码或轻量版运行。"""
+    """区分 PyInstaller 完整 Bundle与源码或轻量版运行。"""
     return bool(getattr(sys, "frozen", False))
 
 
@@ -41,7 +41,7 @@ def bundle_root():
 
 
 def executable_root():
-    """程序所在目录，不用来保存独立版的会话数据。"""
+    """程序所在目录，不用来保存会话数据。"""
     if not is_frozen():
         return SOURCE_ROOT
     executable = Path(sys.executable).resolve()
@@ -53,7 +53,7 @@ def executable_root():
 
 
 def bundled_build_info(required=False):
-    """读取独立版或 Local PsychoPy 轻量版随包提供的版本记录。"""
+    """读取完整 Bundle 或 Local PsychoPy 轻量版随包提供的版本记录。"""
     path = bundle_root() / BUILD_INFO_NAME
     if not is_frozen() and not path.is_file():
         return None
@@ -174,11 +174,11 @@ def display_version(entrypoint):
 
 
 def bundle_smoke_test(report_path=None):
-    """在不打开实验窗口的情况下验证独立包、版本记录和数据目录。"""
+    """在不打开实验窗口的情况下验证完整 Bundle、版本记录和数据目录。"""
     result = {"status": "failed"}
     try:
         if not is_frozen():
-            raise RuntimeError("启动自检只适用于 PyInstaller 独立包。")
+            raise RuntimeError("启动自检只适用于 PyInstaller 完整 Bundle。")
         info = bundled_build_info(required=True)
         instructions = load_instructions(bundle_root() / INSTRUCTIONS_RESOURCE)
         verify_instruction_digest(info["module_sha256"], instructions.sha256)

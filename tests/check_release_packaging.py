@@ -167,7 +167,7 @@ def check_frozen_metadata(root):
         except ValueError as exc:
             assert "指导语文件的 SHA-256" in str(exc)
         else:
-            raise AssertionError("独立包接受了与构建记录不符的指导语。")
+            raise AssertionError("完整 Bundle接受了与构建记录不符的指导语。")
         version = runtime.display_version(root / "missing.py")
         assert "1.2.3" in version and info["source_commit"][:12] in version
 
@@ -277,7 +277,7 @@ def check_missing_info(root):
             runtime.bundled_build_info(required=True)
         except RuntimeError:
             return
-    raise AssertionError("独立包缺少构建信息时没有报错。")
+    raise AssertionError("完整 Bundle缺少构建信息时没有报错。")
 
 
 def check_invalid_platform(root):

@@ -131,13 +131,16 @@ class PublisherTests(unittest.TestCase):
                 self.verify()
 
     def test_full_package_requires_an_explicit_matching_kind(self):
-        info = dict(self.info)
-        del info["package_kind"]
-        with (
-            patch.object(publisher, "package_info", return_value=info),
-            self.assertRaisesRegex(RuntimeError, "构建类型"),
-        ):
-            self.verify()
+        missing = dict(self.info)
+        del missing["package_kind"]
+        mismatched = {**self.info, "package_kind": "local_psychopy"}
+        for info in (missing, mismatched):
+            with (
+                self.subTest(info=info),
+                patch.object(publisher, "package_info", return_value=info),
+                self.assertRaisesRegex(RuntimeError, "构建类型"),
+            ):
+                self.verify()
 
     def test_release_target_rejects_draft_and_changed_tag(self):
         for release in (

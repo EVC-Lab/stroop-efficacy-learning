@@ -151,17 +151,27 @@ class EntrypointTests(unittest.TestCase):
             launch.assert_called_once()
 
     def test_frozen_launch_requires_valid_bundle_metadata(self):
+        from PyQt6 import QtWidgets
+        from psychopy.gui import qtgui
+
         from stroop_efficacy import runtime
 
         with (
             patch.object(sys, "argv", ["run.py"]),
             patch.object(runtime, "is_frozen", return_value=True),
             patch.object(runtime, "bundled_build_info") as info,
+            patch.object(qtgui, "ensureQtApp") as qt,
+            patch.object(QtWidgets.QMessageBox, "critical") as notice,
             patch.object(launcher, "launch_experiment") as launch,
         ):
             info.side_effect = RuntimeError("invalid metadata")
-            with self.assertRaisesRegex(RuntimeError, "invalid metadata"):
+            with self.assertRaises(SystemExit) as error:
                 launcher.main()
+            self.assertEqual(error.exception.code, 1)
+            qt.assert_called_once()
+            notice.assert_called_once()
+            self.assertIn("构建清单", notice.call_args.args[2])
+            self.assertIn("重新下载", notice.call_args.args[2])
             launch.assert_not_called()
             info.side_effect = None
             launcher.main()

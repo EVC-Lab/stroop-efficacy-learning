@@ -24,7 +24,7 @@ version=$(cat "$payload/psychopy-version.txt")
 display="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
 appdata="${STROOP_LOCAL_PSYCHOPY_APPDATA_DIR:-$appdata}"
 cache="$appdata/EVC-Lab/stroop-efficacy-learning/local-psychopy.txt"
-hint="需要架构匹配的 64 位 Python、PsychoPy、PyQt6 和 PTB 键盘。请选择可信环境中的 bin/python，或改用完整独立版（Bundle）。"
+hint="需要架构匹配的 64 位 Python、PsychoPy、PyQt6 和 PTB 键盘。请选择可信环境中的 bin/python，或改用完整 Bundle。"
 cd -- "$payload"
 
 # Bash job control gives each asynchronous job a group on both macOS and Linux,
