@@ -1,5 +1,10 @@
 # 色词 Stroop 表现效能学习任务
 
+[![Stroop CI](https://github.com/EVC-Lab/stroop-efficacy-learning/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/EVC-Lab/stroop-efficacy-learning/actions/workflows/ci.yml)
+[![Codecov 覆盖率](https://codecov.io/gh/EVC-Lab/stroop-efficacy-learning/branch/main/graph/badge.svg)](https://app.codecov.io/gh/EVC-Lab/stroop-efficacy-learning)
+[![程序包下载](https://img.shields.io/github/v/release/EVC-Lab/stroop-efficacy-learning?include_prereleases)](https://github.com/EVC-Lab/stroop-efficacy-learning/releases)
+[![PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
+
 这是一个基于 PsychoPy 的中文行为实验，研究人们如何学会判断自己的表现能在多大程度上决定得分。正式任务中，参与者在限时区段内判断字色；区段结束后，程序显示积分和来源（按表现计分或随机计分）。
 
 本项目沿用 [Grahek 等（2023）研究二](https://doi.org/10.1093/cercor/bhac215)的定长区段与反馈设计，将水果图词干扰任务改为中文色词 Stroop。
