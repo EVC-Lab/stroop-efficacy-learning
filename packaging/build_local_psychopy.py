@@ -233,7 +233,7 @@ def check_application(launcher, info, work):
             report = json.loads(result.stdout)
             if (
                 Path(report["executable"]).absolute() != expected.absolute()
-                or not report["python"].startswith("3.11.")
+                or report["python"] != info["python_version"]
                 or report["psychopy"] != info["psychopy_version"]
                 or not all(
                     isinstance(report[key], str) and report[key]
@@ -299,6 +299,20 @@ def check_artifact(artifact, info, work):
         subprocess.run(["hdiutil", "detach", str(mount)], check=True, timeout=60)
 
 
+def runtime_matrix(info):
+    """Windows runs additional CI combinations. Other platforms smoke-test the build pair."""
+    if info["target_platform"] == "win32":
+        return json.loads(
+            (ROOT / "packaging" / "local-psychopy-windows.json").read_text(
+                encoding="utf-8"
+            )
+        )
+    return {
+        "python": [".".join(info["python_version"].split(".")[:2])],
+        "psychopy": [info["psychopy_version"]],
+    }
+
+
 def build(tag, platform_tag, output_root):
     version = release_version(tag)
     if platform_key(sys.platform, platform.machine()) != PLATFORM_TAGS[platform_tag]:
@@ -324,6 +338,9 @@ def build(tag, platform_tag, output_root):
         shutil.copy2(ROOT / "LICENSE", payload / "LICENSE")
         (payload / "build-info.json").write_text(
             json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        (payload / "local-psychopy-matrix.json").write_text(
+            json.dumps(runtime_matrix(info)), encoding="utf-8"
         )
         (payload / "psychopy-version.txt").write_text(
             info["psychopy_version"] + "\n", encoding="ascii"

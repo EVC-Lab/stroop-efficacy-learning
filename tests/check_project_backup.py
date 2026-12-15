@@ -432,7 +432,11 @@ def verify_registry_recovery(root):
         try:
             source.execute("SELECT name FROM participants").fetchall()
         except sqlite3.OperationalError as exc:
-            assert exc.sqlite_errorname == "SQLITE_READONLY_ROLLBACK"
+            if hasattr(exc, "sqlite_errorname"):
+                assert exc.sqlite_errorname == "SQLITE_READONLY_ROLLBACK"
+            else:
+                # Python 3.10 exposes only the SQLite error text.
+                assert "readonly database" in str(exc)
         else:
             raise AssertionError(
                 "The synthetic transaction did not leave a hot journal."

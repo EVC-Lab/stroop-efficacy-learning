@@ -17,7 +17,9 @@ jobs:
   checks:
     name: Python checks and virtual timing
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
+    outputs:
+      local-matrix: ${{ steps.matrix.outputs.combinations }}
     env:
       PYTHONUTF8: "1"
     steps:
@@ -35,6 +37,23 @@ jobs:
 
       - name: Install check dependencies
         run: python -m pip install "psychopy==2026.2.5" "ruff==0.15.11" "coverage==7.18.0"
+
+      - name: Read the Windows runtime matrix packaged with the launcher
+        id: matrix
+        run: |
+          $matrix = Get-Content -Raw packaging/local-psychopy-windows.json | ConvertFrom-Json
+          "combinations=$($matrix | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+
+      - name: Build one Windows launcher for all runtime combinations
+        run: python packaging/build_local_psychopy.py --tag standalone-v0.0.0-ci.1 --platform-tag windows-x64
+
+      - name: Share the same launcher with all runtime checks
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: local-psychopy-ci-launcher
+          path: dist/package/*-windows-x64-local-psychopy.exe
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Check Python formatting
         run: python -m ruff format --check run.py stroop_efficacy ui tests packaging
@@ -121,6 +140,53 @@ jobs:
           name: python-coverage-windows
           path: ${{ runner.temp }}/windows.coverage
           if-no-files-found: error
+
+  local-psychopy:
+    name: Windows x64 • Python ${{ matrix.python }} / PsychoPy ${{ matrix.psychopy }}
+    needs: checks
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.checks.outputs.local-matrix) }}
+    env:
+      PYTHONUTF8: "1"
+      QT_QPA_PLATFORM: offscreen
+      PSYCHOPY_VERSION: ${{ matrix.psychopy }}
+      PYTHON_MINOR: ${{ matrix.python }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up runtime Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: packaging/local-psychopy-windows.json
+
+      - name: Install real runtime dependencies
+        run: python -m pip install "psychopy==$env:PSYCHOPY_VERSION"
+
+      - name: Download the reference Windows EXE
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: local-psychopy-ci-launcher
+          path: dist/package
+
+      - name: Probe this interpreter through the packaged launcher
+        run: python tests/check_local_psychopy_matrix.py dist/package "$env:PYTHON_MINOR" "$env:PSYCHOPY_VERSION"
+
+      - name: Verify operator advisory and collection settings
+        run: python tests/check_collection.py
+
+      - name: Exercise a synthetic session with virtual timing
+        run: python tests/check_timing.py --isi 0.25
+
+      - name: Verify complete backup and recovery
+        run: python tests/check_project_backup.py
 
   posix-checks:
     name: POSIX packaging and data safeguards

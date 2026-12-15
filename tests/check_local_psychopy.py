@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import platform
 import runpy
 import shlex
 import shutil
@@ -67,7 +68,8 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(report["pyqt6"], "6.12.1")
             self.assertEqual(report["psychtoolbox"], "3.0.19.14")
             self.assertEqual(report["psychopy"], VERSION)
-            self.assertTrue(report["python"].startswith("3.11."))
+            self.assertEqual(report["python"], platform.python_version())
+            self.assertIs(report["in_ci_matrix"], False)
             with TemporaryDirectory() as directory:
                 result = Path(directory) / "report.json"
                 with patch.object(
@@ -253,9 +255,6 @@ class LocalDiscoveryTests(unittest.TestCase):
         self.invoke("--check-environment", "python", status=1)
         self.invoke("--check-environment", other, current, status=2)
 
-    @unittest.skipUnless(
-        sys.version_info[:2] == (3, 11), "Packaged Python 3.11 compatibility"
-    )
     def test_real_probe_excludes_plain_and_incomplete_environments(self):
         payload = self.payload
         shutil.copyfile(
@@ -275,6 +274,7 @@ class LocalDiscoveryTests(unittest.TestCase):
         (package / "__init__.py").touch()
         (package / "runtime.py").write_text(
             "import json\nfrom pathlib import Path\n"
+            "def local_psychopy_in_matrix(python, psychopy): return False\n"
             "def bundled_build_info(required):\n"
             "    return json.loads((Path(__file__).parents[1] / 'build-info.json').read_text())\n",
             encoding="utf-8",
@@ -284,7 +284,7 @@ class LocalDiscoveryTests(unittest.TestCase):
             encoding="utf-8",
         )
         (payload / "run.py").write_text(
-            "from PyQt6 import QtCore\nimport psychtoolbox\n"
+            "import psychopy\nfrom PyQt6 import QtCore\nimport psychtoolbox\n"
             "def open_timed_keyboard(): return psychtoolbox.open_keyboard()\n"
             "def launch_experiment(): raise AssertionError('must not launch')\n",
             encoding="utf-8",
@@ -293,7 +293,9 @@ class LocalDiscoveryTests(unittest.TestCase):
 
         def site_packages(root):
             relative = (
-                "Lib/site-packages" if WINDOWS else "lib/python3.11/site-packages"
+                "Lib/site-packages"
+                if WINDOWS
+                else f"lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages"
             )
             return root / relative
 
@@ -315,7 +317,7 @@ class LocalDiscoveryTests(unittest.TestCase):
         install_qt(good_root)
         good_site = site_packages(good_root)
         (good_site / "psychopy.py").write_text(
-            f"__version__ = {VERSION!r}\n", encoding="utf-8"
+            "__version__ = '2099.1.0'\n", encoding="utf-8"
         )
         (good_site / "psychtoolbox.py").write_text(
             "import atexit, os\n"
@@ -332,10 +334,6 @@ class LocalDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.probe(), good)
         psychopy = site_packages(bad_root) / "psychopy.py"
         psychopy.write_text("__version__ = '0.0.0'\n", encoding="utf-8")
-        self.assertIn(
-            "需要 PsychoPy", self.invoke("--check-environment", bad, status=1).stderr
-        )
-        psychopy.write_text(f"__version__ = {VERSION!r}\n", encoding="utf-8")
         self.assertIn("PyQt6", self.invoke("--check-environment", bad, status=1).stderr)
         install_qt(bad_root)
         self.assertIn(
@@ -343,7 +341,8 @@ class LocalDiscoveryTests(unittest.TestCase):
         )
         report = json.loads(self.invoke("--check-environment").stdout)
         self.assertEqual(Path(report["executable"]), good)
-        self.assertEqual(report["psychopy"], VERSION)
+        self.assertEqual(report["psychopy"], "2099.1.0")
+        self.assertIs(report["in_ci_matrix"], False)
         self.assertFalse(self.cache.exists())
 
     def stop_fixture_child(self):

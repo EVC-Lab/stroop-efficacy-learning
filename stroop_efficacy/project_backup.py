@@ -109,8 +109,11 @@ def _project_entries(project, batches):
 
 
 def _digest(path):
+    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _copy_file(source, target):

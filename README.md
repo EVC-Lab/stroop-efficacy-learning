@@ -10,7 +10,7 @@
 ## 选择运行版本
 
 - **完整独立版（Standalone Bundle）**：自带运行环境。离线采集机没有经过验证的本机环境时，优先下载这一版。
-- **Local PsychoPy 轻量版**：文件名含 `-local-psychopy`（Windows EXE、macOS DMG、Linux AppImage），复用本机已经安装的兼容 Python 3.11 / PsychoPy 2026.2.5 环境。没有合格候选时可手选解释器；不要求安装 Studio，也不会自动联网装依赖。
+- **Local PsychoPy 轻量版**：文件名含 `-local-psychopy`（Windows EXE、macOS DMG、Linux AppImage），复用本机安装的 PsychoPy 环境。只要架构、依赖和 PTB 键盘后端等检查通过，就能启动；[自动测试范围](docs/standalone-release.md#local-psychopy-轻量版)以外的版本组合会在登记页提醒，不因版本号拦截。没有合格候选时可手选解释器；不要求安装 Studio，也不会自动联网装依赖。
 
 详见[独立版与轻量版发布说明](docs/standalone-release.md)。历史 Releases 的 `-studio` 附件不改名。
 

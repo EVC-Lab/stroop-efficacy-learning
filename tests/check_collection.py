@@ -655,7 +655,15 @@ def verify_local_environment(root):
         return 0
 
     def drive(dialog):
-        button(dialog, "本机环境…").click()
+        warning = dialog.findChild(QtWidgets.QLabel, "local_environment_warning")
+        if covered:
+            assert warning is None
+        else:
+            assert warning is not None and not warning.isHidden()
+            assert "兼容性未确认" in warning.text() and "可继续使用" in warning.text()
+            assert "Python" in warning.text() and "PsychoPy" in warning.text()
+            assert button(dialog, "设备检查").isEnabled()
+            button(dialog, "本机环境…").click()
         return 0
 
     with (
@@ -668,12 +676,16 @@ def verify_local_environment(root):
         ),
         patch.object(sys, "executable", "C:/Synthetic <Environment>/python.exe"),
     ):
-        operator.run_operator_panel(
-            root,
-            start_session=run.start_session,
-            check_devices=run.check_devices,
-            version="v7",
-        )
+        for covered in (False, True):
+            with patch.object(
+                operator, "local_psychopy_in_matrix", return_value=covered
+            ):
+                operator.run_operator_panel(
+                    root,
+                    start_session=run.start_session,
+                    check_devices=run.check_devices,
+                    version="v7",
+                )
     [(format_, heading, details)] = shown
     assert format_ is QtCore.Qt.TextFormat.PlainText
     assert "PsychoPy" in heading

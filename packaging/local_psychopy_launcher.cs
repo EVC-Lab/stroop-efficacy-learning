@@ -71,7 +71,7 @@ internal static class LocalPsychoPyLauncher
             string cache = Path.Combine(local, "EVC-Lab", "stroop-efficacy-learning", "local-psychopy.txt");
             string python = null;
             string report = null;
-            string hint = "需要 64 位 Python 3.11、PsychoPy " + version + "、PyQt6 和 PTB 键盘。"
+            string hint = "需要架构匹配的 64 位 Python、PsychoPy、PyQt6 和 PTB 键盘。"
                 + "\n请选择可信环境中的 python.exe，或改用完整独立版（Standalone Bundle）。";
             string problem = null;
             if (!choose)
