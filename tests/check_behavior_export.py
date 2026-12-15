@@ -199,7 +199,9 @@ def verify_error_snapshot():
         yoke=YokeWindow(),
         total_score=30,
         build_info={
-            "bundle_version": "1.2.3",
+            "schema_version": 2,
+            "package_kind": "bundle",
+            "release_version": "1.2.3",
             "module_sha256": {"stroop_efficacy/experiment.py": "test-digest"},
         },
         code_commit="commit",
@@ -244,6 +246,8 @@ def verify_error_snapshot():
         "probes.csv",
     )
     verify_metadata_dictionary(meta)
+    assert meta["package_kind"] == meta["build_info"]["package_kind"] == "bundle"
+    assert meta["build_info"]["release_version"] == "1.2.3"
     assert meta["build_info"]["module_sha256"] == [
         {"path": "stroop_efficacy/experiment.py", "sha256": "test-digest"}
     ]
@@ -269,7 +273,7 @@ def verify_error_snapshot():
     assert meta["main_stimulus_presented_counts"]["red"]["green"] == 4
     assert meta["main_stimulus_responded_counts"]["red"]["green"] == 3
     assert (
-        meta["app_version"] == "stroop-efficacy-standalone-1.2.3"
+        meta["app_version"] == "stroop-efficacy-bundle-1.2.3"
         and "runtime_environment" not in meta
     )
     for key in (
@@ -378,7 +382,7 @@ def verify_export(tmpdir):
             exp.outdir != rerun.outdir
             and first_meta["session_id"] != rerun_meta["session_id"]
         )
-        assert first_meta["export_version"] == 7 and first_meta["rt_unit"] == "s"
+        assert first_meta["export_version"] == 8 and first_meta["rt_unit"] == "s"
 
         trials_file = Path(exp.outdir) / "trials.csv"
         trials_data = trials_file.read_bytes()
@@ -738,16 +742,18 @@ def verify_snapshot_retries(directory):
     backup_file = directory / session_data.RECOVERY_FILE
     original = manifest.read_bytes()
     for invalid in (
-        {**current, "export_version": 6},
+        {**current, "export_version": session_data.EXPORT_VERSION - 1},
         [],
         None,
-        {**current, "export_version": 7.0},
+        {**current, "export_version": 8.0},
     ):
         manifest.write_text(json.dumps(invalid), encoding="utf-8")
         assert session_data.read_session_snapshot(directory) == (previous, True)
     with ZipFile(backup_file) as backup:
         files = {name: backup.read(name) for name in backup.namelist()}
-    files["meta.json"] = json.dumps({**previous, "export_version": 6}).encode()
+    files["meta.json"] = json.dumps(
+        {**previous, "export_version": session_data.EXPORT_VERSION - 1}
+    ).encode()
     with ZipFile(backup_file, "w") as backup:
         for name, contents in files.items():
             backup.writestr(name, contents)

@@ -6,7 +6,7 @@ This dictionary documents the current build. For data from an earlier release, s
 
 导出版本 7。三张 CSV 使用带 BOM 的 UTF-8 编码。空单元格表示无记录或不适用，`0` 是有意义的值。所有时间列以秒为单位。绝对时间戳使用 PsychoPy 日志时钟，同一会话内可相减。
 
-Export version 7. The three CSVs use UTF-8 with a BOM. Blank cells indicate missing or inapplicable values. Zero is a recorded value. All times are in seconds. Absolute timestamps use the PsychoPy logging clock and can be differenced within a session.
+Export version 8. The three CSVs use UTF-8 with a BOM. Blank cells indicate missing or inapplicable values. Zero is a recorded value. All times are in seconds. Absolute timestamps use the PsychoPy logging clock and can be differenced within a session.
 
 ## 通用字段 / Shared columns
 
@@ -16,9 +16,9 @@ Export version 7. The three CSVs use UTF-8 with a BOM. Blank cells indicate miss
 | `sequence_group` | 序列组 `A`（正向）或 `B`（反向） | Sequence group `A` or `B` |
 | `session_id` | 唯一会话编号，每次重跑重新生成。对应元数据的 `session_id` | Unique ID for each attempt. Matches `session_id` in `meta.json` |
 | `phase` | 阶段。`prac1` 为按键，`prac2` 为字色，`prac3` 为连续作答，`calibration` 为正式任务确认前的短练习，`main` 为正式任务 | Phase. `prac1` = key mapping, `prac2` = ink color, `prac3` = continuous-response practice, `calibration` = short practice before main-task confirmation, `main` = main task |
-| `interval_index` | 阶段内区段号，从 1 开始。独立练习试次留空 | 1-based interval number within a phase. Blank for standalone practice trials |
+| `interval_index` | 阶段内区段号，从 1 开始。独立练习试次留空 | 1-based interval number within a phase. Blank for independent practice trials |
 | `block_index` | 正式任务组块号，从 1 开始。练习留空 | 1-based block number in the main task. Blank in practice |
-| `response_window_s` | 计划作答窗，单位秒。独立练习记录单题时限 | Scheduled response window in seconds, or the trial time limit in standalone practice. Present in trials and intervals |
+| `response_window_s` | 计划作答窗，单位秒。独立练习记录单题时限 | Scheduled response window in seconds, or the trial time limit in independent practice. Present in trials and intervals |
 | `cumulative_points` | 截至本行时的正式任务累计积分。练习积分不累加 | Running total of main-task points at the time of the record. Present in intervals and probes |
 
 按 `session_id + phase + interval_index` 将试次和探测关联到区段。参与者的跨场次关联须同时使用批次 ID 和 `participant_code`。可参阅[行为数据导出与分析](behavior-analysis.md)。
@@ -29,13 +29,13 @@ Join trials and probes to intervals on `session_id + phase + interval_index`. Us
 
 每次实际呈现的题一行，包含 `prac1` 和 `prac2` 的独立练习。会话异常结束时，已呈现但缺少对应区段记录的 `main`、`prac3` 和 `calibration` 试次保存在 `meta.json` 的 `orphan_trials`。
 
-One row per presented trial, including standalone `prac1` and `prac2` practice. If the session ends with an error, presented trials in `main`, `prac3`, or `calibration` without a saved interval are stored under `orphan_trials` in `meta.json`.
+One row per presented trial, including independent `prac1` and `prac2` practice. If the session ends with an error, presented trials in `main`, `prac3`, or `calibration` without a saved interval are stored under `orphan_trials` in `meta.json`.
 
 | Column | 中文含义 | Definition |
 | --- | --- | --- |
 | `trial_index` | 会话内试次号，从 1 开始 | 1-based trial number within the session |
-| `trial_index_in_interval` | 区段内试次号，从 1 开始。独立练习留空 | 1-based trial number within the interval. Blank in standalone practice |
-| `trial_onset_in_interval_s` | 目标翻屏相对区段开始的时刻，单位秒。独立练习留空 | Target onset relative to interval onset, in seconds. Blank in standalone practice |
+| `trial_index_in_interval` | 区段内试次号，从 1 开始。独立练习留空 | 1-based trial number within the interval. Blank in independent practice |
+| `trial_onset_in_interval_s` | 目标翻屏相对区段开始的时刻，单位秒。独立练习留空 | Target onset relative to interval onset, in seconds. Blank in independent practice |
 | `trial_onset_s` | 目标翻屏的时刻 | Timestamp of the target flip |
 | `response_deadline_s` | 本题原定作答截止时刻 | Scheduled response deadline timestamp |
 | `key_press_time_s` | 有效按键时刻，未答留空 | Timestamp of the valid keypress. Blank without a response |
@@ -99,13 +99,13 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 
 `meta.json` 使用无 BOM 的 UTF-8，固定键名用英文 `snake_case`。未标为 optional 的路径在适用的父对象存在时写入。已有 JSON 字段缺值统一为 `null`；不适用的可选字段按表省略。CSV 仍用空单元格，已记录的 `0` 不变。路径中的 `*` 表示由配置确定的颜色 ID 或三张 CSV 的文件主名，`[]` 表示数组元素。不自动迁移旧版快照。
 
-`meta.json` is UTF-8 without a BOM. The version-7 reader accepts only v7 snapshots. Existing JSON fields use `null` for missing values; inapplicable optional fields are omitted as documented. CSVs continue to use blank cells, and zero remains a recorded value. `*` denotes a configured color ID or one of the three CSV filename stems, and `[]` denotes an array element.
+`meta.json` is UTF-8 without a BOM. The version-8 reader accepts only v8 snapshots. Existing JSON fields use `null` for missing values; inapplicable optional fields are omitted as documented. CSVs continue to use blank cells, and zero remains a recorded value. `*` denotes a configured color ID or one of the three CSV filename stems, and `[]` denotes an array element.
 
 ### 会话与计分 / Session and scoring
 
 | JSON key path | Type | 中文含义 / English definition |
 | --- | --- | --- |
-| `export_version` | integer | 导出格式版本，当前为 `7`。 / Export schema version; currently `7`. |
+| `export_version` | integer | 导出格式版本，当前为 `8`。 / Export schema version; currently `8`. |
 | `session_id` | string | 每次运行唯一，重跑会更新。 / Unique attempt ID, regenerated on reruns. |
 | `participant_code` | string | 批内参与者或测试编号，不含姓名。 / Batch-local participant or synthetic code. |
 | `run_mode` | enum | `formal` 参与者采集、`rehearsal` 内部演练、`quick` 快跑。 / Participant collection, rehearsal, or quick run. |
@@ -157,7 +157,7 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 | JSON key path | Type | 中文含义 / English definition |
 | --- | --- | --- |
 | `app_version` | string | 实际运行的源码版或发行包版本标签。 / Application version label. |
-| `package_kind` | enum | `source` 源码、`standalone` 完整包、`local_psychopy` Local PsychoPy 轻量包。 / Source, standalone bundle, or Local PsychoPy package. |
+| `package_kind` | enum | `source` 源码、`bundle` 完整包、`local_psychopy` Local PsychoPy 轻量包。 / Source, full Bundle, or Local PsychoPy package. |
 | `code_commit` | string | 源码提交或状态标识，例如 `unknown` 或带 `-dirty`。 / Source revision or provenance status. |
 | `entrypoint_sha256` | string | 入口脚本 SHA-256。 / Entrypoint SHA-256. |
 | `module_sha256[].path` | string | 仓库相对路径，也包括指导语文件。 / Repository-relative path, including instructions. |
@@ -170,16 +170,16 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 | `runtime_environment.psychopy` | string, optional | 轻量版实际 PsychoPy 版本。 / Actual PsychoPy version. |
 | `runtime_environment.psychtoolbox` | string, optional | 轻量版实际 Psychtoolbox 版本。 / Actual Psychtoolbox version. |
 | `build_info` | object or `null` | 发行包构建清单；源码运行时为 `null`。 / Package build manifest, `null` for source runs. |
-| `build_info.schema_version` | integer | 构建清单版本；源码运行时整个 `build_info` 为 `null`。 / Build manifest schema version; the entire object is `null` for source runs. |
-| `build_info.bundle_version` | string | 发布包版本。 / Bundled release version. |
+| `build_info.schema_version` | integer | 构建清单版本，当前为 `2`。 / Build manifest schema version, currently `2`. |
+| `build_info.release_version` | string | 发布包版本。 / Release version. |
 | `build_info.source_commit` | string | 构建所用提交。 / Build source commit. |
 | `build_info.entrypoint_sha256` | string | 构建清单中的入口摘要。 / Entrypoint digest declared by the build. |
 | `build_info.module_sha256[].path` | string | 构建清单中的相对路径。 / Build manifest file path. |
 | `build_info.module_sha256[].sha256` | string | 构建清单中的文件 SHA-256。 / Build manifest file digest. |
 | `build_info.python_version` | string | 构建 Python 版本。 / Build Python version. |
 | `build_info.psychopy_version` | string | 构建时 PsychoPy 版本。 / Build PsychoPy version. |
-| `build_info.pyinstaller_version` | string, optional | 完整包构建使用的 PyInstaller 版本。 / PyInstaller version for the standalone bundle. |
-| `build_info.package_kind` | enum, optional | 轻量包记为 `local_psychopy`；顶层 `package_kind` 区分所有形态。 / Set to `local_psychopy` for the lightweight package. Use the top-level key for all variants. |
+| `build_info.pyinstaller_version` | string, optional | 完整包构建使用的 PyInstaller 版本。 / PyInstaller version for the full Bundle. |
+| `build_info.package_kind` | enum | 两种发行包分别为 `bundle` 和 `local_psychopy`，与顶层 `package_kind` 一致。 / `bundle` or `local_psychopy`, matching the top-level key for packaged runs. |
 | `build_info.target_platform` | string | 构建目标操作系统标识。 / Build target platform identifier. |
 | `build_info.target_machine` | string | 构建目标架构标识。 / Build target machine architecture. |
 | `build_info.built_at` | string | 带 UTC 偏移的 ISO 8601 构建时间。 / ISO 8601 build time with UTC offset. |

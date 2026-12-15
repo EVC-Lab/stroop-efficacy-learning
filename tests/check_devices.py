@@ -126,8 +126,8 @@ class EntrypointTests(unittest.TestCase):
         from stroop_efficacy import runtime
 
         with (
-            patch.object(sys, "argv", ["run.py", "--standalone-smoke-test"]),
-            patch.object(runtime, "standalone_smoke_test") as smoke,
+            patch.object(sys, "argv", ["run.py", "--bundle-smoke-test"]),
+            patch.object(runtime, "bundle_smoke_test") as smoke,
         ):
             runpy.run_path(
                 str(Path(__file__).resolve().parents[1] / "run.py"), run_name="__main__"
@@ -139,8 +139,8 @@ class EntrypointTests(unittest.TestCase):
 
         with (
             patch.object(launcher, "launch_experiment") as launch,
-            patch.object(runtime, "standalone_smoke_test") as smoke,
-            patch.object(sys, "argv", ["run.py", "--standalone-smoke-test"]),
+            patch.object(runtime, "bundle_smoke_test") as smoke,
+            patch.object(sys, "argv", ["run.py", "--bundle-smoke-test"]),
         ):
             launcher.main()
             smoke.assert_called_once()
@@ -148,6 +148,24 @@ class EntrypointTests(unittest.TestCase):
         with patch.object(launcher, "launch_experiment") as launch:
             with patch.object(sys, "argv", ["run.py"]):
                 launcher.main()
+            launch.assert_called_once()
+
+    def test_frozen_launch_requires_valid_bundle_metadata(self):
+        from stroop_efficacy import runtime
+
+        with (
+            patch.object(sys, "argv", ["run.py"]),
+            patch.object(runtime, "is_frozen", return_value=True),
+            patch.object(runtime, "bundled_build_info") as info,
+            patch.object(launcher, "launch_experiment") as launch,
+        ):
+            info.side_effect = RuntimeError("invalid metadata")
+            with self.assertRaisesRegex(RuntimeError, "invalid metadata"):
+                launcher.main()
+            launch.assert_not_called()
+            info.side_effect = None
+            launcher.main()
+            info.assert_called_with(required=True)
             launch.assert_called_once()
 
     def test_invalid_mode_returns_startup_error(self):

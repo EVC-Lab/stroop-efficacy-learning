@@ -9,15 +9,20 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
-from build_standalone import (
+from release_common import (
     APP_NAME,
     PLATFORM_TAGS,
-    package_name,
+    bundle_package_name,
     release_version,
     sha256,
     local_psychopy_package_name,
 )
-from launch_local_psychopy import platform_key
+from stroop_efficacy.package_metadata import (
+    BUILD_INFO_SCHEMA_VERSION,
+    BUNDLE_KIND,
+    LOCAL_PSYCHOPY_KIND,
+    platform_key,
+)
 
 
 MANIFEST_NAME = "release-manifest.json"
@@ -34,7 +39,9 @@ def package_info(package):
 
 
 def verified_files(directory, version, commit):
-    bundles = {directory / package_name(version, tag): tag for tag in PLATFORM_TAGS}
+    bundles = {
+        directory / bundle_package_name(version, tag): tag for tag in PLATFORM_TAGS
+    }
     local_psychopy = {
         directory / local_psychopy_package_name(version, tag): tag
         for tag in PLATFORM_TAGS
@@ -57,9 +64,9 @@ def verified_files(directory, version, commit):
             package.name,
         ]:
             raise RuntimeError(f"{package.name} 与其 SHA-256 文件不一致。")
-        expected_kind = "standalone"
+        expected_kind = BUNDLE_KIND
         if package in local_psychopy:
-            expected_kind = "local_psychopy"
+            expected_kind = LOCAL_PSYCHOPY_KIND
             proof = json.loads(proofs[package].read_text(encoding="utf-8"))
             if proof["sha256"] != digest:
                 raise RuntimeError(f"{package.name} 与构建自检的 SHA-256 不一致。")
@@ -71,9 +78,14 @@ def verified_files(directory, version, commit):
         )
         if target != PLATFORM_TAGS[tag]:
             raise RuntimeError(f"{package.name} 的目标平台与附件名不一致。")
-        if info.get("source_commit") != commit or info.get("bundle_version") != version:
+        if (
+            info.get("source_commit") != commit
+            or info.get("release_version") != version
+        ):
             raise RuntimeError(f"{package.name} 的源码提交或版本与本次发布不一致。")
-        if info.get("package_kind", "standalone") != expected_kind:
+        if info.get("schema_version") != BUILD_INFO_SCHEMA_VERSION:
+            raise RuntimeError(f"{package.name} 的构建清单版本不一致。")
+        if info.get("package_kind") != expected_kind:
             raise RuntimeError(f"{package.name} 的构建类型与附件名不一致。")
         files[package] = digest
         files[checksum] = sha256(checksum)
@@ -141,7 +153,7 @@ def publish(directory, repository, release_id, tag, commit):
     files = verified_files(directory, version, commit)
     release = f"repos/{repository}/releases/{release_id}"
 
-    with TemporaryDirectory(prefix="standalone-manifest-") as temporary:
+    with TemporaryDirectory(prefix="release-manifest-") as temporary:
         manifest = Path(temporary) / MANIFEST_NAME
         manifest.write_text(
             json.dumps(

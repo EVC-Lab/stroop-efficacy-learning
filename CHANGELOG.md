@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 完整发行包统一称为 Bundle；构建清单和行为元数据用 `package_kind=bundle`，两种发行包都用 `release_version` 记录发布版本。构建清单升至 schema 2、行为导出升至 v8，旧归档不迁移或续采。本次不改下载文件名、行为 CSV 或实验协议。
+
 - 新发布改用项目标签 `vX.Y.Z`（预发布如 `vX.Y.Z-rc.N`），完整 Bundle 和 Local PsychoPy 共用标签、通过附件名区分。既有标签和下载链接不变。
 
 ## [0.1.0-beta.5](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/standalone-v0.1.0-beta.5) — 2026-12-15

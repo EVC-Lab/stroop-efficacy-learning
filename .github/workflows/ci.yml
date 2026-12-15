@@ -76,7 +76,7 @@ jobs:
       - name: Verify release packaging metadata and paths
         run: python -m coverage run --append tests/check_release_packaging.py
 
-      - name: Verify standalone build and smoke checks
+      - name: Verify full Bundle build and smoke checks
         run: python -m coverage run --append tests/check_package_build.py
 
       - name: Verify release publisher safeguards

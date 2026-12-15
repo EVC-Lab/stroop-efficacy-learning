@@ -6,7 +6,7 @@ Pull request、`main` 推送和手动 CI 会构建并测试四个平台各自的
 
 1. 在 `main` 合并已通过常规测试的代码，并完成该版本要求的预测试和设备验收。独立版不替代 Issue #7 的协议锁定。
 2. 确定版本号后，以目标提交创建并发布 GitHub Release，标签使用项目版本，如 `v1.0.0`、`v1.0.0-beta.1` 或 `v1.0.0-rc.1`。完整 Bundle 与 Local PsychoPy 共用同一标签，包型通过附件文件名区分。历史发布沿用原有标签及下载链接，不复用、不移动。
-3. `Package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，安装 `packaging/requirements-standalone.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。各平台 CI 从实际轻量产物读取构建信息，并验证已知位置、指定解释器和缺少环境的情况。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
+3. `Package build and release` 工作流在四个平台固定使用发布事件记录的同一 Git 提交，安装 `packaging/requirements-release-build.txt` 中锁定的依赖，分别构建压缩包，解压后再次运行启动自检。PR 和 `main` CI 使用相同矩阵。各平台 CI 从实际轻量产物读取构建信息，并验证已知位置、指定解释器和缺少环境的情况。Linux CI 在 Xvfb 中收集图形模块并验证程序启动。
 4. 八个程序包通过后，发布任务核对标签、包内源码提交和 SHA-256，再按发布事件的 Release ID 上传缺失附件。轻量版的构建任务从实际产物读取版本并与文件摘要一并交给发布任务核对。十六个附件都通过远端摘要核对后，最后上传 `release-manifest.json`，标记整套附件齐备。
 5. 从同一个 Release 下载 `release-manifest.json`、目标平台的程序包及其 `.sha256` 文件。分别计算程序包和 `.sha256` 文件本身的 SHA-256，按文件名逐项与发布清单的 `sha256` 条目比对。若附件或清单条目缺失，或任一摘要不一致，暂停使用并联系发布者核对。在实际采集设备完成下述人工验收后才投入使用。
 
@@ -74,10 +74,10 @@ Linux AppImage 随包提供 libfuse 3.15.0 的 LGPL 2.1 原文、版权声明、
 ## 源码适配
 
 - `stroop_efficacy/runtime.py` 区分源码／Local PsychoPy 与 PyInstaller 运行，读取包内 `build-info.json`，并解析持久数据目录。
-- `run.py --standalone-smoke-test` 读取嵌入的构建信息，计算当前可执行文件的 SHA-256 并测试数据目录能否写入。构建脚本把解压后实际运行的文件摘要与归档前的程序比较，同时核对源码版本记录和符号链接。
-- `packaging/build_standalone.py` 强制要求 `--tag` 或 `--version`，拒绝生成无版本包；同时要求工作树来自干净、可识别的 Git 提交。使用 `--output-root` 时，可指定仓库之外或已被 Git 忽略的输出目录。
-- 构建记录包含发布版本、源码提交、入口与模块 SHA-256、Python／PsychoPy／PyInstaller 版本、目标平台和构建时间。包外也附一份供核对。
-- `packaging/standalone-README.txt` 是包内的 `START-HERE.txt`，说明启动、数据位置和验收限制。
+- `run.py --bundle-smoke-test` 读取嵌入的构建信息，计算当前可执行文件的 SHA-256 并测试数据目录能否写入。构建脚本把解压后实际运行的文件摘要与归档前的程序比较，同时核对源码版本记录和符号链接。
+- `packaging/build_bundle.py` 强制要求 `--tag` 或 `--version`，拒绝生成无版本包；同时要求工作树来自干净、可识别的 Git 提交。使用 `--output-root` 时，可指定仓库之外或已被 Git 忽略的输出目录。
+- 两种包共用 `packaging/release_common.py` 解析项目标签、命名附件并生成构建记录。`build-info.json` 的 `schema_version` 为 2，`package_kind` 是 `bundle` 或 `local_psychopy`，`release_version` 是发布版本；其余包含源码提交、入口与模块 SHA-256、Python／PsychoPy 版本、目标平台和构建时间。只有完整 Bundle 写入 PyInstaller 版本。
+- `packaging/bundle-README.txt` 是包内的 `START-HERE.txt`，说明启动、数据位置和验收限制。
 
 ## 数据位置与升级
 

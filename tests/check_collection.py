@@ -684,7 +684,7 @@ def verify_local_environment(root):
                     root,
                     start_session=run.start_session,
                     check_devices=run.check_devices,
-                    version="v7",
+                    version="test-version",
                 )
     [(format_, heading, details)] = shown
     assert format_ is QtCore.Qt.TextFormat.PlainText

@@ -1,4 +1,4 @@
-"""Verify standalone build metadata, smoke checks, and package assembly."""
+"""Verify full Bundle build metadata, smoke checks, and package assembly."""
 
 import contextlib
 import hashlib
@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "packaging"))
 
-import build_standalone as builder  # noqa: E402
+import build_bundle as builder  # noqa: E402
+import release_common  # noqa: E402
 from stroop_efficacy import session_data  # noqa: E402
 
 
@@ -36,25 +37,35 @@ class PackageBuildTests(unittest.TestCase):
             patch.object(builder.subprocess, "check_output", return_value="") as status,
             patch.object(builder.platform, "machine", return_value="AMD64"),
             patch.object(
-                builder.importlib.metadata,
+                release_common.importlib.metadata,
                 "version",
                 side_effect=lambda name: name + "-version",
             ),
         ):
-            info = builder.build_info(self.root, "1.2.3")
+            info = release_common.build_info(self.root, "1.2.3", package_kind="bundle")
             code.assert_called_with(self.root / "run.py", git_timeout=10)
             self.assertEqual(status.call_args.kwargs["cwd"], self.root)
             self.assertEqual(info["source_commit"], "abc123")
             self.assertEqual(info["module_sha256"], version[2])
             self.assertEqual(info["psychopy_version"], "psychopy-version")
             self.assertEqual(info["pyinstaller_version"], "pyinstaller-version")
-            self.assertNotIn("package_kind", info)
+            self.assertEqual(info["package_kind"], "bundle")
+            self.assertEqual(info["schema_version"], 2)
+            self.assertEqual(info["release_version"], "1.2.3")
+            lightweight = release_common.build_info(
+                self.root, "1.2.3", package_kind="local_psychopy"
+            )
+            self.assertEqual(lightweight["package_kind"], "local_psychopy")
+            self.assertEqual(lightweight["release_version"], "1.2.3")
+            self.assertNotIn("pyinstaller_version", lightweight)
+            with self.assertRaisesRegex(ValueError, "Unknown package kind"):
+                release_common.build_info(self.root, "1.2.3", package_kind="invalid")
             self.assertEqual(info["target_machine"], "AMD64")
             status.return_value = "?? untracked.py"
             with self.assertRaisesRegex(
                 RuntimeError, r"工作区状态：\n\?\? untracked\.py"
             ):
-                builder.build_info(self.root, "1.2.3")
+                release_common.build_info(self.root, "1.2.3", package_kind="bundle")
             status.return_value = ""
             for commit in ("unknown", "abc123-dirty"):
                 code.return_value = (commit, *version[1:])
@@ -62,11 +73,12 @@ class PackageBuildTests(unittest.TestCase):
                     "无法读取 Git 提交" if commit == "unknown" else "源码文件已修改"
                 )
                 with self.assertRaisesRegex(RuntimeError, expected_error):
-                    builder.build_info(self.root, "1.2.3")
+                    release_common.build_info(self.root, "1.2.3", package_kind="bundle")
 
     def test_smoke_test_validates_report_and_process_failure(self):
         info = {
-            "bundle_version": "1.2.3",
+            "release_version": "1.2.3",
+            "package_kind": "bundle",
             "source_commit": "commit",
             "entrypoint_sha256": "entry",
             "module_sha256": {"module": "digest"},
@@ -75,7 +87,7 @@ class PackageBuildTests(unittest.TestCase):
         executable = self.root / "program"
 
         def run(command, **kwargs):
-            self.assertEqual(command, [str(executable), "--standalone-smoke-test"])
+            self.assertEqual(command, [str(executable), "--bundle-smoke-test"])
             report = Path(kwargs["env"]["STROOP_EFFICACY_SMOKE_REPORT"])
             report.write_text(json.dumps(expected), encoding="utf-8")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -101,7 +113,8 @@ class PackageBuildTests(unittest.TestCase):
 
         for field in (
             "status",
-            "bundle_version",
+            "release_version",
+            "package_kind",
             "source_commit",
             "entrypoint_sha256",
             "module_sha256",
@@ -133,11 +146,11 @@ class PackageBuildTests(unittest.TestCase):
             self.skipTest("The CI coverage job exercises the Windows package format")
         source = self.root / "source"
         (source / "packaging").mkdir(parents=True)
-        (source / "packaging" / "standalone-README.txt").write_text(
+        (source / "packaging" / "bundle-README.txt").write_text(
             "version {{VERSION}}", encoding="utf-8"
         )
         (source / "LICENSE").write_text("license", encoding="utf-8")
-        info = {"bundle_version": "1.2.3", "source_commit": "commit"}
+        info = {"release_version": "1.2.3", "source_commit": "commit"}
         checks = []
 
         def pyinstaller(_root, _work, dist, info_path):
@@ -233,7 +246,7 @@ class PackageBuildTests(unittest.TestCase):
             self.skipTest("The CI coverage job exercises the Windows package format")
         source = self.root / "source"
         (source / "packaging").mkdir(parents=True)
-        (source / "packaging" / "standalone-README.txt").write_text(
+        (source / "packaging" / "bundle-README.txt").write_text(
             "version {{VERSION}}", encoding="utf-8"
         )
         (source / "LICENSE").write_text("license", encoding="utf-8")
@@ -262,22 +275,12 @@ class PackageBuildTests(unittest.TestCase):
 
     def test_cli_validates_version_and_platform(self):
         for arguments in (
-            ["--tag", "v1.2.3", "--validate-tag"],
-            ["--version", "1.2.3", "--validate-tag"],
-        ):
-            with (
-                patch.object(sys, "argv", ["build_standalone.py", *arguments]),
-                contextlib.redirect_stdout(StringIO()) as output,
-            ):
-                builder.main()
-            self.assertEqual(output.getvalue().strip(), "1.2.3")
-        for arguments in (
             [],
             ["--tag", "v1.2.3", "--version", "1.2.4"],
             ["--version", "1.2.3"],
         ):
             with (
-                patch.object(sys, "argv", ["build_standalone.py", *arguments]),
+                patch.object(sys, "argv", ["build_bundle.py", *arguments]),
                 contextlib.redirect_stderr(StringIO()),
             ):
                 with self.assertRaises(SystemExit) as error:
@@ -288,7 +291,7 @@ class PackageBuildTests(unittest.TestCase):
                 sys,
                 "argv",
                 [
-                    "build_standalone.py",
+                    "build_bundle.py",
                     "--version",
                     "1.2.3",
                     "--platform-tag",
@@ -331,14 +334,22 @@ class PackageBuildTests(unittest.TestCase):
             patch.object(
                 sys,
                 "argv",
-                ["build_standalone.py", "--tag", "v1.2.3", "--validate-tag"],
+                ["release_common.py", "v1.2.3"],
             ),
             contextlib.redirect_stdout(StringIO()) as output,
         ):
             runpy.run_path(
-                str(ROOT / "packaging" / "build_standalone.py"), run_name="__main__"
+                str(ROOT / "packaging" / "release_common.py"), run_name="__main__"
             )
         self.assertEqual(output.getvalue().strip(), "1.2.3")
+        with (
+            patch.object(sys, "argv", ["release_common.py", "unversioned"]),
+            contextlib.redirect_stderr(StringIO()) as output,
+            self.assertRaises(SystemExit) as error,
+        ):
+            release_common.main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("发布标签", output.getvalue())
 
 
 if __name__ == "__main__":

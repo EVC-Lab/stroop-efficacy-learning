@@ -202,11 +202,16 @@ def launch_experiment():
 def main():
     import sys
 
-    if "--standalone-smoke-test" in sys.argv:
-        from stroop_efficacy.runtime import standalone_smoke_test
+    if "--bundle-smoke-test" in sys.argv:
+        from stroop_efficacy.runtime import bundle_smoke_test
 
-        standalone_smoke_test()
+        bundle_smoke_test()
         return
+
+    from stroop_efficacy.runtime import bundled_build_info, is_frozen
+
+    if is_frozen():
+        bundled_build_info(required=True)
     launch_experiment()
 
 

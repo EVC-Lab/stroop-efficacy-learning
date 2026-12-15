@@ -272,6 +272,10 @@ class LocalDiscoveryTests(unittest.TestCase):
         package = payload / "stroop_efficacy"
         package.mkdir()
         (package / "__init__.py").touch()
+        shutil.copyfile(
+            ROOT / "stroop_efficacy" / "package_metadata.py",
+            package / "package_metadata.py",
+        )
         (package / "runtime.py").write_text(
             "import json\nfrom pathlib import Path\n"
             "def local_psychopy_in_matrix(python, psychopy): return False\n"
@@ -474,8 +478,8 @@ class LocalDiscoveryTests(unittest.TestCase):
         self.assert_probe_child_stopped()
         self.assertFalse(list(self.scratch.iterdir()))
 
-    @unittest.skipUnless(WINDOWS, "Windows Standalone layout")
-    def test_standalone_evidence_precedes_initialized_studio(self):
+    @unittest.skipUnless(WINDOWS, "Official PsychoPy Standalone layout")
+    def test_official_psychopy_install_precedes_initialized_studio(self):
         studio_python = self.venv(self.versions / VERSION)
         folder = self.profile / "Programs/PsychoPy"
         python = folder / "python.exe"

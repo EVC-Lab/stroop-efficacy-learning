@@ -27,14 +27,16 @@ class PublisherTests(unittest.TestCase):
         )
         self.platforms.start()
         self.addCleanup(self.platforms.stop)
-        self.bundle = self.directory / publisher.package_name(
+        self.bundle = self.directory / publisher.bundle_package_name(
             self.version, self.platform
         )
         self.local_psychopy = self.directory / publisher.local_psychopy_package_name(
             self.version, self.platform
         )
         self.info = {
-            "bundle_version": self.version,
+            "release_version": self.version,
+            "schema_version": 2,
+            "package_kind": "bundle",
             "source_commit": self.commit,
             "target_platform": "win32",
             "target_machine": "AMD64",
@@ -70,12 +72,17 @@ class PublisherTests(unittest.TestCase):
         }
         for tag, suffix in expected.items():
             with self.subTest(tag=tag):
+                bundle_suffix = ".tar.gz" if tag == "linux-x64" else ".zip"
+                self.assertEqual(
+                    publisher.bundle_package_name(self.version, tag),
+                    f"{publisher.APP_NAME}-{self.version}-{tag}{bundle_suffix}",
+                )
                 self.assertEqual(
                     publisher.local_psychopy_package_name(self.version, tag),
                     f"{publisher.APP_NAME}-{self.version}-{tag}-local-psychopy{suffix}",
                 )
         obsolete = self.local_psychopy.with_name(
-            self.local_psychopy.name.replace("-local-psychopy", "-studio")
+            self.local_psychopy.name.replace("-local-psychopy", "-unexpected")
         )
         self.local_psychopy.rename(obsolete)
         with self.assertRaisesRegex(RuntimeError, "附件目录"):
@@ -100,7 +107,8 @@ class PublisherTests(unittest.TestCase):
 
         for field, value, message in (
             ("target_platform", "linux", "目标平台"),
-            ("package_kind", "standalone", "构建类型"),
+            ("package_kind", "bundle", "构建类型"),
+            ("schema_version", -1, "构建清单版本"),
         ):
             with self.subTest(field=field):
                 proof = {
@@ -121,6 +129,15 @@ class PublisherTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "目标平台"),
             ):
                 self.verify()
+
+    def test_full_package_requires_an_explicit_matching_kind(self):
+        info = dict(self.info)
+        del info["package_kind"]
+        with (
+            patch.object(publisher, "package_info", return_value=info),
+            self.assertRaisesRegex(RuntimeError, "构建类型"),
+        ):
+            self.verify()
 
     def test_release_target_rejects_draft_and_changed_tag(self):
         for release in (
