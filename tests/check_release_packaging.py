@@ -30,6 +30,7 @@ def check_release_versions():
         "v1.2",
         "v1.2.3+local",
         "main",
+        "vendor-notes",
         "v1.2.3/extra",
     ):
         try:
