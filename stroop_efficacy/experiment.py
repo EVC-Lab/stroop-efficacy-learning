@@ -33,7 +33,13 @@ from .session_data import (
     write_snapshot,
 )
 from .session_export import prepare_snapshot
-from .timing import TimedInput, open_timed_keyboard, resolve_frame_timing
+from .startup_log import startup_call
+from .timing import (
+    TimedInput,
+    open_timed_keyboard,
+    resolve_frame_timing,
+    start_timed_keyboard,
+)
 from .window_input import disable_window_ime
 
 
@@ -67,7 +73,9 @@ class SessionInterrupted(Exception):
 
 
 def open_task_window(settings):
-    window = visual.Window(
+    window = startup_call(
+        "window.create",
+        visual.Window,
         size=(1280, 800),
         fullscr=settings["FULLSCR"],
         color=settings["BG_COLOR"],
@@ -76,7 +84,7 @@ def open_task_window(settings):
         checkTiming=False,
         waitBlanking=True,
     )
-    disable_window_ime(window)
+    startup_call("window.disable_ime", disable_window_ime, window)
     return window
 
 
@@ -176,11 +184,11 @@ class StroopEfficacyExp:
         with ExitStack() as cleanup:
             if keyboard is None:
                 keyboard = open_timed_keyboard()
-                cleanup.callback(keyboard.stop)
+                cleanup.callback(startup_call, "ptb.stop", keyboard.stop)
             self.timed_input = TimedInput(keyboard)
             self.win = open_task_window(self.settings)
-            cleanup.callback(self.win.close)
-            self._initialize_window()
+            cleanup.callback(startup_call, "window.close", self.win.close)
+            startup_call("task.initialize", self._initialize_window)
 
             self.response_keys = [*self.settings["KEYS"].values(), "escape"]
             self.yoke = YokeWindow(self.settings["YOKE_WINDOW"])
@@ -191,10 +199,12 @@ class StroopEfficacyExp:
             cleanup.pop_all()
 
     def _initialize_window(self):
-        self.win.setMouseVisible(False)
+        startup_call("window.hide_mouse", self.win.setMouseVisible, False)
         f = self.settings["FONT"]
         # PsychoPy 的内置测量提示使用默认字体，这里用任务字体绘制中文提示。
-        splash = visual.TextStim(
+        splash = startup_call(
+            "splash.create",
+            visual.TextStim,
             self.win,
             "正在测量屏幕刷新率，请稍候。",
             font=f,
@@ -204,14 +214,15 @@ class StroopEfficacyExp:
             autoLog=False,
         )
         try:
-            measured_hz = self.win.getActualFrameRate(infoMsg="")
+            measured_hz = startup_call(
+                "refresh.measure", self.win.getActualFrameRate, infoMsg=""
+            )
         finally:
             splash.autoDraw = False
         self.refresh_hz, self.frame_period = resolve_frame_timing(
             measured_hz, self.win.monitorFramePeriod
         )
-        self.timed_input.keyboard.start()
-        self.timed_input.keyboard.clearEvents()
+        start_timed_keyboard(self.timed_input.keyboard)
 
         self.fix = visual.TextStim(self.win, "+", font=f, color=(1, 1, 1), height=0.09)
         self.word = visual.TextStim(

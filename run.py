@@ -22,6 +22,7 @@ from stroop_efficacy.formal_progress import (
 )
 from stroop_efficacy.registration import require_registered_code
 from stroop_efficacy.rehearsal import rehearsal_direction, require_rehearsal_owner
+from stroop_efficacy.startup_log import startup_call
 from stroop_efficacy.timing import open_timed_keyboard
 from ui.collection import CollectionSettings
 from ui.operator import run_operator_panel
@@ -45,8 +46,10 @@ def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
     verified_completion = False
     try:
         with ExitStack() as cleanup:
-            cleanup.callback(keyboard.stop)
-            exp = StroopEfficacyExp(
+            cleanup.callback(startup_call, "ptb.stop", keyboard.stop)
+            exp = startup_call(
+                "task.prepare",
+                StroopEfficacyExp,
                 info,
                 keyboard=keyboard,
                 entrypoint=ENTRYPOINT,
@@ -54,7 +57,7 @@ def run_registered(info, mode, archive_root, keyboard, *, formal_run=None):
                 archive_root=archive_root,
                 formal_run=formal_run,
             )
-            cleanup.callback(exp.win.close)
+            cleanup.callback(startup_call, "window.close", exp.win.close)
             exp.run()
     except SessionInterrupted:
         pass

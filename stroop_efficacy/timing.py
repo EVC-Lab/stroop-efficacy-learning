@@ -6,15 +6,23 @@ from psychopy import core
 from psychopy import logging as psylog
 from psychopy.hardware.keyboard import Keyboard
 
+from .startup_log import startup_call, startup_stage
+
 
 def open_timed_keyboard():
     # 实验窗口就绪后再启动队列。区段内持续监听。
-    keyboard = Keyboard(backend="ptb", waitForStart=True)
-    if keyboard.getBackend() != "ptb":
-        raise RuntimeError(
-            "请在兼容的 PsychoPy 环境中运行，并确认 Psychtoolbox 键盘后端可用。"
-        )
-    return keyboard
+    with startup_stage("ptb.open"):
+        keyboard = Keyboard(backend="ptb", waitForStart=True)
+        if keyboard.getBackend() != "ptb":
+            raise RuntimeError(
+                "请在兼容的 PsychoPy 环境中运行，并确认 Psychtoolbox 键盘后端可用。"
+            )
+        return keyboard
+
+
+def start_timed_keyboard(keyboard):
+    startup_call("ptb.start", keyboard.start)
+    startup_call("ptb.clear", keyboard.clearEvents)
 
 
 def resolve_frame_timing(measured_hz, monitor_period):

@@ -429,6 +429,7 @@ def verify_operator(settings, project, first, second, code):
 
     with (
         patch.object(operator.OperatorDialog, "exec", drive),
+        patch.object(operator, "app_data_root", return_value=temp_root / "app"),
         patch.object(operator, "gettempdir", return_value=str(temp_root)),
         patch.object(
             operator, "request_registration", return_value=(code, False)

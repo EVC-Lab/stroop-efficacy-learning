@@ -26,7 +26,7 @@ from check_timing import (
     VirtualClock,
     VirtualStim,
 )  # noqa: E402
-from stroop_efficacy import archive, session_data  # noqa: E402
+from stroop_efficacy import archive, device_check, session_data, timing  # noqa: E402
 from stroop_efficacy import experiment as task  # noqa: E402
 from stroop_efficacy import registration as registry  # noqa: E402
 from stroop_efficacy.design import CFG, run_settings  # noqa: E402
@@ -1453,6 +1453,9 @@ def check_panel_layout(panel):
     app.setActiveWindow(panel)
     devices.setFocus()
     QtTest.QTest.keyClick(devices, QtCore.Qt.Key.Key_Tab)
+    logs = button(panel, "打开启动日志")
+    assert logs.hasFocus()
+    QtTest.QTest.keyClick(logs, QtCore.Qt.Key.Key_Tab)
     rehearsal_toggle = panel.findChild(QtWidgets.QToolButton, "rehearsal_toggle")
     assert rehearsal_toggle.hasFocus() and not rehearsal_toggle.isChecked()
     QtTest.QTest.keyClick(rehearsal_toggle, QtCore.Qt.Key.Key_Tab)
@@ -1550,6 +1553,7 @@ class PsychoPyDialogTests(unittest.TestCase):
         watchdog.start(timeout_ms)
         with (
             patch.object(operator_ui, "open_folder", self.open_folder),
+            patch.object(operator_ui, "app_data_root", return_value=self.root / "app"),
             patch.object(
                 operator_ui, "gettempdir", return_value=str(self.root / "temp")
             ),
@@ -2032,6 +2036,85 @@ class PsychoPyDialogTests(unittest.TestCase):
             open_modal(panel, "查找场次", "查找场次", filter_sessions)
 
         self.run_panel(interact)
+
+    def test_startup_logs(self):
+        folder = self.root / "app" / "diagnostics"
+        self.check_devices.side_effect = launcher.check_devices
+        keyboard = Mock()
+        keyboard.getBackend.return_value = "ptb"
+        window = Mock(monitorFramePeriod=1 / 60)
+        window.getActualFrameRate.return_value = 60
+        visual = Mock()
+        visual.Window.return_value = window
+
+        def interact(panel):
+            logs = button(panel, "打开启动日志")
+            with patch.object(Path, "mkdir", side_effect=PermissionError):
+                logs.click()
+                self.open_folder.assert_not_called()
+                assert any(
+                    "无法打开启动日志目录" in label.text()
+                    for label in panel.findChildren(QtWidgets.QLabel)
+                )
+            logs.click()
+            self.open_folder.assert_called_once_with(folder, panel)
+            assert folder.is_dir()
+            button(panel, "设备检查").click()
+            panel.findChild(QtWidgets.QToolButton, "development_toggle").click()
+            button(panel, "启动快跑").click()
+
+        def stop_after_initialization(exp):
+            exp.session_status = "interrupted"
+
+        with (
+            patch.object(operator_ui, "confirm_action", return_value=True),
+            patch.object(timing, "Keyboard", return_value=keyboard),
+            patch.object(task, "disable_window_ime"),
+            patch.object(task, "visual", visual),
+            patch.object(device_check, "visual", visual),
+            patch.object(
+                device_check.TimedInput,
+                "poll_keys",
+                side_effect=[[], [SimpleNamespace(name="escape")]],
+            ),
+            patch.object(task.StroopEfficacyExp, "run", stop_after_initialization),
+        ):
+            self.run_panel(interact, start_session=launcher.start_session)
+        assert window.flip.call_count == 2
+        window.getActualFrameRate.assert_called_once_with(infoMsg="")
+        assert [call.kwargs["fullscr"] for call in visual.Window.call_args_list] == [
+            True,
+            False,
+        ]
+        logs = [path.read_text("ascii") for path in folder.glob("*.log")]
+        assert len(logs) == 2
+        (device,) = (log for log in logs if "mode=device_check" in log)
+        (quick,) = (log for log in logs if "mode=quick" in log)
+        for log in logs:
+            assert (
+                str(self.root) not in log and self.launches[0][0]["被试编号"] not in log
+            )
+            assert log.index("operator.minimize begin") < log.index("ptb.open end")
+            assert log.index("ptb.open end") < log.index("window.create begin")
+            assert log.index("window.create end") < log.index("ptb.start begin")
+            assert log.index("window.close end") < log.index("ptb.stop end")
+            assert log.endswith("operator.restore end\n")
+        assert "refresh.measure" not in device
+        assert (
+            device.count("device.first_draw begin")
+            == device.count("device.first_flip end")
+            == 1
+        )
+        assert device.index("device.first_draw end") < device.index(
+            "device.first_flip begin"
+        )
+        assert device.count("device.first_poll end") == 1
+        assert device.index("device.first_flip end") < device.index(
+            "device.first_poll begin"
+        )
+        assert quick.index("splash.create end") < quick.index("refresh.measure begin")
+        assert quick.index("refresh.measure end") < quick.index("ptb.start begin")
+        assert quick.index("ptb.clear end") < quick.index("task.prepare end")
 
     def test_quick(self):
         first = issue_code(self.root, "QA-UI-First")

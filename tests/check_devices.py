@@ -1,5 +1,6 @@
 """Verify the device-check interaction without a physical display or keyboard."""
 
+import subprocess
 import sys
 import runpy
 import unittest
@@ -10,7 +11,75 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run as launcher  # noqa: E402
-from stroop_efficacy import device_check, timing, window_input  # noqa: E402
+from stroop_efficacy import device_check, startup_log, timing, window_input  # noqa: E402
+
+
+class StartupLogTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_abrupt_exit_keeps_last_begin_without_python_cleanup(self):
+        script = """
+import os, sys
+from pathlib import Path
+from stroop_efficacy.startup_log import startup_call, startup_log
+
+with startup_log(Path(sys.argv[1]), "quick", None, "2026.2.5"):
+    startup_call("window.create", os._exit, 17)
+"""
+        child = subprocess.run(
+            [sys.executable, "-c", script, str(self.root)],
+            cwd=Path(__file__).resolve().parents[1],
+            timeout=15,
+        )
+        self.assertEqual(child.returncode, 17)
+        (path,) = self.root.glob("*.log")
+        self.assertTrue(path.read_text("ascii").endswith("window.create begin\n"))
+
+    def test_private_error_does_not_leak_or_change_exception(self):
+        build = {"package_kind": "local_psychopy", "release_version": "0.1.0-beta.6"}
+        error = RuntimeError("PRIVATE: S001 /name/project")
+        with self.assertRaises(RuntimeError) as raised:
+            with startup_log.startup_log(self.root, "formal", build, "2026.2.5"):
+                startup_log.startup_call("ptb.open", Mock(side_effect=error))
+        self.assertIs(raised.exception, error)
+        (path,) = self.root.glob("*.log")
+        log = path.read_text("ascii")
+        self.assertIn("package_kind=local_psychopy release_version=0.1.0-beta.6", log)
+        self.assertIn("psychopy=2026.2.5", log)
+        self.assertTrue(log.endswith("ptb.open error\n"))
+        self.assertNotIn("PRIVATE", log)
+
+    def test_retention_only_removes_generated_files(self):
+        other = self.root / "startup-operator-notes.log"
+        other.touch()
+        malformed = {"package_kind": "PRIVATE", "release_version": "/PRIVATE"}
+        with patch.object(startup_log, "_KEEP", 2):
+            for _ in range(4):
+                with startup_log.startup_log(
+                    self.root, "PRIVATE", malformed, "PRIVATE"
+                ):
+                    pass
+        self.assertTrue(other.exists())
+        self.assertEqual(len(list(self.root.iterdir())), 3)
+        for path in self.root.iterdir():
+            self.assertNotIn("PRIVATE", path.read_text("ascii"))
+
+    def test_unwritable_directory_and_mid_run_failure_are_nonfatal(self):
+        blocked = self.root / "not-a-directory"
+        blocked.touch()
+        with startup_log.startup_log(blocked, "quick", None, "2026.2.5"):
+            self.assertEqual(startup_log.startup_call("ptb.open", int, "7"), 7)
+        stream = Mock()
+        stream.flush.side_effect = [None, OSError("disk full")]
+        stream.close.side_effect = OSError("disk full")
+        with patch.object(Path, "open", return_value=stream):
+            with startup_log.startup_log(self.root, "quick", None, "2026.2.5"):
+                self.assertEqual(startup_log.startup_call("ptb.open", int, "7"), 7)
+        self.assertEqual(stream.write.call_count, 2)
+        stream.close.assert_called_once()
 
 
 class DeviceCheckTests(unittest.TestCase):
@@ -75,6 +144,25 @@ class DeviceCheckTests(unittest.TestCase):
 
 
 class InputDeviceTests(unittest.TestCase):
+    def test_owned_keyboard_is_stopped_after_window_failure(self):
+        keyboard = Mock()
+        keyboard.getBackend.return_value = "ptb"
+        with (
+            patch.object(timing, "Keyboard", return_value=keyboard),
+            patch.object(
+                device_check.visual,
+                "Window",
+                side_effect=RuntimeError("window failure"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "window failure"),
+        ):
+            launcher.StroopEfficacyExp(
+                {"被试编号": "QA-DEVICE", "漂移方向": "自动"},
+                entrypoint=launcher.ENTRYPOINT,
+                mode="quick",
+            )
+        keyboard.stop.assert_called_once()
+
     def test_keyboard_requires_ptb_backend(self):
         keyboard = Mock()
         with patch.object(timing, "Keyboard", return_value=keyboard) as constructor:

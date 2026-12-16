@@ -113,12 +113,13 @@ class OperatorResilienceTests(unittest.TestCase):
                 dialog.accept()
 
         QtCore.QTimer.singleShot(0, drive)
-        operator.run_operator_panel(
-            self.root,
-            start_session=start_session or Mock(),
-            check_devices=check_devices or Mock(),
-            version="synthetic",
-        )
+        with patch.object(operator, "app_data_root", return_value=self.root / "app"):
+            operator.run_operator_panel(
+                self.root,
+                start_session=start_session or Mock(),
+                check_devices=check_devices or Mock(),
+                version="synthetic",
+            )
         if errors:
             raise errors[0]
 

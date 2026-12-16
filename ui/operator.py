@@ -7,6 +7,7 @@ from pathlib import Path
 from platform import python_version
 from tempfile import gettempdir
 
+import psychopy
 from PyQt6 import QtCore, QtGui, QtWidgets
 from psychopy.gui.qtgui import ensureQtApp
 
@@ -35,6 +36,7 @@ from stroop_efficacy.runtime import (
     bundled_build_info,
     local_psychopy_in_matrix,
 )
+from stroop_efficacy.startup_log import startup_log, startup_stage
 
 from .collection import request_collection
 from .common import confirm_action, open_folder, plain_label
@@ -208,7 +210,6 @@ def formal_preview(
 
 
 def show_local_environment(parent):
-    import psychopy
     import psychtoolbox
 
     details = QtWidgets.QMessageBox(parent)
@@ -234,7 +235,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     if collection is not None:
         project, batch, startup_notice = collection.restore()
         root = project.root if project else None
-    rehearsal_root = app_data_root() if collection is not None else root
+    app_root = app_data_root()
+    log_folder = app_root / "diagnostics"
+    rehearsal_root = app_root if collection is not None else root
     formal_root = batch.root if batch else root
     quick_archive_root = Path(gettempdir()) / f"stroop-efficacy-{new_session_id()}"
     quick_root = quick_archive_root / "quick"
@@ -324,10 +327,11 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     devices = QtWidgets.QPushButton("设备检查")
     buttons.addWidget(history)
     buttons.addWidget(devices)
-    info = bundled_build_info()
-    if info and info.get("package_kind") == "local_psychopy":
-        import psychopy
-
+    logs = QtWidgets.QPushButton("打开启动日志")
+    logs.setAutoDefault(False)
+    buttons.addWidget(logs)
+    build = bundled_build_info()
+    if build and build.get("package_kind") == "local_psychopy":
         if not local_psychopy_in_matrix(python_version(), psychopy.__version__):
             warning = plain_label(
                 f"Python {python_version()} · PsychoPy {psychopy.__version__} "
@@ -406,16 +410,27 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     last_path = None
     selected_code = displayed_code = displayed_plan = next_retest = None
 
-    def run_in_task_window(action, *args, **kwargs):
-        dialog.setEnabled(False)
-        dialog.showMinimized()
+    def show_logs():
         try:
-            return action(*args, **kwargs)
-        finally:
-            dialog.setEnabled(True)
-            dialog.showNormal()
-            dialog.raise_()
-            dialog.activateWindow()
+            log_folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            notice.setText("无法打开启动日志目录，请检查当前账户的本地存储权限。")
+            return
+        open_folder(log_folder, dialog)
+
+    def run_in_task_window(mode, action, *args, **kwargs):
+        with startup_log(log_folder, mode, build, psychopy.__version__):
+            with startup_stage("operator.minimize"):
+                dialog.setEnabled(False)
+                dialog.showMinimized()
+            try:
+                return action(*args, **kwargs)
+            finally:
+                with startup_stage("operator.restore"):
+                    dialog.setEnabled(True)
+                    dialog.showNormal()
+                    dialog.raise_()
+                    dialog.activateWindow()
 
     def start_current(info, mode, **kwargs):
         if collection is not None:
@@ -429,11 +444,11 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                     return None
                 kwargs["archive_root"] = root
                 kwargs["batch"] = batch
-        return run_in_task_window(start_session, info, mode, **kwargs)
+        return run_in_task_window(mode, start_session, info, mode, **kwargs)
 
     def show_device_check():
         try:
-            notice.setText(run_in_task_window(check_devices))
+            notice.setText(run_in_task_window("device_check", check_devices))
         except (Exception, KeyboardInterrupt) as exc:
             notice.setText(f"设备检查未能完成。请检查显示和 PTB 键盘后重试。{exc}")
 
@@ -682,7 +697,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             "确认启动",
         ):
             result = run_in_task_window(
-                start_session, info, "quick", archive_root=quick_archive_root
+                "quick", start_session, info, "quick", archive_root=quick_archive_root
             )
             show_result(result, code, "quick")
 
@@ -693,6 +708,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     direction_field.currentIndexChanged.connect(update_preview)
     history.clicked.connect(show_history)
     devices.clicked.connect(show_device_check)
+    logs.clicked.connect(show_logs)
     folder.clicked.connect(lambda: open_folder(last_path, dialog))
     start.clicked.connect(lambda: launch_formal())
     practice.clicked.connect(lambda: launch_formal(choose_stage=True))
