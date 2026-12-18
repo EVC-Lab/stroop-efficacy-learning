@@ -77,6 +77,9 @@ class WrappingText(QtWidgets.QTextEdit):
         return ceil(document.size().height())
 
 
+OPERATOR_WIDTH = 490
+
+
 class OperatorDialog(QtWidgets.QDialog):
     def __init__(self):
         super().__init__()
@@ -89,7 +92,7 @@ class OperatorDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(scroll)
-        self.setMinimumWidth(520)
+        self.resize(min(OPERATOR_WIDTH, self.work_area().width()), self.height())
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -110,7 +113,8 @@ class OperatorDialog(QtWidgets.QDialog):
         limit = area.size() - borders
         self.setMaximumSize(limit)
         self.setMinimumSize(
-            min(520, limit.width()), min(self.content_height(), limit.height())
+            min(OPERATOR_WIDTH, limit.width()),
+            min(self.content_height(), limit.height()),
         )
         if height is not None:
             self.resize(self.width(), height)
@@ -263,12 +267,14 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     direction_field.addItem("手动指定 B", "反向")
     path = WrappingText(str(root) if root is not None else "尚未选择项目")
     path.setObjectName("archive_path")
+    version_field = WrappingText(version)
+    version_field.setObjectName("operator_version")
     for row, (caption, field) in enumerate(
         (
             ("参与者编码", code_field),
             ("序列分配", direction_field),
             ("保存位置" if collection is not None else "本批保存目录", path),
-            ("任务版本", plain_label(version)),
+            ("任务版本", version_field),
         )
     ):
         label = QtWidgets.QLabel(caption)
@@ -292,6 +298,10 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         backup = QtWidgets.QPushButton("备份项目到…")
         backup.setAutoDefault(False)
         config_actions.addWidget(backup)
+        for top, below in ((open_archive, new_code), (backup, view_profile)):
+            width = max(top.sizeHint().width(), below.sizeHint().width())
+            top.setMinimumWidth(width)
+            below.setMinimumWidth(width)
         layout.addLayout(config_actions)
     layout.addLayout(form)
 
@@ -312,11 +322,16 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     formal_buttons = QtWidgets.QHBoxLayout()
     practice = QtWidgets.QPushButton("练习")
     start = QtWidgets.QPushButton("开始任务")
-    formal_buttons.addWidget(practice)
-    formal_buttons.addWidget(start)
+    for action in (practice, start):
+        action.setMinimumWidth(96)
+        formal_buttons.addWidget(action)
+    primary_font = start.font()
+    primary_font.setBold(True)
+    start.setFont(primary_font)
     retest = QtWidgets.QPushButton("安排复测")
     retest.setAutoDefault(False)
     formal_buttons.addWidget(retest)
+    formal_buttons.addStretch(1)
     formal_layout.addLayout(formal_buttons)
     layout.addLayout(formal_layout)
 
@@ -342,6 +357,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         buttons.addWidget(local_environment)
     buttons.addStretch()
     layout.addLayout(buttons)
+    notice = plain_label(startup_notice)
+    notice.setObjectName("operator_notice")
+    layout.addWidget(notice)
 
     def add_disclosure(title, name, contents, *, on_open=None):
         toggle = QtWidgets.QToolButton()
@@ -389,11 +407,12 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     dev_start.setAutoDefault(False)
     dev_layout.addRow("测试编号", plain_label("自动生成"))
     dev_layout.addRow("临时保存位置", dev_path)
-    dev_layout.addRow(dev_start)
+    dev_actions = QtWidgets.QHBoxLayout()
+    dev_actions.addWidget(dev_start)
+    dev_actions.addStretch(1)
+    dev_layout.addRow(dev_actions)
     add_disclosure("开发与验证", "development", development)
 
-    notice = plain_label(startup_notice)
-    layout.addWidget(notice)
     latest = QtWidgets.QGroupBox("最近一场")
     latest_layout = QtWidgets.QVBoxLayout(latest)
     result_text = WrappingText()
@@ -707,4 +726,5 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     else:
         new_code.setFocus()
     update_preview()
+    dialog.fit_content(height=dialog.content_height())
     dialog.exec()

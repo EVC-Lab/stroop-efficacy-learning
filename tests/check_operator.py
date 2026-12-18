@@ -1433,6 +1433,10 @@ def check_panel_layout(panel):
     assert toggle.y() > devices.y()
     assert not quick_start.isVisible()
     app.processEvents()
+    practice, start = button(panel, "练习"), button(panel, "开始任务")
+    assert start.font().bold()
+    assert practice.geometry().right() < start.geometry().left()
+    assert start.geometry().right() < start.parentWidget().width() - 20
     panel.resize(panel.width(), panel.height() + 40)
     upper_controls = (
         field,
@@ -1469,7 +1473,7 @@ def check_panel_layout(panel):
 def check_small_work_area(panel):
     app = QtWidgets.QApplication.instance()
     area = panel.work_area()
-    area.setHeight(350)
+    area.setSize(QtCore.QSize(390, 350))
     folder = button(panel, "打开场次目录")
     scroller = panel.findChild(QtWidgets.QScrollArea)
     with patch.object(panel, "work_area", return_value=area):
