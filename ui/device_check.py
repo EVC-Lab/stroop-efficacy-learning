@@ -47,9 +47,12 @@ class DeviceCheckDialog(QtWidgets.QDialog):
         self.cancel_button.clicked.connect(self.reject)
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self.status)
-        layout.addWidget(self.cancel_button)
-        self.setMinimumWidth(min(360, self.screen().availableGeometry().width() - 32))
+        layout.addWidget(
+            self.cancel_button, alignment=QtCore.Qt.AlignmentFlag.AlignRight
+        )
+        self.setMinimumWidth(min(240, self.screen().availableGeometry().width() - 32))
         self.set_status(self.status.text())
+        self.resize(self.minimumWidth(), self.sizeHint().height())
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(50)
         self.timer.timeout.connect(self.poll)

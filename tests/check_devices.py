@@ -302,7 +302,8 @@ class DeviceCheckProcessTests(unittest.TestCase):
             dialog.poll()
             self.app.processEvents()
             self.assertIn("首帧", dialog.status.text())
-            self.assertGreaterEqual(dialog.width(), 360)
+            self.assertLessEqual(dialog.width(), 240)
+            self.assertLess(dialog.cancel_button.width(), dialog.status.width())
             self.assertGreaterEqual(
                 dialog.status.height(),
                 dialog.status.heightForWidth(dialog.status.width()),
@@ -312,6 +313,10 @@ class DeviceCheckProcessTests(unittest.TestCase):
             dialog.poll()
             self.app.processEvents()
             self.assertIn("可以重试", dialog.status.text())
+            self.assertGreater(
+                dialog.status.heightForWidth(dialog.status.width()),
+                dialog.status.fontMetrics().lineSpacing(),
+            )
             self.assertGreaterEqual(
                 dialog.status.height(),
                 dialog.status.heightForWidth(dialog.status.width()),
