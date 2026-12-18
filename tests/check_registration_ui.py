@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -68,6 +69,30 @@ class RegistrationDialogTests(unittest.TestCase):
         dialog.findChild(QtWidgets.QLineEdit, "registration_birthday").setText(
             identity.birthday
         )
+
+    def test_birthday_error_explains_what_to_correct(self):
+        def interact(dialog):
+            self.fill_identity(dialog, Identity("Synthetic", "其他", "2000-02-29"))
+            field = dialog.findChild(QtWidgets.QLineEdit, "registration_birthday")
+            status = dialog.findChild(QtWidgets.QLabel, "registration_status")
+            check = self.button(dialog, "核对登记")
+            create = self.button(dialog, "登记并发号")
+            for birthday, message in (
+                ("2000/02/29", "请按 YYYY-MM-DD 格式填写出生日期。"),
+                ("2001-02-29", "该出生日期不存在，请核对年份、月份和日期。"),
+                ("2088-11-23", "出生日期不能晚于今天，请核对所填日期。"),
+            ):
+                with self.subTest(birthday=birthday):
+                    field.setText(birthday)
+                    check.click()
+                    self.assertEqual(status.text(), message)
+                    self.assertFalse(create.isVisible())
+            field.setText(date.today().isoformat())
+            check.click()
+            self.assertTrue(create.isVisible())
+            self.assertTrue(create.isEnabled())
+
+        self.run_dialog(interact)
 
     def test_cross_batch_correction_returns_to_review_before_issuing_number(self):
         project = Project.create(self.root / "project")

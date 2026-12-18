@@ -77,14 +77,14 @@ class Identity:
             raise ValueError("请输入姓名（最多 64 字）。")
         if self.sex not in SEX_OPTIONS:
             raise ValueError("请选择性别。")
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", self.birthday):
+            raise ValueError("请按 YYYY-MM-DD 格式填写出生日期。")
         try:
-            if (
-                not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", self.birthday)
-                or date.fromisoformat(self.birthday) > date.today()
-            ):
-                raise ValueError
+            birthday = date.fromisoformat(self.birthday)
         except ValueError:
-            raise ValueError("请输入有效的出生日期，格式为 YYYY-MM-DD。") from None
+            raise ValueError("该出生日期不存在，请核对年份、月份和日期。") from None
+        if birthday > date.today():
+            raise ValueError("出生日期不能晚于今天，请核对所填日期。")
         object.__setattr__(self, "name", name)
 
     @property
