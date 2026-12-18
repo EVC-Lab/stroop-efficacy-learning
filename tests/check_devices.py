@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PyQt6 import QtCore, QtWidgets  # noqa: E402
+from PyQt6 import QtCore, QtGui, QtWidgets  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run as launcher  # noqa: E402
@@ -353,6 +353,55 @@ class DeviceCheckProcessTests(unittest.TestCase):
 
             device_check.device_check_worker(fail, stage, outcome)
             self.assertEqual(outcome.value, device_check.Outcome.FAILED)
+
+    def test_cleanup_deadline_and_unexpected_worker_exit(self):
+        panel = QtWidgets.QWidget()
+        process = Mock()
+        process.is_alive.return_value = True
+        stage = SimpleNamespace(value=device_check.Stage.CLEANUP)
+        outcome = SimpleNamespace(value=device_check.Outcome.PENDING)
+        with patch.object(device_ui, "monotonic", side_effect=[10, 11, 17]):
+            dialog = device_ui.DeviceCheckDialog(panel, stage, outcome, process)
+            dialog.poll()
+            self.assertEqual(dialog.deadline, 11 + device_ui.CLEANUP_SECONDS)
+            dialog.poll()
+        process.kill.assert_called_once()
+        dialog.timer.stop()
+
+        process.is_alive.return_value = False
+        process.exitcode = 1
+        stage.value = device_check.Stage.FIRST_FRAME
+        dialog = device_ui.DeviceCheckDialog(panel, stage, outcome, process)
+        dialog.poll()
+        self.assertIn("设备检查未能完成", dialog.result_text)
+        self.assertIn("呈现首帧", dialog.result_text)
+        self.assertFalse(dialog.timer.isActive())
+
+    def test_close_requests_cancel_and_last_cleanup_kills_active_process(self):
+        panel = QtWidgets.QWidget()
+        stage = SimpleNamespace(value=device_check.Stage.READY)
+        outcome = SimpleNamespace(value=device_check.Outcome.PENDING)
+        process = Mock()
+        process.is_alive.return_value = False
+        dialog = device_ui.DeviceCheckDialog(panel, stage, outcome, process)
+        event = QtGui.QCloseEvent()
+        dialog.closeEvent(event)
+        dialog.reject()
+        dialog.poll()
+        self.assertFalse(event.isAccepted())
+        self.assertIn("已取消", dialog.result_text)
+        process.kill.assert_not_called()
+
+        with (
+            patch.object(device_ui, "get_context") as context,
+            patch.object(device_ui, "DeviceCheckDialog") as display,
+        ):
+            process = context.return_value.Process.return_value
+            process.is_alive.return_value = True
+            context.return_value.RawValue.side_effect = [stage, outcome]
+            display.return_value.result_text = ""
+            self.assertEqual(device_ui.run_device_check(panel, completed_check), "")
+            process.kill.assert_called_once()
 
     def test_unavailable_spawn(self):
         panel = QtWidgets.QWidget()
