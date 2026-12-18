@@ -38,6 +38,7 @@ from stroop_efficacy.runtime import (
 
 from .collection import request_collection
 from .common import confirm_action, open_folder, plain_label
+from .device_check import run_device_check
 from .project_backup import request_project_backup
 from .registration import request_registration
 from .rehearsal import RehearsalControls
@@ -432,10 +433,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         return run_in_task_window(start_session, info, mode, **kwargs)
 
     def show_device_check():
-        try:
-            notice.setText(run_in_task_window(check_devices))
-        except (Exception, KeyboardInterrupt) as exc:
-            notice.setText(f"设备检查未能完成。请检查显示和 PTB 键盘后重试。{exc}")
+        notice.setText(run_device_check(dialog, check_devices))
+        dialog.raise_()
+        dialog.activateWindow()
 
     def show_result(result, code, mode, *, plan=None, stage=None):
         nonlocal last_path

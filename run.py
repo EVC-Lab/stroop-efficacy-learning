@@ -1,6 +1,7 @@
 """使用 PsychoPy 启动色词 Stroop 行为任务。"""
 
 import traceback
+from multiprocessing import freeze_support
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -228,4 +229,5 @@ def main():
 
 
 if __name__ == "__main__":
+    freeze_support()
     main()

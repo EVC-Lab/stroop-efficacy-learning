@@ -193,9 +193,10 @@ class OperatorResilienceTests(unittest.TestCase):
                 )
             )
 
-        self.run_panel(
-            interact, check_devices=Mock(side_effect=RuntimeError("test device error"))
-        )
+        with patch.object(
+            operator, "run_device_check", return_value="设备检查未能完成。"
+        ):
+            self.run_panel(interact)
 
     def test_registry_read_failure_blocks_launch(self):
         start = Mock()

@@ -1,6 +1,7 @@
 """在不创建场次的情况下检查全屏中文和响应键。"""
 
 from contextlib import ExitStack
+from enum import IntEnum
 
 from psychopy import core, visual
 
@@ -9,24 +10,51 @@ from .experiment import open_task_window
 from .timing import TimedInput, open_timed_keyboard
 
 
-def check_devices():
+class Stage(IntEnum):
+    STARTING = 0
+    KEYBOARD = 1
+    WINDOW = 2
+    FIRST_FRAME = 3
+    READY = 4
+    CLEANUP = 5
+
+
+class Outcome(IntEnum):
+    PENDING = 0
+    PASSED = 1
+    CANCELLED = 2
+    INPUT_TIMEOUT = 3
+    FAILED = 4
+    OPENGL = 5
+
+
+def _ignore_stage(stage):
+    pass
+
+
+def check_devices(report=_ignore_stage):
+    outcome = Outcome.INPUT_TIMEOUT
     settings = run_settings("formal")
     keys = tuple(settings["KEYS"].values())
     seen = set()
     with ExitStack() as cleanup:
+        report(Stage.KEYBOARD)
         keyboard = open_timed_keyboard()
         cleanup.callback(keyboard.stop)
+        report(Stage.WINDOW)
         window = open_task_window(settings)
         cleanup.callback(window.close)
         window.setMouseVisible(False)
+        report(Stage.KEYBOARD)
         keyboard.start()
         keyboard.clearEvents()
         timed_input = TimedInput(keyboard)
+        report(Stage.FIRST_FRAME)
         message = visual.TextStim(
             window, font=settings["FONT"], height=0.043, wrapWidth=1.15, autoLog=False
         )
-        deadline = core.getTime() + 60
-        while core.getTime() < deadline:
+        deadline = None
+        while deadline is None or core.getTime() < deadline:
             missing = "  ".join(key.upper() for key in keys if key not in seen)
             if missing:
                 instructions = f"请按以下响应键  {missing}"
@@ -38,13 +66,40 @@ def check_devices():
             if message.text != text:
                 message.text = text
             message.draw()
+            started = core.getTime() if deadline is None else None
             window.flip()
+            presses = timed_input.poll_keys([*keys, "space", "escape"])
+            if started is not None:
+                report(Stage.READY)
+                deadline = started + 60
 
-            for press in timed_input.poll_keys([*keys, "space", "escape"]):
+            for press in presses:
                 if press.name == "escape":
-                    return "设备检查已取消。"
+                    outcome = Outcome.CANCELLED
+                    break
                 if press.name == "space" and not missing:
-                    return "设备检查通过。四个响应键已收到，中文显示已确认。"
+                    outcome = Outcome.PASSED
+                    break
                 if press.name in keys:
                     seen.add(press.name)
-        return "设备检查已超时。请检查显示和键盘后重试。"
+            if outcome != Outcome.INPUT_TIMEOUT:
+                break
+        report(Stage.CLEANUP)
+    return outcome
+
+
+def device_check_worker(check, stage, outcome):
+    """Report fixed status codes through lock-free, one-byte shared values."""
+
+    def report(value):
+        stage.value = value
+
+    try:
+        outcome.value = check(report)
+    except (Exception, KeyboardInterrupt) as exc:
+        explicit_opengl = (
+            stage.value == Stage.WINDOW
+            and isinstance(exc, RuntimeError)
+            and "opengl version 2.0 or higher is required" in str(exc).lower()
+        )
+        outcome.value = Outcome.OPENGL if explicit_opengl else Outcome.FAILED

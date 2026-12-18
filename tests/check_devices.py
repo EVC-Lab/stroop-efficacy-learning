@@ -1,6 +1,9 @@
 """Verify the device-check interaction without a physical display or keyboard."""
 
+import multiprocessing
+import os
 import sys
+import time
 import runpy
 import unittest
 from pathlib import Path
@@ -8,9 +11,16 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PyQt6 import QtCore, QtWidgets  # noqa: E402
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import run as launcher  # noqa: E402
 from stroop_efficacy import device_check, timing, window_input  # noqa: E402
+
+
+from ui import device_check as device_ui  # noqa: E402
+from ui import operator as operator_ui  # noqa: E402
 
 
 class DeviceCheckTests(unittest.TestCase):
@@ -56,19 +66,19 @@ class DeviceCheckTests(unittest.TestCase):
         result, message, polls = self.run_check(
             [["space", "d", "f"], ["j", "k", "space"], ["space"]]
         )
-        self.assertIn("设备检查通过", result)
+        self.assertEqual(result, device_check.Outcome.PASSED)
         self.assertIn("响应键均已收到", message.text)
         self.assertEqual(polls.call_count, 3)
 
     def test_cancel_and_timeout(self):
         result, _, _ = self.run_check([["escape"]])
-        self.assertIn("已取消", result)
+        self.assertEqual(result, device_check.Outcome.CANCELLED)
         result, message, polls = self.run_check([[], ["escape"]])
-        self.assertIn("已取消", result)
+        self.assertEqual(result, device_check.Outcome.CANCELLED)
         self.assertEqual(polls.call_count, 2)
         self.assertEqual(message.draw.call_count, 2)
         result, _, _ = self.run_check([[]], advance=60)
-        self.assertIn("已超时", result)
+        self.assertEqual(result, device_check.Outcome.INPUT_TIMEOUT)
 
     def test_keyboard_stops_when_window_creation_fails(self):
         self.run_check([], window_error=RuntimeError("window failure"))
@@ -208,6 +218,151 @@ class EntrypointTests(unittest.TestCase):
             keyboard.stop.assert_called_once()
             window.close.assert_called_once()
             self.assertEqual(log_error.call_count, 2)
+
+
+def wait_in_check(report):
+    report(device_check.Stage.WINDOW)
+    time.sleep(60)
+
+
+def ready_then_wait(report):
+    report(device_check.Stage.READY)
+    time.sleep(60)
+
+
+def completed_check(report):
+    report(device_check.Stage.READY)
+    return device_check.Outcome.PASSED
+
+
+def opengl_error(report):
+    report(device_check.Stage.WINDOW)
+    raise RuntimeError("OpenGL version 2.0 or higher is required!")
+
+
+class DeviceCheckProcessTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_operator_button_recovers_from_startup_hang(self):
+        errors = []
+        probe = QtCore.QTimer()
+        probe.setInterval(20)
+        observed = []
+
+        def simulate_deadline():
+            dialog = self.app.activeModalWidget()
+            if isinstance(dialog, device_ui.DeviceCheckDialog):
+                if dialog.stage.value == device_check.Stage.WINDOW:
+                    observed.append(dialog.stage.value)
+                    dialog.deadline = 0
+
+        def click_devices():
+            panel = self.app.activeModalWidget()
+            button = next(
+                child
+                for child in panel.findChildren(QtWidgets.QPushButton)
+                if child.text() == "设备检查"
+            )
+            try:
+                button.click()
+                self.assertTrue(observed)
+                self.assertTrue(button.isEnabled())
+                self.assertTrue(
+                    any(
+                        "最后到达：创建实验窗口" in label.text()
+                        for label in panel.findChildren(QtWidgets.QLabel)
+                    )
+                )
+                self.assertEqual(multiprocessing.active_children(), [])
+                self.assertIn(
+                    "设备检查通过", device_ui.run_device_check(panel, completed_check)
+                )
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                panel.accept()
+
+        with TemporaryDirectory() as path:
+            probe.timeout.connect(simulate_deadline)
+            probe.start()
+            QtCore.QTimer.singleShot(0, click_devices)
+            try:
+                operator_ui.run_operator_panel(
+                    Path(path),
+                    start_session=Mock(),
+                    check_devices=wait_in_check,
+                    version="QA",
+                )
+            finally:
+                probe.stop()
+        if errors:
+            raise errors[0]
+
+    def test_ui_timer_and_cancel_still_work_during_manual_check(self):
+        panel = QtWidgets.QWidget()
+        timer = QtCore.QTimer()
+        timer.setInterval(20)
+        ticks = []
+
+        def cancel_when_ready():
+            dialog = self.app.activeModalWidget()
+            ticks.append(None)
+            if isinstance(dialog, device_ui.DeviceCheckDialog):
+                if dialog.stage.value == device_check.Stage.READY:
+                    dialog.cancel_button.click()
+
+        timer.timeout.connect(cancel_when_ready)
+        timer.start()
+        try:
+            with patch.object(device_ui, "INPUT_WATCHDOG_SECONDS", 5):
+                result = device_ui.run_device_check(panel, ready_then_wait)
+        finally:
+            timer.stop()
+        self.assertIn("已取消", result)
+        self.assertGreater(len(ticks), 1)
+        self.assertEqual(multiprocessing.active_children(), [])
+
+    def test_visible_opengl_message(self):
+        panel = QtWidgets.QWidget()
+        self.assertIn(
+            "Microsoft 基本显示适配器", device_ui.run_device_check(panel, opengl_error)
+        )
+
+    def test_worker_classifies_only_explicit_opengl_window_failure(self):
+        stage = SimpleNamespace(value=device_check.Stage.STARTING)
+        outcome = SimpleNamespace(value=device_check.Outcome.PENDING)
+        device_check.device_check_worker(opengl_error, stage, outcome)
+        self.assertEqual(outcome.value, device_check.Outcome.OPENGL)
+        for step, error in (
+            (
+                device_check.Stage.KEYBOARD,
+                RuntimeError("OpenGL version 2.0 or higher is required!"),
+            ),
+            (device_check.Stage.WINDOW, RuntimeError("generic failure")),
+            (
+                device_check.Stage.WINDOW,
+                ValueError("OpenGL version 2.0 or higher is required!"),
+            ),
+        ):
+
+            def fail(report):
+                report(step)
+                raise error
+
+            device_check.device_check_worker(fail, stage, outcome)
+            self.assertEqual(outcome.value, device_check.Outcome.FAILED)
+
+    def test_unavailable_spawn(self):
+        panel = QtWidgets.QWidget()
+        with patch.object(device_ui, "get_context") as context:
+            context.return_value.Process.return_value.start.side_effect = OSError(
+                "cannot start"
+            )
+            self.assertIn(
+                "未能启动独立进程", device_ui.run_device_check(panel, completed_check)
+            )
 
 
 if __name__ == "__main__":

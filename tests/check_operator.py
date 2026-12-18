@@ -1551,6 +1551,9 @@ class PsychoPyDialogTests(unittest.TestCase):
         with (
             patch.object(operator_ui, "open_folder", self.open_folder),
             patch.object(
+                operator_ui, "run_device_check", lambda parent, check: check()
+            ),
+            patch.object(
                 operator_ui, "gettempdir", return_value=str(self.root / "temp")
             ),
         ):
