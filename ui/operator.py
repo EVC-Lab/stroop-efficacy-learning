@@ -38,7 +38,7 @@ from stroop_efficacy.runtime import (
 
 from .collection import request_collection
 from .common import confirm_action, open_folder, plain_label
-from .device_check import run_device_check
+from .device_check import DEVICE_STILL_ACTIVE, device_check_pending, run_device_check
 from .project_backup import request_project_backup
 from .registration import request_registration
 from .rehearsal import RehearsalControls
@@ -92,12 +92,35 @@ class OperatorDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(scroll)
+        self.geometry_update = QtCore.QTimer(self)
+        self.geometry_update.setSingleShot(True)
+        self.geometry_update.timeout.connect(self.fit_content)
+        self.screen_connections = ()
         self.resize(min(OPERATOR_WIDTH, self.work_area().width()), self.height())
 
     def showEvent(self, event):
         super().showEvent(event)
         # 窗口显示后，Qt 才能提供标题栏和边框的实际尺寸。
-        QtCore.QTimer.singleShot(0, self.fit_content)
+        if not self.screen_connections:
+            handle = self.windowHandle()
+            handle.screenChanged.connect(self.watch_screen)
+            self.watch_screen(handle.screen())
+        else:
+            self.schedule_geometry_update()
+
+    def watch_screen(self, screen):
+        if screen is None:
+            return
+        for connection in self.screen_connections:
+            QtCore.QObject.disconnect(connection)
+        self.screen_connections = (
+            screen.availableGeometryChanged.connect(self.schedule_geometry_update),
+            screen.logicalDotsPerInchChanged.connect(self.schedule_geometry_update),
+        )
+        self.schedule_geometry_update()
+
+    def schedule_geometry_update(self):
+        self.geometry_update.start(0)
 
     def work_area(self):
         return self.screen().availableGeometry().adjusted(8, 8, -8, -8)
@@ -427,6 +450,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     selected_code = displayed_code = displayed_plan = next_retest = None
 
     def run_in_task_window(action, *args, **kwargs):
+        if device_check_pending(dialog):
+            notice.setText(DEVICE_STILL_ACTIVE)
+            return None
         dialog.setEnabled(False)
         dialog.showMinimized()
         try:
@@ -703,7 +729,8 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             result = run_in_task_window(
                 start_session, info, "quick", archive_root=quick_archive_root
             )
-            show_result(result, code, "quick")
+            if result is not None:
+                show_result(result, code, "quick")
 
     rehearsal.status_changed.connect(dialog.fit_content)
     new_code.clicked.connect(lambda: open_registration())

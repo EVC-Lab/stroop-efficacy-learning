@@ -311,8 +311,10 @@ class DeviceCheckProcessTests(unittest.TestCase):
 
             dialog.deadline = 0
             dialog.poll()
+            process.is_alive.return_value = False
+            dialog.poll()
             self.app.processEvents()
-            self.assertIn("可以重试", dialog.status.text())
+            self.assertIn("可以重试", dialog.result_text)
             self.assertGreater(
                 dialog.status.heightForWidth(dialog.status.width()),
                 dialog.status.fontMetrics().lineSpacing(),
@@ -441,7 +443,7 @@ class DeviceCheckProcessTests(unittest.TestCase):
         process.is_alive.return_value = True
         stage = SimpleNamespace(value=device_check.Stage.CLEANUP)
         outcome = SimpleNamespace(value=device_check.Outcome.PENDING)
-        with patch.object(device_ui, "monotonic", side_effect=[10, 11, 17]):
+        with patch.object(device_ui, "monotonic", side_effect=[10, 11, 17, 17, 18]):
             dialog = device_ui.DeviceCheckDialog(panel, stage, outcome, process)
             dialog.poll()
             self.assertEqual(dialog.deadline, 11 + device_ui.CLEANUP_SECONDS)
@@ -488,8 +490,57 @@ class DeviceCheckProcessTests(unittest.TestCase):
             process.is_alive.return_value = True
             context.return_value.RawValue.side_effect = [stage, outcome]
             display.return_value.result_text = ""
+            display.return_value.stop_deadline = None
             self.assertEqual(device_ui.run_device_check(panel, completed_check), "")
             process.kill.assert_called_once()
+
+    def test_termination_failure_returns_control_and_prevents_second_worker(self):
+        panel = QtWidgets.QWidget()
+        stage = SimpleNamespace(value=device_check.Stage.WINDOW)
+        outcome = SimpleNamespace(value=device_check.Outcome.PENDING)
+        process = Mock()
+        process.is_alive.return_value = True
+        process.kill.side_effect = PermissionError("termination denied")
+
+        def cancel(dialog):
+            dialog.reject()
+            dialog.poll()
+            self.assertTrue(dialog.timer.isActive())
+            clock.return_value += device_ui.TERMINATION_SECONDS
+            dialog.poll()
+            self.assertFalse(dialog.timer.isActive())
+
+        with (
+            patch.object(device_ui, "get_context") as context,
+            patch.object(device_ui, "monotonic") as clock,
+            patch.object(device_ui.DeviceCheckDialog, "exec", cancel),
+        ):
+            clock.return_value = 10
+            context.return_value.Process.return_value = process
+            context.return_value.RawValue.side_effect = [stage, outcome]
+            result = device_ui.run_device_check(panel, completed_check)
+            self.assertIn("未能确认设备检查已退出", result)
+            self.assertIn("创建实验窗口", result)
+            self.assertIn(
+                "尚未退出", device_ui.run_device_check(panel, completed_check)
+            )
+            context.return_value.Process.assert_called_once()
+        process.kill.assert_called_once()
+        process.close.assert_not_called()
+        process.is_alive.return_value = False
+        self.assertFalse(device_ui.device_check_pending(panel))
+        process.close.assert_called_once()
+        self.assertFalse(device_ui.device_check_pending(panel))
+
+    def test_unchanged_stage_does_not_redraw_status(self):
+        stage = SimpleNamespace(value=device_check.Stage.WINDOW)
+        outcome = SimpleNamespace(value=device_check.Outcome.PENDING)
+        dialog = device_ui.DeviceCheckDialog(None, stage, outcome, Mock())
+        dialog.timer.stop()
+        with patch.object(dialog, "set_status") as status:
+            dialog.poll()
+            dialog.poll()
+        status.assert_called_once()
 
     def test_unavailable_spawn(self):
         panel = QtWidgets.QWidget()
@@ -500,6 +551,21 @@ class DeviceCheckProcessTests(unittest.TestCase):
             self.assertIn(
                 "未能启动独立进程", device_ui.run_device_check(panel, completed_check)
             )
+
+    def test_dialog_construction_failure_requests_cleanup(self):
+        panel = QtWidgets.QWidget()
+        with (
+            patch.object(device_ui, "get_context") as context,
+            patch.object(
+                device_ui, "DeviceCheckDialog", side_effect=RuntimeError("no dialog")
+            ),
+        ):
+            process = context.return_value.Process.return_value
+            process.is_alive.side_effect = [True, False]
+            with self.assertRaisesRegex(RuntimeError, "no dialog"):
+                device_ui.run_device_check(panel, completed_check)
+        process.kill.assert_called_once()
+        process.close.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -12,6 +12,11 @@ from .common import plain_label
 STARTUP_SECONDS = 30
 CLEANUP_SECONDS = 5
 INPUT_WATCHDOG_SECONDS = 75
+TERMINATION_SECONDS = 3
+DEVICE_STILL_ACTIVE = (
+    "上一次设备检查尚未退出。可以继续使用主界面，暂不能再次检查或启动任务。"
+    "如果持续如此，请重启程序。"
+)
 STAGE_TEXT = {
     Stage.STARTING: "启动检查进程",
     Stage.KEYBOARD: "初始化 PTB 键盘",
@@ -40,9 +45,10 @@ class DeviceCheckDialog(QtWidgets.QDialog):
         self.outcome = outcome
         self.process = process
         self.result_text = ""
+        self.stop_deadline = None
         self.deadline = monotonic() + STARTUP_SECONDS
         self.last_stage = Stage.STARTING
-        self.status = plain_label("正在启动设备检查…")
+        self.status = plain_label(STAGE_TEXT[Stage.STARTING] + "…")
         self.cancel_button = QtWidgets.QPushButton("取消检查")
         self.cancel_button.clicked.connect(self.reject)
         layout = QtWidgets.QVBoxLayout(self)
@@ -66,13 +72,13 @@ class DeviceCheckDialog(QtWidgets.QDialog):
         self.status.setMinimumHeight(self.status.heightForWidth(max(1, width)))
 
     def stop(self, message):
-        if self.result_text:
+        if self.stop_deadline is not None:
             return
         self.result_text = message
+        self.stop_deadline = monotonic() + TERMINATION_SECONDS
         self.cancel_button.setEnabled(False)
-        self.set_status(message)
-        if self.process.is_alive():
-            self.process.kill()
+        self.set_status("正在结束设备检查，请稍候…")
+        request_stop(self.process)
 
     def reject(self):
         step = STAGE_TEXT[self.stage.value]
@@ -84,23 +90,28 @@ class DeviceCheckDialog(QtWidgets.QDialog):
 
     def poll(self):
         if not self.process.is_alive():
-            self.timer.stop()
             if not self.result_text:
                 step = STAGE_TEXT[self.stage.value]
                 self.result_text = RESULTS.get(
                     self.outcome.value if self.process.exitcode == 0 else None,
                     f"设备检查未能完成。最后到达：{step}。请重试。",
                 )
-            self.done(0)
+            self.finish()
             return
-        if self.result_text:
+        now = monotonic()
+        if self.stop_deadline is not None:
+            if now >= self.stop_deadline:
+                step = STAGE_TEXT[self.stage.value]
+                self.result_text = (
+                    f"未能确认设备检查已退出。最后到达：{step}。{DEVICE_STILL_ACTIVE}"
+                )
+                self.finish()
             return
         stage = self.stage.value
         step = STAGE_TEXT[stage]
-        self.set_status(step + "…")
-        now = monotonic()
         if stage != self.last_stage:
             self.last_stage = stage
+            self.set_status(step + "…")
             if stage == Stage.READY:
                 # Allow the full manual check plus time for the next timer tick.
                 self.deadline = now + INPUT_WATCHDOG_SECONDS
@@ -109,8 +120,35 @@ class DeviceCheckDialog(QtWidgets.QDialog):
         if now >= self.deadline:
             self.stop(f"设备检查无响应，已停止。最后到达：{step}。可以重试。")
 
+    def finish(self):
+        self.timer.stop()
+        self.done(0)
+
+
+def request_stop(process):
+    try:
+        if process.is_alive():
+            process.kill()
+    except OSError:
+        # A failed termination request is not proof of exit. Poll until the
+        # deadline, and keep the process handle if it is still running.
+        pass
+
+
+def device_check_pending(parent):
+    process = getattr(parent, "_device_check_process", None)
+    if process is None:
+        return False
+    if process.is_alive():
+        return True
+    process.close()
+    parent._device_check_process = None
+    return False
+
 
 def run_device_check(parent, check):
+    if device_check_pending(parent):
+        return DEVICE_STILL_ACTIVE
     context = get_context("spawn")
     try:
         stage = context.RawValue("B", Stage.STARTING)
@@ -121,13 +159,17 @@ def run_device_check(parent, check):
         process.start()
     except (OSError, RuntimeError):
         return "设备检查未能启动独立进程。请重新打开程序后重试。"
+    parent._device_check_process = process
+    dialog = None
     try:
         dialog = DeviceCheckDialog(parent, stage, outcome, process)
         dialog.exec()
         return dialog.result_text
     finally:
-        if process.is_alive():
-            # A quit outside the dialog still reclaims this diagnostic process.
-            process.kill()
-        else:
-            process.close()
+        if dialog is None or dialog.stop_deadline is None:
+            # Also handle a quit outside the progress dialog.
+            request_stop(process)
+        if dialog is not None:
+            dialog.timer.stop()
+            dialog.deleteLater()
+        device_check_pending(parent)
