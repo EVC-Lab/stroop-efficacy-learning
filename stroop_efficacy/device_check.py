@@ -28,11 +28,7 @@ class Outcome(IntEnum):
     OPENGL = 5
 
 
-def _ignore_stage(stage):
-    pass
-
-
-def check_devices(report=_ignore_stage):
+def check_devices(report):
     phase = Stage.STARTING
     failed_at = None
 
