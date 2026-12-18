@@ -284,6 +284,26 @@ class ExperimentInteractionTests(unittest.TestCase):
         draw_extra.assert_called_once()
         trial.timed_input.wait_for_ui_key.assert_called_once_with(10.0, ("space",))
 
+    def test_refresh_estimate_warning_precedes_practice_without_changing_timing(self):
+        for measured in (None, 75.0):
+            with self.subTest(measured=measured):
+                trial = Mock(
+                    formal_run=SimpleNamespace(stage="prac1"),
+                    refresh_hz=measured,
+                    frame_period=1 / 75,
+                )
+                experiment.StroopEfficacyExp.run(trial)
+                if measured is None:
+                    text = trial.wait_space.call_args.args[0]
+                    self.assertIn("估算值 75 Hz", text)
+                    self.assertIn("Esc", text)
+                    self.assertEqual(trial.mock_calls[0][0], "wait_space")
+                else:
+                    trial.wait_space.assert_not_called()
+                trial.practice_mapping.assert_called_once()
+                trial.finish.assert_called_once_with("completed")
+                self.assertEqual(trial.frame_period, 1 / 75)
+
     def test_local_psychopy_session_metadata_records_actual_environment(self):
         import platform
 

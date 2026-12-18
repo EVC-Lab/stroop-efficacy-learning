@@ -1024,6 +1024,14 @@ class StroopEfficacyExp:
 
     # ------------------------------------------------------------------ 主流程
     def run(self):
+        if self.refresh_hz is None:
+            self.wait_space(
+                "未测得稳定的屏幕刷新率\n\n"
+                f"本次按估算值 {1 / self.frame_period:g} Hz 运行。"
+                "正式采集前建议退出并检查显示设置或显卡驱动。\n\n"
+                "按空格继续，或按 Esc 退出。",
+                height=0.036,
+            )
         # 主任务的首份快照包含确认状态和短练习数据，由整个目录一并发布。
         if self.formal_run is None or self.formal_run.stage != "main":
             self.save()

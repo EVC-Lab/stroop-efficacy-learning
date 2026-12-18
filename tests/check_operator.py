@@ -1507,6 +1507,35 @@ class PsychoPyDialogTests(unittest.TestCase):
         self.check_devices = Mock(return_value="设备检查通过。")
         self.open_folder = Mock()
 
+    def test_geometry_notifications_follow_current_screen(self):
+        class ScreenSignals(QtCore.QObject):
+            availableGeometryChanged = QtCore.pyqtSignal(QtCore.QRect)
+            logicalDotsPerInchChanged = QtCore.pyqtSignal(float)
+
+        first, second = ScreenSignals(), ScreenSignals()
+        panel = operator_ui.OperatorDialog()
+        try:
+            panel.show()
+            self.app.processEvents()
+            area = panel.work_area()
+            area.setSize(QtCore.QSize(390, 350))
+            with patch.object(panel, "work_area", return_value=area):
+                panel.watch_screen(first)
+                self.app.processEvents()
+                self.assertTrue(area.contains(panel.frameGeometry()))
+                panel.watch_screen(second)
+                self.app.processEvents()
+                panel.watch_screen(None)
+                first.availableGeometryChanged.emit(area)
+                self.assertFalse(panel.geometry_update.isActive())
+                second.availableGeometryChanged.emit(area)
+                self.assertTrue(panel.geometry_update.isActive())
+                self.app.processEvents()
+                second.logicalDotsPerInchChanged.emit(144)
+                self.assertTrue(panel.geometry_update.isActive())
+        finally:
+            panel.close()
+
     def run_panel(self, interact, *, start_session=None):
         errors = []
 
@@ -2037,6 +2066,23 @@ class PsychoPyDialogTests(unittest.TestCase):
                 quick_root, code, "interrupted", started_at="2026-04-15T09:00:00+08:00"
             )
             open_modal(panel, "查找场次", "查找场次", filter_sessions)
+
+        self.run_panel(interact)
+
+    def test_pending_device_check_blocks_quick_run_without_hiding_panel(self):
+        def interact(panel):
+            panel._device_check_process = Mock()
+            panel.findChild(QtWidgets.QToolButton, "development_toggle").click()
+            open_modal(
+                panel,
+                "启动快跑",
+                "确认启动",
+                lambda dialog: button(dialog, "确认启动").click(),
+            )
+            notice = panel.findChild(QtWidgets.QLabel, "operator_notice")
+            self.assertIn("暂不能再次检查或启动任务", notice.text())
+            self.assertFalse(panel.isMinimized())
+            self.assertFalse(self.launches)
 
         self.run_panel(interact)
 
