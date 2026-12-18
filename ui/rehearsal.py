@@ -49,6 +49,7 @@ class RehearsalControls(QtWidgets.QWidget):
         for button in (self.practice, self.start):
             button.setAutoDefault(False)
             actions.addWidget(button)
+        actions.addStretch(1)
         controls.addLayout(actions)
         create.clicked.connect(self.new_record)
         self.records.currentIndexChanged.connect(self.update_progress)
