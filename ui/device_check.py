@@ -48,17 +48,26 @@ class DeviceCheckDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self.status)
         layout.addWidget(self.cancel_button)
+        self.setMinimumWidth(min(360, self.screen().availableGeometry().width() - 32))
+        self.set_status(self.status.text())
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(50)
         self.timer.timeout.connect(self.poll)
         self.timer.start()
+
+    def set_status(self, message):
+        self.status.setText(message)
+        # Qt's minimum size hint can omit extra lines after the text changes.
+        margins = self.layout().contentsMargins()
+        width = self.minimumWidth() - margins.left() - margins.right()
+        self.status.setMinimumHeight(self.status.heightForWidth(max(1, width)))
 
     def stop(self, message):
         if self.result_text:
             return
         self.result_text = message
         self.cancel_button.setEnabled(False)
-        self.status.setText(message)
+        self.set_status(message)
         if self.process.is_alive():
             self.process.kill()
 
@@ -85,7 +94,7 @@ class DeviceCheckDialog(QtWidgets.QDialog):
             return
         stage = self.stage.value
         step = STAGE_TEXT[stage]
-        self.status.setText(step + "…")
+        self.set_status(step + "…")
         now = monotonic()
         if stage != self.last_stage:
             self.last_stage = stage

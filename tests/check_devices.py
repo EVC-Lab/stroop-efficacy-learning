@@ -287,6 +287,37 @@ class DeviceCheckProcessTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
+    def test_small_dialog_fits_updated_status_with_large_font(self):
+        stage = SimpleNamespace(value=device_check.Stage.STARTING)
+        outcome = SimpleNamespace(value=device_check.Outcome.PENDING)
+        process = Mock()
+        dialog = device_ui.DeviceCheckDialog(None, stage, outcome, process)
+        font = QtGui.QFont(dialog.font())
+        font.setPointSize(24)
+        dialog.setFont(font)
+        dialog.timer.stop()
+        dialog.show()
+        try:
+            stage.value = device_check.Stage.FIRST_FRAME
+            dialog.poll()
+            self.app.processEvents()
+            self.assertIn("首帧", dialog.status.text())
+            self.assertGreaterEqual(dialog.width(), 360)
+            self.assertGreaterEqual(
+                dialog.status.height(), dialog.status.heightForWidth(dialog.status.width())
+            )
+
+            dialog.deadline = 0
+            dialog.poll()
+            self.app.processEvents()
+            self.assertIn("可以重试", dialog.status.text())
+            self.assertGreaterEqual(
+                dialog.status.height(), dialog.status.heightForWidth(dialog.status.width())
+            )
+            self.assertTrue(dialog.rect().contains(dialog.cancel_button.geometry()))
+        finally:
+            dialog.hide()
+
     def test_operator_button_recovers_from_startup_hang(self):
         errors = []
         probe = QtCore.QTimer()
