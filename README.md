@@ -2,7 +2,6 @@
 
 [![Stroop CI](https://github.com/EVC-Lab/stroop-efficacy-learning/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/EVC-Lab/stroop-efficacy-learning/actions/workflows/ci.yml)
 [![Codecov 覆盖率](https://codecov.io/gh/EVC-Lab/stroop-efficacy-learning/branch/main/graph/badge.svg)](https://app.codecov.io/gh/EVC-Lab/stroop-efficacy-learning)
-[![项目阶段：预实验准备](https://img.shields.io/badge/%E9%A1%B9%E7%9B%AE%E9%98%B6%E6%AE%B5-%E9%A2%84%E5%AE%9E%E9%AA%8C%E5%87%86%E5%A4%87-orange)](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/7)
 [![程序包下载](https://img.shields.io/github/v/release/EVC-Lab/stroop-efficacy-learning?include_prereleases)](https://github.com/EVC-Lab/stroop-efficacy-learning/releases)
 [![PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
