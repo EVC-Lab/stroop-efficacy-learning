@@ -24,10 +24,11 @@ from ui import operator as operator_ui  # noqa: E402
 
 
 class DeviceCheckTests(unittest.TestCase):
-    def run_check(self, presses, advance=1, window_error=None):
+    def run_check(self, presses, advance=1, window_error=None, on_close=None):
         clock = [0]
         keyboard = Mock()
         window = Mock()
+        window.close.side_effect = on_close
         window.flip.side_effect = lambda: clock.__setitem__(0, clock[0] + advance)
         message = SimpleNamespace(text="", draw=Mock())
         polls = Mock(
@@ -35,6 +36,7 @@ class DeviceCheckTests(unittest.TestCase):
                 [SimpleNamespace(name=name) for name in batch] for batch in presses
             ]
         )
+        stages = []
         with (
             patch.object(device_check, "open_timed_keyboard", return_value=keyboard),
             patch.object(
@@ -52,10 +54,10 @@ class DeviceCheckTests(unittest.TestCase):
         ):
             if window_error:
                 with self.assertRaisesRegex(RuntimeError, "window failure"):
-                    device_check.check_devices()
+                    device_check.check_devices(stages.append)
                 keyboard.stop.assert_called_once()
                 return
-            result = device_check.check_devices()
+            result = device_check.check_devices(stages.append)
         keyboard.start.assert_called_once()
         keyboard.clearEvents.assert_called_once()
         keyboard.stop.assert_called_once()
@@ -77,8 +79,48 @@ class DeviceCheckTests(unittest.TestCase):
         self.assertEqual(result, device_check.Outcome.CANCELLED)
         self.assertEqual(polls.call_count, 2)
         self.assertEqual(message.draw.call_count, 2)
-        result, _, _ = self.run_check([[]], advance=60)
+        result, _, _ = self.run_check([[], []], advance=60)
         self.assertEqual(result, device_check.Outcome.INPUT_TIMEOUT)
+
+    def test_slow_first_frame_does_not_spend_confirmation_time(self):
+        result, _, polls = self.run_check([[], ["escape"]], advance=60)
+        self.assertEqual(result, device_check.Outcome.CANCELLED)
+        self.assertEqual(polls.call_count, 2)
+
+    def test_worker_reports_cleanup_before_releasing_after_failure(self):
+        stage = SimpleNamespace(value=device_check.Stage.STARTING)
+        outcome = SimpleNamespace(value=device_check.Outcome.PENDING)
+        keyboard, window = Mock(), Mock()
+        window.close.side_effect = lambda: self.assertEqual(
+            stage.value, device_check.Stage.CLEANUP
+        )
+
+        def fail_poll(keys):
+            raise RuntimeError("poll failed")
+
+        with (
+            patch.object(device_check, "open_timed_keyboard", return_value=keyboard),
+            patch.object(device_check, "open_task_window", return_value=window),
+            patch.object(
+                device_check,
+                "TimedInput",
+                return_value=SimpleNamespace(poll_keys=fail_poll),
+            ),
+            patch.object(device_check.visual, "TextStim", return_value=Mock()),
+        ):
+            device_check.device_check_worker(device_check.check_devices, stage, outcome)
+
+        window.close.assert_called_once()
+        keyboard.stop.assert_called_once()
+        self.assertEqual(outcome.value, device_check.Outcome.FAILED)
+        self.assertEqual(stage.value, device_check.Stage.FIRST_FRAME)
+
+    def test_cleanup_exception_is_not_mislabeled_as_startup_failure(self):
+        def fail_close():
+            raise RuntimeError("close failed")
+
+        with self.assertRaisesRegex(RuntimeError, "close failed"):
+            self.run_check([["escape"]], on_close=fail_close)
 
     def test_keyboard_stops_when_window_creation_fails(self):
         self.run_check([], window_error=RuntimeError("window failure"))
@@ -321,6 +363,7 @@ class DeviceCheckProcessTests(unittest.TestCase):
         finally:
             timer.stop()
         self.assertIn("已取消", result)
+        self.assertIn("最后到达：等待按键与中文显示确认", result)
         self.assertGreater(len(ticks), 1)
         self.assertEqual(multiprocessing.active_children(), [])
 
@@ -365,12 +408,19 @@ class DeviceCheckProcessTests(unittest.TestCase):
             dialog.poll()
             self.assertEqual(dialog.deadline, 11 + device_ui.CLEANUP_SECONDS)
             dialog.poll()
+            dialog.poll()  # Another timer tick before the OS acknowledges termination.
         process.kill.assert_called_once()
         dialog.timer.stop()
 
         process.is_alive.return_value = False
         process.exitcode = 1
-        stage.value = device_check.Stage.FIRST_FRAME
+        stage.value = device_check.Stage.WINDOW
+
+        def exited_during_poll():
+            stage.value = device_check.Stage.FIRST_FRAME
+            return False
+
+        process.is_alive.side_effect = exited_during_poll
         dialog = device_ui.DeviceCheckDialog(panel, stage, outcome, process)
         dialog.poll()
         self.assertIn("设备检查未能完成", dialog.result_text)

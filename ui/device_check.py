@@ -63,18 +63,18 @@ class DeviceCheckDialog(QtWidgets.QDialog):
             self.process.kill()
 
     def reject(self):
-        self.stop(RESULTS[Outcome.CANCELLED])
+        step = STAGE_TEXT[self.stage.value]
+        self.stop(f"设备检查已取消。最后到达：{step}。")
 
     def closeEvent(self, event):
         event.ignore()
         self.reject()
 
     def poll(self):
-        stage = self.stage.value
-        step = STAGE_TEXT[stage]
         if not self.process.is_alive():
             self.timer.stop()
             if not self.result_text:
+                step = STAGE_TEXT[self.stage.value]
                 self.result_text = RESULTS.get(
                     self.outcome.value if self.process.exitcode == 0 else None,
                     f"设备检查未能完成。最后到达：{step}。请重试。",
@@ -83,6 +83,8 @@ class DeviceCheckDialog(QtWidgets.QDialog):
             return
         if self.result_text:
             return
+        stage = self.stage.value
+        step = STAGE_TEXT[stage]
         self.status.setText(step + "…")
         now = monotonic()
         if stage != self.last_stage:

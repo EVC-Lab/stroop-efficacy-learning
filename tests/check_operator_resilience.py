@@ -82,6 +82,10 @@ class FormalPreviewTests(unittest.TestCase):
         self.assertFalse(preview.can_start or preview.can_practice)
 
 
+def fail_device_check(report):
+    raise RuntimeError("test device error")
+
+
 class OperatorResilienceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -193,10 +197,7 @@ class OperatorResilienceTests(unittest.TestCase):
                 )
             )
 
-        with patch.object(
-            operator, "run_device_check", return_value="设备检查未能完成。"
-        ):
-            self.run_panel(interact)
+        self.run_panel(interact, check_devices=fail_device_check)
 
     def test_registry_read_failure_blocks_launch(self):
         start = Mock()
