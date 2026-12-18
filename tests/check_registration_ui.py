@@ -76,6 +76,7 @@ class RegistrationDialogTests(unittest.TestCase):
             field = dialog.findChild(QtWidgets.QLineEdit, "registration_birthday")
             status = dialog.findChild(QtWidgets.QLabel, "registration_status")
             check = self.button(dialog, "核对登记")
+            create = self.button(dialog, "登记并发号")
             for birthday, message in (
                 ("2000/02/29", "请按 YYYY-MM-DD 格式填写出生日期。"),
                 ("2001-02-29", "该出生日期不存在，请核对年份、月份和日期。"),
@@ -85,9 +86,11 @@ class RegistrationDialogTests(unittest.TestCase):
                     field.setText(birthday)
                     check.click()
                     self.assertEqual(status.text(), message)
+                    self.assertFalse(create.isVisible())
             field.setText(date.today().isoformat())
             check.click()
-            self.assertTrue(self.button(dialog, "登记并发号").isEnabled())
+            self.assertTrue(create.isVisible())
+            self.assertTrue(create.isEnabled())
 
         self.run_dialog(interact)
 
