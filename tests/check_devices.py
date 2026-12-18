@@ -304,7 +304,8 @@ class DeviceCheckProcessTests(unittest.TestCase):
             self.assertIn("首帧", dialog.status.text())
             self.assertGreaterEqual(dialog.width(), 360)
             self.assertGreaterEqual(
-                dialog.status.height(), dialog.status.heightForWidth(dialog.status.width())
+                dialog.status.height(),
+                dialog.status.heightForWidth(dialog.status.width()),
             )
 
             dialog.deadline = 0
@@ -312,7 +313,8 @@ class DeviceCheckProcessTests(unittest.TestCase):
             self.app.processEvents()
             self.assertIn("可以重试", dialog.status.text())
             self.assertGreaterEqual(
-                dialog.status.height(), dialog.status.heightForWidth(dialog.status.width())
+                dialog.status.height(),
+                dialog.status.heightForWidth(dialog.status.width()),
             )
             self.assertTrue(dialog.rect().contains(dialog.cancel_button.geometry()))
         finally:
