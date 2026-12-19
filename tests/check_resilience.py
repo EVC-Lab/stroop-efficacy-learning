@@ -1,6 +1,7 @@
 """Verify archive, registration, and runtime failure paths with synthetic data."""
 
 import errno
+import hashlib
 import json
 import os
 import random
@@ -390,6 +391,34 @@ class ResilienceTests(unittest.TestCase):
         self.assertEqual(
             [call.kwargs["timeout"] for call in git.call_args_list], [10] * 6
         )
+
+    def test_code_version_keeps_source_hashes_when_git_is_unavailable(self):
+        root = Path(session_data.__file__).resolve().parents[1]
+        entrypoint = root / "run.py"
+        source_paths = (
+            "stroop_efficacy/session_data.py",
+            "stroop_efficacy/instructions.md",
+        )
+        expected = {
+            name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+            for name in source_paths
+        }
+        for failure in (FileNotFoundError("git"), subprocess.TimeoutExpired("git", 2)):
+            with (
+                self.subTest(error=type(failure).__name__),
+                patch.object(runtime, "bundled_build_info", return_value=None),
+                patch.object(
+                    session_data.subprocess, "check_output", side_effect=failure
+                ),
+            ):
+                commit, entry_hash, hashes = session_data.code_version(entrypoint)
+                self.assertEqual(commit, "unknown")
+                self.assertEqual(
+                    entry_hash, hashlib.sha256(entrypoint.read_bytes()).hexdigest()
+                )
+                self.assertEqual(
+                    {name: hashes[name] for name in source_paths}, expected
+                )
 
     def test_ambiguous_owner_marker_rejects_archive(self):
         directory = self.root / "formal" / "S001"

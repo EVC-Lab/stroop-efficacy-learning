@@ -163,64 +163,46 @@ class RegistrationDialogTests(unittest.TestCase):
         ):
             self.assertEqual(self.run_dialog(interact), ("S001", False))
 
-    def test_partial_match_requires_confirmation_before_using_existing_number(self):
+    def test_only_partial_identity_match_requires_confirmation(self):
         entered = Identity("Synthetic", "其他", "2000-01-01")
-        existing = Registration(1, Identity("Synthetic", "其他", "2000-01-02"), "S001")
+        for same_birthday in (True, False):
+            identity = (
+                entered
+                if same_birthday
+                else Identity("Synthetic", "其他", "2000-01-02")
+            )
+            existing = Registration(1, identity, "S001")
 
-        def interact(dialog):
-            self.fill_identity(dialog, entered)
-            self.button(dialog, "核对登记").click()
-            dialog.findChild(
-                QtWidgets.QListWidget, "registration_candidates"
-            ).setCurrentRow(0)
-            self.button(dialog, "使用所选登记").click()
-            register.assert_not_called()
-            self.assertTrue(dialog.isVisible())
-            self.button(dialog, "使用所选登记").click()
+            def interact(dialog):
+                self.fill_identity(dialog, entered)
+                self.button(dialog, "核对登记").click()
+                dialog.findChild(
+                    QtWidgets.QListWidget, "registration_candidates"
+                ).setCurrentRow(0)
+                use_number = self.button(dialog, "使用所选登记")
+                use_number.click()
+                if not same_birthday:
+                    register.assert_not_called()
+                    self.assertTrue(dialog.isVisible())
+                    use_number.click()
 
-        with (
-            patch.object(
-                registration_ui, "find_registrations", return_value=(existing,)
-            ),
-            patch.object(
-                registration_ui, "confirm_action", side_effect=[False, True]
-            ) as confirm,
-            patch.object(
-                registration_ui, "register_participant", return_value="S001"
-            ) as register,
-        ):
-            self.assertEqual(self.run_dialog(interact), ("S001", False))
-        self.assertEqual(confirm.call_count, 2)
-        register.assert_called_once_with(
-            self.root, entered, reviewed=(existing,), selected=existing
-        )
-
-    def test_exact_match_reuses_number_without_additional_confirmation(self):
-        identity = Identity("Synthetic", "其他", "2000-01-01")
-        existing = Registration(1, identity, "S001")
-
-        def interact(dialog):
-            self.fill_identity(dialog, identity)
-            self.button(dialog, "核对登记").click()
-            dialog.findChild(
-                QtWidgets.QListWidget, "registration_candidates"
-            ).setCurrentRow(0)
-            self.button(dialog, "使用所选登记").click()
-
-        with (
-            patch.object(
-                registration_ui, "find_registrations", return_value=(existing,)
-            ),
-            patch.object(registration_ui, "confirm_action") as confirm,
-            patch.object(
-                registration_ui, "register_participant", return_value="S001"
-            ) as register,
-        ):
-            self.assertEqual(self.run_dialog(interact), ("S001", False))
-        confirm.assert_not_called()
-        register.assert_called_once_with(
-            self.root, identity, reviewed=(existing,), selected=existing
-        )
+            with (
+                self.subTest(same_birthday=same_birthday),
+                patch.object(
+                    registration_ui, "find_registrations", return_value=(existing,)
+                ),
+                patch.object(
+                    registration_ui, "confirm_action", side_effect=[False, True]
+                ) as confirm,
+                patch.object(
+                    registration_ui, "register_participant", return_value="S001"
+                ) as register,
+            ):
+                self.assertEqual(self.run_dialog(interact), ("S001", False))
+                self.assertEqual(confirm.call_count, 0 if same_birthday else 2)
+                register.assert_called_once_with(
+                    self.root, entered, reviewed=(existing,), selected=existing
+                )
 
     def test_registration_error_keeps_dialog_open(self):
         identity = Identity("Synthetic", "其他", "2000-01-01")

@@ -274,34 +274,42 @@ class PackageBuildTests(unittest.TestCase):
         self.assertFalse((output / "package").exists())
 
     def test_cli_validates_version_and_platform(self):
-        for arguments in (
-            [],
-            ["--tag", "v1.2.3", "--version", "1.2.4"],
-            ["--version", "1.2.3"],
+        script = ROOT / "packaging" / "build_bundle.py"
+        for arguments, message in (
+            ([], "--tag"),
+            (["--tag", "v1.2.3", "--version", "1.2.4"], "不一致"),
+            (["--version", "1.2.3"], "--platform-tag"),
         ):
             with (
-                patch.object(sys, "argv", ["build_bundle.py", *arguments]),
-                contextlib.redirect_stderr(StringIO()),
+                self.subTest(arguments=arguments),
+                patch.object(sys, "argv", [str(script), *arguments]),
+                contextlib.redirect_stderr(StringIO()) as output,
+                self.assertRaises(SystemExit) as error,
             ):
-                with self.assertRaises(SystemExit) as error:
-                    builder.main()
+                runpy.run_path(str(script), run_name="__main__")
             self.assertEqual(error.exception.code, 2)
-        with (
-            patch.object(
-                sys,
-                "argv",
-                [
-                    "build_bundle.py",
-                    "--version",
-                    "1.2.3",
-                    "--platform-tag",
-                    "windows-x64",
-                ],
-            ),
-            patch.object(builder, "build") as build,
-        ):
-            builder.main()
-        build.assert_called_once_with("1.2.3", "windows-x64", output_root=None)
+            self.assertIn(message, output.getvalue().splitlines()[-1])
+
+        version = "1.2.3-rc.1"
+        for tag_args in ([], ["--tag", f"v{version}"]):
+            with (
+                self.subTest(tag_args=tag_args),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "build_bundle.py",
+                        "--version",
+                        version,
+                        *tag_args,
+                        "--platform-tag",
+                        "windows-x64",
+                    ],
+                ),
+                patch.object(builder, "build") as build,
+            ):
+                builder.main()
+            build.assert_called_once_with(version, "windows-x64", output_root=None)
 
     def test_pyinstaller_receives_required_runtime_dependencies(self):
         pyinstaller = ModuleType("PyInstaller")
