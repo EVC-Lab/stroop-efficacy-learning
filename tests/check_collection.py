@@ -369,6 +369,14 @@ def verify_operator(settings, project, first, second, code):
     settings.remember(project, first)
     with patch.dict(os.environ, {DATA_DIR_ENV: str(project.root)}):
         overridden = CollectionSettings(settings=settings.settings)
+
+    def verify_override_source(dialog):
+        source = dialog.findChild(QtWidgets.QLabel, "collection_project_source")
+        assert DATA_DIR_ENV in source.text() and not source.isHidden()
+
+    with patch.object(QtWidgets.QDialog, "exec", verify_override_source):
+        assert request_collection(None, overridden, project, first) is None
+
     project_verify = Project.verify
     temp_root = project.root.parent / "operator-temp"
     disconnect_on_practice = False
@@ -386,10 +394,25 @@ def verify_operator(settings, project, first, second, code):
 
     def drive(dialog):
         nonlocal disconnect_on_practice, project_available
+        direction = dialog.findChild(QtWidgets.QComboBox, "sequence_assignment")
+        direction.setCurrentIndex(direction.findData("反向"))
+        assert direction.toolTip() == direction.currentText()
         button(dialog, "登记参与者").click()
+        assert direction.currentData() == "自动"
+        assert direction.toolTip() == direction.currentText()
         field = dialog.findChild(QtWidgets.QLineEdit, "participant_code")
-        path = dialog.findChild(QtWidgets.QTextEdit, "archive_path")
-        assert field.text() == code and "环境变量指定项目" in path.toPlainText()
+        path = dialog.findChild(QtWidgets.QLabel, "archive_path")
+        caption = next(
+            label
+            for label in dialog.findChildren(QtWidgets.QLabel)
+            if label.buddy() is path
+        )
+        assert (
+            field.text() == code
+            and "环境变量" in caption.text()
+            and not caption.isHidden()
+        )
+        assert path.text() == str(first.root)
 
         settings_button = button(dialog, "采集设置")
         for _ in range(2):
@@ -418,14 +441,18 @@ def verify_operator(settings, project, first, second, code):
         assert quick_archive.parent == temp_root
         project_available = True
 
+        direction.setCurrentIndex(direction.findData("反向"))
+        assert direction.toolTip() == direction.currentText()
         settings_button.click()
         assert field.text() == ""
+        assert direction.currentData() == "自动"
+        assert direction.toolTip() == direction.currentText()
         active = dialog.findChild(QtWidgets.QLabel, "active_batch")
         assert second.description in active.text()
-        assert str(second.root) in path.toPlainText()
+        assert str(second.root) in path.text()
         assert not button(dialog, "练习").isEnabled()
-        path = dialog.findChild(QtWidgets.QTextEdit, "development_archive_path")
-        assert path.toPlainText() == str(quick_archive / "quick")
+        path = dialog.findChild(QtWidgets.QLabel, "development_archive_path")
+        assert path.text() == str(quick_archive / "quick")
 
     with (
         patch.object(operator.OperatorDialog, "exec", drive),

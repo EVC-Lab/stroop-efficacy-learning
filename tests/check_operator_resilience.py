@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from PyQt6 import QtCore, QtTest, QtWidgets
+from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from stroop_efficacy.archive import ArchiveEntry  # noqa: E402
@@ -104,7 +104,9 @@ class OperatorResilienceTests(unittest.TestCase):
             if button.text() == text
         )
 
-    def run_panel(self, action, *, start_session=None, check_devices=None):
+    def run_panel(
+        self, action, *, start_session=None, check_devices=None, collection=None
+    ):
         errors = []
 
         def drive():
@@ -122,6 +124,7 @@ class OperatorResilienceTests(unittest.TestCase):
             start_session=start_session or Mock(),
             check_devices=check_devices or Mock(),
             version="synthetic",
+            collection=collection,
         )
         if errors:
             raise errors[0]
@@ -198,6 +201,268 @@ class OperatorResilienceTests(unittest.TestCase):
             )
 
         self.run_panel(interact, check_devices=fail_device_check)
+
+    def test_elided_values_keep_the_full_copy_and_one_line_height(self):
+        value = str(self.root / ("parent" * 70) / "batch<&>17")
+        label = common.ElidedValue(value, mode=QtCore.Qt.TextElideMode.ElideMiddle)
+        dialog = QtWidgets.QDialog()
+        self.addCleanup(dialog.close)
+        layout = QtWidgets.QVBoxLayout(dialog)
+        previous = QtWidgets.QPushButton("前一个控件")
+        layout.addWidget(previous)
+        layout.addWidget(label)
+        width = 2 * label.fontMetrics().horizontalAdvance("batch<&>17…") + 24
+        dialog.resize(width, dialog.sizeHint().height())
+        dialog.show()
+        self.app.setActiveWindow(dialog)
+        previous.setFocus()
+        self.app.processEvents()
+        self.assertIn("…", label.display_text())
+        self.assertTrue(label.display_text().endswith("batch<&>17"))
+        self.assertIn("batch&lt;&amp;&gt;17", label.toolTip())
+        self.assertEqual(label.accessibleDescription(), value)
+        QtTest.QTest.keyClick(previous, QtCore.Qt.Key.Key_Tab)
+        self.assertTrue(label.hasFocus())
+        self.app.processEvents()
+        QtTest.QTest.keySequence(
+            label, QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Copy)
+        )
+        self.assertEqual(self.app.clipboard().text(), value)
+
+        row_height = label.sizeHint().height()
+        label.set_value("short")
+        self.app.processEvents()
+        self.assertEqual(label.display_text(), "short")
+        self.assertIn("short", label.toolTip())
+        label.set_value("two\nlines")
+        self.assertEqual(label.sizeHint().height(), row_height)
+        self.assertEqual(label.display_text(), "two lines")
+        label.set_value("")
+        self.assertEqual(label.toolTip(), "")
+
+    def test_long_path_does_not_force_scroll_after_a_standard_cancel(self):
+        cancelled = "设备检查已取消。最后到达：启动检查进程。"
+        project = SimpleNamespace(root=self.root)
+        batch = SimpleNamespace(
+            root=self.root / ("long-directory" * 30) / "batch-17",
+            description="第 1 批 · 2026-12-18",
+        )
+        collection = SimpleNamespace(
+            override=False, restore=lambda: (project, batch, "")
+        )
+
+        def interact(dialog):
+            self.app.processEvents()
+            scroll = dialog.findChild(QtWidgets.QScrollArea)
+            path = dialog.findChild(common.ElidedValue, "archive_path")
+            notice = dialog.findChild(QtWidgets.QLabel, "operator_notice")
+            tail = dialog.findChild(QtWidgets.QToolButton, "development_toggle")
+            area = dialog.frameGeometry()
+            single_row = notice.fontMetrics().lineSpacing()
+            area.setHeight(
+                area.height() + single_row + dialog.content_layout.spacing() + 4
+            )
+            path_height, width = path.height(), dialog.width()
+            self.assertIn("…", path.display_text())
+            self.assertEqual(path.value, str(batch.root))
+            with patch.object(dialog, "work_area", return_value=area):
+                self.button(dialog, "设备检查").click()
+                self.app.processEvents()
+                self.assertTrue(area.contains(dialog.frameGeometry()))
+            self.assertEqual(dialog.width(), width)
+            self.assertEqual(path.height(), path_height)
+            self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
+            self.assertEqual(notice.text(), cancelled)
+            viewport = scroll.viewport()
+            self.assertTrue(
+                viewport.rect().contains(
+                    QtCore.QRect(tail.mapTo(viewport, QtCore.QPoint()), tail.size())
+                )
+            )
+
+        with (
+            patch.object(operator, "app_data_root", return_value=self.root),
+            patch.object(operator, "run_device_check", return_value=cancelled),
+        ):
+            self.run_panel(interact, collection=collection)
+
+    def test_device_notice_grows_the_panel_without_widening_it(self):
+        cancelled = "设备检查已取消。最后到达：启动检查进程。"
+        diagnostic = cancelled + "\n" + "请确认显示设备和键盘后再重试。\n" * 3
+
+        def interact(dialog):
+            self.app.processEvents()
+            dialog.resize(dialog.minimumSize())
+            self.app.processEvents()
+            width, height = dialog.width(), dialog.height()
+            scroll = dialog.findChild(QtWidgets.QScrollArea)
+            notice = dialog.findChild(QtWidgets.QLabel, "operator_notice")
+            tail = dialog.findChild(QtWidgets.QToolButton, "development_toggle")
+            device_button = self.button(dialog, "设备检查")
+            for message in (cancelled, diagnostic):
+                device_button.click()
+                self.app.processEvents()
+                self.assertEqual(notice.text(), message)
+                self.assertEqual(dialog.width(), width)
+                self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
+                viewport = scroll.viewport()
+                self.assertTrue(
+                    viewport.rect().contains(
+                        QtCore.QRect(tail.mapTo(viewport, QtCore.QPoint()), tail.size())
+                    )
+                )
+                self.assertGreaterEqual(
+                    notice.height(), notice.heightForWidth(notice.width())
+                )
+            self.assertGreater(dialog.height(), height)
+
+        with patch.object(
+            operator, "run_device_check", side_effect=[cancelled, diagnostic]
+        ):
+            self.run_panel(interact)
+
+    def test_cleared_notice_restores_manually_added_space(self):
+        message = "\n".join(["设备检查未能完成，请重试。"] * 5)
+
+        def interact(dialog):
+            self.app.processEvents()
+            dialog.resize(dialog.width(), dialog.minimumHeight() + 40)
+            self.app.processEvents()
+            width = min(dialog.maximumWidth(), dialog.width() + 60)
+            dialog.resize(width, dialog.height())
+            self.app.processEvents()
+            manual_size = dialog.size()
+            self.assertEqual(manual_size.width(), width)
+            self.button(dialog, "设备检查").click()
+            self.app.processEvents()
+            self.assertGreater(dialog.height(), manual_size.height())
+            self.assertEqual(dialog.width(), width)
+            self.button(dialog, "设备检查").click()
+            self.app.processEvents()
+            self.assertEqual(dialog.size(), manual_size)
+
+        with patch.object(operator, "run_device_check", side_effect=[message, ""]):
+            self.run_panel(interact)
+
+    def test_notice_does_not_restore_a_maximized_panel(self):
+        dialog = operator.OperatorDialog()
+        self.addCleanup(dialog.close)
+        notice = common.plain_label("设备检查已取消。")
+        dialog.content_layout.addWidget(notice)
+        dialog.fit_content()
+        dialog.show()
+        self.app.processEvents()
+        dialog.resize(dialog.width() + 60, dialog.height() + 40)
+        self.app.processEvents()
+        manual_size = dialog.size()
+
+        dialog.showMaximized()
+        self.app.processEvents()
+        notice.setText("设备检查未能完成。\n请确认显示设备后再重试。")
+        dialog.fit_content()
+        self.app.processEvents()
+        self.assertTrue(dialog.isMaximized())
+
+        dialog.showNormal()
+        self.app.processEvents()
+        notice.setText("设备检查已取消。")
+        dialog.fit_content()
+        self.app.processEvents()
+        self.assertEqual(dialog.size(), manual_size)
+
+    def test_quick_run_restores_a_maximized_panel(self):
+        start = Mock()
+        while_running = []
+
+        def interact(dialog):
+            def run_while_minimized(*_args, **_kwargs):
+                before = dialog.isMinimized()
+                with patch.object(dialog, "work_area", wraps=dialog.work_area) as area:
+                    dialog.fit_content()
+                while_running.append((before, dialog.isMinimized(), area.called))
+
+            start.side_effect = run_while_minimized
+            dialog.showMaximized()
+            self.app.processEvents()
+            dialog.findChild(QtWidgets.QToolButton, "development_toggle").click()
+            self.button(dialog, "启动快跑").click()
+            self.app.processEvents()
+            start.assert_called_once()
+            self.assertEqual(while_running, [(True, True, False)])
+            self.assertTrue(dialog.isMaximized())
+            self.assertTrue(dialog.isEnabled())
+
+        with patch.object(operator, "confirm_action", return_value=True):
+            self.run_panel(interact, start_session=start)
+
+    def test_compact_layout_preserves_access_to_actions(self):
+        project = SimpleNamespace(root=self.root)
+        batch = SimpleNamespace(
+            root=self.root / "batches" / ("a" * 32),
+            description="第 1 批 · 2026-12-18",
+        )
+        collection = SimpleNamespace(
+            override=False, restore=lambda: (project, batch, "")
+        )
+        room = QtCore.QRect(8, 8, 790, 780)
+        compact = QtCore.QRect(8, 8, 390, 350)
+
+        def interact(dialog):
+            scroll = dialog.findChild(QtWidgets.QScrollArea)
+            direction = dialog.findChild(QtWidgets.QComboBox, "sequence_assignment")
+            batch_label = dialog.findChild(QtWidgets.QLabel, "active_batch")
+            backup = self.button(dialog, "备份项目到…")
+            vp = scroll.viewport()
+
+            def visible_after_scroll(widget):
+                scroll.ensureWidgetVisible(widget, 0, 0)
+                self.app.processEvents()
+                rect = QtCore.QRect(widget.mapTo(vp, QtCore.QPoint()), widget.size())
+                self.assertTrue(vp.rect().contains(rect), widget.objectName())
+
+            # Larger text should reflow even if the monitor does not change.
+            font = QtGui.QFont("Microsoft YaHei UI", 24)
+            dialog.setFont(font)
+            self.app.processEvents()
+            with patch.object(dialog, "work_area", return_value=compact):
+                dialog.schedule_geometry_update()
+                self.app.processEvents()
+                self.assertTrue(compact.contains(dialog.frameGeometry()))
+                self.assertLess(
+                    batch_label.mapTo(vp, QtCore.QPoint()).y(),
+                    backup.mapTo(vp, QtCore.QPoint()).y(),
+                )
+                self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+                self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
+                for widget in (backup, direction, self.button(dialog, "设备检查")):
+                    visible_after_scroll(widget)
+                rehearsal_toggle = dialog.findChild(
+                    QtWidgets.QToolButton, "rehearsal_toggle"
+                )
+                rehearsal_toggle.click()
+                self.app.processEvents()
+                self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+                visible_after_scroll(self.button(dialog, "打开演练目录"))
+                rehearsal_toggle.click()
+            dialog.setFont(QtGui.QFont("Microsoft YaHei UI", 10))
+            dialog.schedule_geometry_update()
+            self.app.processEvents()
+            self.assertTrue(room.contains(dialog.frameGeometry()))
+            self.assertEqual(dialog.width(), operator.OPERATOR_WIDTH)
+            self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+            self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
+            self.assertTrue(
+                vp.rect().contains(
+                    QtCore.QRect(backup.mapTo(vp, QtCore.QPoint()), backup.size())
+                )
+            )
+
+        with (
+            patch.object(operator.OperatorDialog, "work_area", return_value=room),
+            patch.object(operator, "app_data_root", return_value=self.root),
+            patch.object(rehearsal, "list_rehearsals", return_value=["R-" + "X" * 45]),
+        ):
+            self.run_panel(interact, collection=collection)
 
     def test_registry_read_failure_blocks_launch(self):
         start = Mock()

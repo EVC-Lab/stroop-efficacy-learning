@@ -37,7 +37,14 @@ from stroop_efficacy.runtime import (
 )
 
 from .collection import request_collection
-from .common import confirm_action, open_folder, plain_label
+from .common import (
+    AdaptiveRow,
+    ElidedValue,
+    compact_combo,
+    confirm_action,
+    open_folder,
+    plain_label,
+)
 from .device_check import DEVICE_STILL_ACTIVE, device_check_pending, run_device_check
 from .project_backup import request_project_backup
 from .registration import request_registration
@@ -83,15 +90,20 @@ OPERATOR_WIDTH = 490
 class OperatorDialog(QtWidgets.QDialog):
     def __init__(self):
         super().__init__()
-        content = QtWidgets.QWidget()
-        self.content_layout = QtWidgets.QVBoxLayout(content)
-        scroll = QtWidgets.QScrollArea()
-        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(content)
+        self.content = QtWidgets.QWidget()
+        self.content_layout = QtWidgets.QVBoxLayout(self.content)
+        self.reflow = []
+        self.preferred_width = OPERATOR_WIDTH
+        self.extra_height = 0
+        self.fitting = False
+        self.state_transition = False
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setWidget(self.content)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(scroll)
+        layout.addWidget(self.scroll)
         self.geometry_update = QtCore.QTimer(self)
         self.geometry_update.setSingleShot(True)
         self.geometry_update.timeout.connect(self.fit_content)
@@ -125,24 +137,76 @@ class OperatorDialog(QtWidgets.QDialog):
     def work_area(self):
         return self.screen().availableGeometry().adjusted(8, 8, -8, -8)
 
-    def content_height(self):
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.WindowStateChange:
+            self.state_transition = True
+        if event.type() in (
+            QtCore.QEvent.Type.FontChange,
+            QtCore.QEvent.Type.StyleChange,
+            QtCore.QEvent.Type.WindowStateChange,
+        ):
+            self.schedule_geometry_update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.fitting or not self.isVisible() or not event.oldSize().isValid():
+            return
+        width_changed = event.size().width() != event.oldSize().width()
+        if not (
+            self.state_transition
+            or self.isMinimized()
+            or self.isMaximized()
+            or self.isFullScreen()
+        ):
+            if width_changed:
+                self.preferred_width = self.width()
+            if event.size().height() != event.oldSize().height():
+                self.extra_height = max(0, self.height() - self.minimumHeight())
+        if width_changed:
+            self.schedule_geometry_update()
+
+    def measure_content(self, width):
+        margins = self.content_layout.contentsMargins()
+        for reflow in self.reflow:
+            reflow(width - margins.left() - margins.right())
         self.content_layout.activate()
-        height = self.content_layout.totalHeightForWidth(self.width())
+        height = self.content_layout.totalHeightForWidth(width)
         return height if height >= 0 else self.content_layout.sizeHint().height()
 
-    def fit_content(self, *, height=None):
+    def content_height(self, width, available_height):
+        height = self.measure_content(width)
+        if height > available_height:
+            # A vertical scrollbar can add another line to wrapped content.
+            extent = self.scroll.verticalScrollBar().sizeHint().width()
+            height = self.measure_content(max(1, width - extent))
+        return height
+
+    def fit_content(self):
+        if self.isMinimized():
+            return
+        if self.isMaximized() or self.isFullScreen():
+            self.content.setMinimumHeight(
+                self.content_height(self.width(), self.height())
+            )
+            return
         area = self.work_area()
         borders = self.frameGeometry().size() - self.size()
         limit = area.size() - borders
-        self.setMaximumSize(limit)
-        self.setMinimumSize(
-            min(OPERATOR_WIDTH, limit.width()),
-            min(self.content_height(), limit.height()),
-        )
-        if height is not None:
-            self.resize(self.width(), height)
+        self.fitting = True
+        try:
+            self.setMaximumSize(limit)
+            minimum_width = min(OPERATOR_WIDTH, limit.width())
+            width = min(limit.width(), max(minimum_width, self.preferred_width))
+            height = self.content_height(width, limit.height())
+            self.content.setMinimumHeight(height)
+            self.setMinimumSize(minimum_width, min(height, limit.height()))
+            self.resize(width, min(height + self.extra_height, limit.height()))
+        finally:
+            self.fitting = False
+            self.state_transition = False
 
-        if not self.isVisible() or self.isMinimized():
+        if not self.isVisible():
             return
         frame = self.frameGeometry()
         x = max(area.left(), min(frame.x(), area.right() + 1 - frame.width()))
@@ -271,47 +335,63 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     dialog.setWindowTitle("色词 Stroop · 实验员登记")
     layout = dialog.content_layout
 
-    form = QtWidgets.QGridLayout()
-    form.setColumnStretch(1, 1)
+    form = QtWidgets.QFormLayout()
+    form.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+    form.setFieldGrowthPolicy(
+        QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+    )
+    form.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignLeft)
     code_field = QtWidgets.QLineEdit()
     code_field.setObjectName("participant_code")
     code_field.setReadOnly(True)
     code_field.setPlaceholderText("尚未选择参与者")
     new_code = QtWidgets.QPushButton("登记参与者")
     view_profile = QtWidgets.QPushButton("查看资料")
-    code_row = QtWidgets.QHBoxLayout()
+    code_row = AdaptiveRow()
     code_row.addWidget(code_field, 1)
-    code_row.addWidget(new_code)
-    code_row.addWidget(view_profile)
+    code_actions = AdaptiveRow()
+    code_actions.addWidget(new_code)
+    code_actions.addWidget(view_profile)
+    code_row.addLayout(code_actions)
     direction_field = QtWidgets.QComboBox()
     direction_field.setObjectName("sequence_assignment")
+    compact_combo(direction_field)
     direction_field.addItem("自动（按编号最后一个数字）", "自动")
+    direction_field.setAccessibleDescription("自动按参与者编号的最后一个数字分配序列。")
     direction_field.addItem("手动指定 A", "正向")
     direction_field.addItem("手动指定 B", "反向")
-    path = WrappingText(str(root) if root is not None else "尚未选择项目")
+    path = ElidedValue(str(root) if root is not None else "尚未选择项目")
     path.setObjectName("archive_path")
-    version_field = WrappingText(version)
+    version_field = ElidedValue(version, mode=QtCore.Qt.TextElideMode.ElideRight)
     version_field.setObjectName("operator_version")
-    for row, (caption, field) in enumerate(
-        (
-            ("参与者编码", code_field),
-            ("序列分配", direction_field),
-            ("保存位置" if collection is not None else "本批保存目录", path),
-            ("任务版本", version_field),
-        )
+    archive_caption = "本批保存目录"
+    if collection is not None:
+        archive_caption = "保存位置（环境变量）" if collection.override else "保存位置"
+    captions = []
+    for caption, field in (
+        ("参与者编码", code_field),
+        ("序列分配", direction_field),
+        (archive_caption, path),
+        ("任务版本", version_field),
     ):
         label = QtWidgets.QLabel(caption)
         label.setBuddy(field)
-        form.addWidget(label, row, 0)
-        if field is code_field:
-            form.addLayout(code_row, row, 1)
-        else:
-            form.addWidget(field, row, 1)
+        captions.append(label)
+        form.addRow(label, code_row if field is code_field else field)
+
+    def fit_code_row(width):
+        caption_width = max(label.sizeHint().width() for label in captions)
+        code_row.fit_width(width - caption_width - form.horizontalSpacing())
+
+    dialog.reflow.append(fit_code_row)
     if collection is not None:
         batch_label = plain_label("")
         batch_label.setObjectName("active_batch")
-        config_actions = QtWidgets.QHBoxLayout()
-        config_actions.addWidget(batch_label, 1)
+        config_row = AdaptiveRow()
+        config_row.addWidget(batch_label, 1)
+        config_actions = AdaptiveRow()
+        config_row.addLayout(config_actions)
+        dialog.reflow.append(config_row.fit_width)
         config = QtWidgets.QPushButton("采集设置")
         config.setAutoDefault(False)
         open_archive = QtWidgets.QPushButton("打开目录")
@@ -325,13 +405,14 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             width = max(top.sizeHint().width(), below.sizeHint().width())
             top.setMinimumWidth(width)
             below.setMinimumWidth(width)
-        layout.addLayout(config_actions)
+        layout.addLayout(config_row)
     layout.addLayout(form)
 
     formal_layout = QtWidgets.QVBoxLayout()
     plan_choice = QtWidgets.QComboBox()
     plan_choice.setObjectName("formal_plan_choice")
     plan_choice.setAccessibleName("要继续的采集场次")
+    compact_combo(plan_choice)
     formal_layout.addWidget(plan_choice)
     progress_widget = QtWidgets.QWidget()
     progress_widget.setObjectName("formal_progress")
@@ -342,7 +423,8 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     for line in progress_lines:
         progress_layout.addWidget(line)
     formal_layout.addWidget(progress_widget)
-    formal_buttons = QtWidgets.QHBoxLayout()
+    formal_buttons = AdaptiveRow()
+    dialog.reflow.append(formal_buttons.fit_width)
     practice = QtWidgets.QPushButton("练习")
     start = QtWidgets.QPushButton("开始任务")
     for action in (practice, start):
@@ -358,7 +440,8 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     formal_layout.addLayout(formal_buttons)
     layout.addLayout(formal_layout)
 
-    buttons = QtWidgets.QHBoxLayout()
+    buttons = AdaptiveRow()
+    dialog.reflow.append(buttons.fit_width)
     history = QtWidgets.QPushButton("查找场次")
     devices = QtWidgets.QPushButton("设备检查")
     buttons.addWidget(history)
@@ -383,6 +466,12 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     notice = plain_label(startup_notice)
     notice.setObjectName("operator_notice")
     layout.addWidget(notice)
+    notice.setVisible(bool(startup_notice))
+
+    def set_notice(message):
+        notice.setText(message)
+        notice.setVisible(bool(message))
+        dialog.fit_content()
 
     def add_disclosure(title, name, contents, *, on_open=None):
         toggle = QtWidgets.QToolButton()
@@ -396,7 +485,6 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         contents.hide()
 
         def show_contents(visible):
-            extra_height = dialog.height() - dialog.content_height()
             if visible and on_open is not None:
                 on_open()
             toggle.setArrowType(
@@ -405,7 +493,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                 else QtCore.Qt.ArrowType.RightArrow
             )
             contents.setVisible(visible)
-            dialog.fit_content(height=dialog.content_height() + max(0, extra_height))
+            dialog.fit_content()
 
         toggle.toggled.connect(show_contents)
 
@@ -415,6 +503,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             info, REHEARSAL_MODE, 1, progress, choose_stage
         ),
     )
+    dialog.reflow.append(rehearsal.fit_width)
     add_disclosure("内部演练", "rehearsal", rehearsal, on_open=rehearsal.reload)
 
     development = QtWidgets.QWidget()
@@ -424,7 +513,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     dev_layout.setFieldGrowthPolicy(
         QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
     )
-    dev_path = WrappingText(str(quick_root))
+    dev_path = ElidedValue(str(quick_root))
     dev_path.setObjectName("development_archive_path")
     dev_start = QtWidgets.QPushButton("启动快跑")
     dev_start.setAutoDefault(False)
@@ -451,15 +540,17 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
 
     def run_in_task_window(action, *args, **kwargs):
         if device_check_pending(dialog):
-            notice.setText(DEVICE_STILL_ACTIVE)
+            set_notice(DEVICE_STILL_ACTIVE)
             return None
+        state = dialog.windowState()
         dialog.setEnabled(False)
         dialog.showMinimized()
         try:
             return action(*args, **kwargs)
         finally:
             dialog.setEnabled(True)
-            dialog.showNormal()
+            dialog.setWindowState(state)
+            dialog.show()
             dialog.raise_()
             dialog.activateWindow()
 
@@ -471,14 +562,14 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                 try:
                     project.verify()
                 except CollectionError as exc:
-                    notice.setText(str(exc))
+                    set_notice(str(exc))
                     return None
                 kwargs["archive_root"] = root
                 kwargs["batch"] = batch
         return run_in_task_window(start_session, info, mode, **kwargs)
 
     def show_device_check():
-        notice.setText(run_device_check(dialog, check_devices))
+        set_notice(run_device_check(dialog, check_devices))
         dialog.raise_()
         dialog.activateWindow()
 
@@ -536,6 +627,11 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         browse_sessions(root, selected_code or "", dialog, **scope)
         update_preview()
 
+    def reset_direction():
+        with QtCore.QSignalBlocker(direction_field):
+            direction_field.setCurrentIndex(0)
+        direction_field.setToolTip(direction_field.currentText())
+
     def show_collection():
         nonlocal project, batch, root, formal_root, selected_code, last_path
         selected = request_collection(dialog, collection, project, batch)
@@ -547,10 +643,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             formal_root = batch.root if batch else root
             selected_code = last_path = None
             code_field.clear()
-            with QtCore.QSignalBlocker(direction_field):
-                direction_field.setCurrentIndex(0)
+            reset_direction()
             latest.hide()
-        notice.clear()
+        set_notice("")
         refresh_collection()
         update_preview()
 
@@ -560,9 +655,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         )
         shown_root = formal_root or root
         caption = str(shown_root) if shown_root else "尚未选择项目"
-        if collection.override:
-            caption += " · 环境变量指定项目"
-        path.setPlainText(caption)
+        path.set_value(caption)
         open_archive.setEnabled(root is not None)
         backup.setEnabled(project is not None)
         new_code.setEnabled(batch is not None)
@@ -580,11 +673,10 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             return
         code, newly_issued = result
         if newly_issued or code != selected_code:
-            with QtCore.QSignalBlocker(direction_field):
-                direction_field.setCurrentIndex(0)
+            reset_direction()
             last_path = None
             latest.hide()
-            notice.clear()
+            set_notice("")
         selected_code = code
         code_field.setText(code)
         update_preview()
@@ -628,6 +720,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                     plan_choice.addItem(f"第 {number} 场", number)
                 if displayed_plan is not None:
                     plan_choice.setCurrentIndex(plan_choice.findData(displayed_plan))
+        plan_choice.setToolTip(plan_choice.currentText())
         plan_choice.setVisible(bool(preview.choices))
         retest.setVisible(next_retest is not None)
         lines = preview.summary.splitlines()
@@ -655,7 +748,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         plan = displayed_plan
         progress = update_preview()
         if plan is None or plan != displayed_plan or progress is None:
-            notice.setText("场次进度已更新。请核对登记页后再启动。")
+            set_notice("场次进度已更新。请核对登记页后再启动。")
             return
         launch_stage(info, "formal", plan, progress, choose_stage)
 
@@ -689,7 +782,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         plan = next_retest
         update_preview()
         if plan is None or plan != next_retest:
-            notice.setText("场次进度已更新。请先核对登记页，再安排复测。")
+            set_notice("场次进度已更新。请先核对登记页，再安排复测。")
             return
         code = info["被试编号"]
         if confirm_action(
@@ -702,7 +795,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             run_stage(info, "formal", plan, "prac1", new_plan=True)
 
     def run_stage(info, mode, plan, stage, *, retry=None, new_plan=False):
-        notice.clear()
+        set_notice("")
         result = start_current(
             info,
             mode,
@@ -753,5 +846,5 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     else:
         new_code.setFocus()
     update_preview()
-    dialog.fit_content(height=dialog.content_height())
+    dialog.fit_content()
     dialog.exec()
