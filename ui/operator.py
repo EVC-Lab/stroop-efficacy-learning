@@ -364,11 +364,14 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     path.setObjectName("archive_path")
     version_field = ElidedValue(version, mode=QtCore.Qt.TextElideMode.ElideRight)
     version_field.setObjectName("operator_version")
+    archive_caption = "本批保存目录"
+    if collection is not None:
+        archive_caption = "保存位置（环境变量）" if collection.override else "保存位置"
     captions = []
     for caption, field in (
         ("参与者编码", code_field),
         ("序列分配", direction_field),
-        ("保存位置" if collection is not None else "本批保存目录", path),
+        (archive_caption, path),
         ("任务版本", version_field),
     ):
         label = QtWidgets.QLabel(caption)
@@ -624,6 +627,11 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         browse_sessions(root, selected_code or "", dialog, **scope)
         update_preview()
 
+    def reset_direction():
+        with QtCore.QSignalBlocker(direction_field):
+            direction_field.setCurrentIndex(0)
+        direction_field.setToolTip(direction_field.currentText())
+
     def show_collection():
         nonlocal project, batch, root, formal_root, selected_code, last_path
         selected = request_collection(dialog, collection, project, batch)
@@ -635,8 +643,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             formal_root = batch.root if batch else root
             selected_code = last_path = None
             code_field.clear()
-            with QtCore.QSignalBlocker(direction_field):
-                direction_field.setCurrentIndex(0)
+            reset_direction()
             latest.hide()
         set_notice("")
         refresh_collection()
@@ -648,7 +655,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         )
         shown_root = formal_root or root
         caption = str(shown_root) if shown_root else "尚未选择项目"
-        path.set_value(caption, note="环境变量指定项目" if collection.override else "")
+        path.set_value(caption)
         open_archive.setEnabled(root is not None)
         backup.setEnabled(project is not None)
         new_code.setEnabled(batch is not None)
@@ -666,8 +673,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             return
         code, newly_issued = result
         if newly_issued or code != selected_code:
-            with QtCore.QSignalBlocker(direction_field):
-                direction_field.setCurrentIndex(0)
+            reset_direction()
             last_path = None
             latest.hide()
             set_notice("")

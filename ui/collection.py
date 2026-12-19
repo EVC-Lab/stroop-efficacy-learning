@@ -78,6 +78,10 @@ def request_collection(parent, settings, project, batch):
     pick = QtWidgets.QPushButton("选择项目文件夹…")
     pick.setAutoDefault(False)
     form.addRow("项目文件夹", path)
+    source = plain_label(f"项目文件夹由环境变量 {DATA_DIR_ENV} 指定。")
+    source.setObjectName("collection_project_source")
+    form.addRow(source)
+    source.setVisible(settings.override)
     form.addRow(pending_note)
     form.addRow(pick)
     batches = QtWidgets.QComboBox()
@@ -105,10 +109,7 @@ def request_collection(parent, settings, project, batch):
 
     def refresh(selected=None):
         root = pending_path or (project.root if project else None)
-        path.set_value(
-            str(root) if root else "尚未选择",
-            note=f"来自 {DATA_DIR_ENV}" if settings.override else "",
-        )
+        path.set_value(str(root) if root else "尚未选择")
         pending_note.setVisible(pending_path is not None)
         batches.clear()
         batches.addItem("未选择批次", None)

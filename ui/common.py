@@ -27,7 +27,7 @@ class ElidedValue(QtWidgets.QLabel):
         self.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed
         )
-        self.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
         self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.ActionsContextMenu)
         copy = QtGui.QAction("复制完整内容", self)
         copy.setShortcut(QtGui.QKeySequence.StandardKey.Copy)
@@ -36,14 +36,11 @@ class ElidedValue(QtWidgets.QLabel):
         self.addAction(copy)
         self.set_value(value)
 
-    def set_value(self, value, *, note=""):
+    def set_value(self, value):
         self.value = value
         self.setText(value.replace("\r", " ").replace("\n", " "))
-        detail = escape(value)
-        if note:
-            detail += "<br>" + escape(note)
-        self.setToolTip(f"<qt>{detail}</qt>" if value or note else "")
-        self.setAccessibleDescription(value + ("\n" + note if note else ""))
+        self.setToolTip(f"<qt>{escape(value)}</qt>" if value else "")
+        self.setAccessibleDescription(value)
 
     def copy_value(self):
         QtWidgets.QApplication.clipboard().setText(self.value)
@@ -65,6 +62,15 @@ class ElidedValue(QtWidgets.QLabel):
             self.display_text(),
             QtGui.QPalette.ColorRole.WindowText,
         )
+        if self.hasFocus():
+            focus = QtWidgets.QStyleOptionFocusRect()
+            focus.initFrom(self)
+            focus.backgroundColor = self.palette().color(
+                QtGui.QPalette.ColorRole.Window
+            )
+            painter.drawPrimitive(
+                QtWidgets.QStyle.PrimitiveElement.PE_FrameFocusRect, focus
+            )
 
 
 def compact_combo(combo):
