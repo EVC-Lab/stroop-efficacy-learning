@@ -1,5 +1,7 @@
 """实验员界面共用的标签和目录入口。"""
 
+from html import escape
+
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 
@@ -13,6 +15,56 @@ def plain_label(value):
     label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
     label.setWordWrap(True)
     return label
+
+
+class ElidedValue(QtWidgets.QLabel):
+    """Show a copyable value on one line without imposing a minimum width."""
+
+    def __init__(self, value="", *, mode=QtCore.Qt.TextElideMode.ElideMiddle):
+        super().__init__()
+        self.elide_mode = mode
+        self.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Fixed
+        )
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
+        self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.ActionsContextMenu)
+        copy = QtGui.QAction("复制完整内容", self)
+        copy.setShortcut(QtGui.QKeySequence.StandardKey.Copy)
+        copy.setShortcutContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+        copy.triggered.connect(self.copy_value)
+        self.addAction(copy)
+        self.set_value(value)
+
+    def set_value(self, value, *, note=""):
+        self.value = value
+        self.setText(value.replace("\r", " ").replace("\n", " "))
+        detail = escape(value)
+        if note:
+            detail += "<br>" + escape(note)
+        self.setToolTip(f"<qt>{detail}</qt>" if value or note else "")
+        self.setAccessibleDescription(value + ("\n" + note if note else ""))
+
+    def copy_value(self):
+        QtWidgets.QApplication.clipboard().setText(self.value)
+
+    def display_text(self):
+        return self.fontMetrics().elidedText(
+            self.text(), self.elide_mode, self.contentsRect().width()
+        )
+
+    def paintEvent(self, event):
+        painter = QtWidgets.QStylePainter(self)
+        painter.drawItemText(
+            self.contentsRect(),
+            int(
+                QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter
+            ),
+            self.palette(),
+            self.isEnabled(),
+            self.display_text(),
+            QtGui.QPalette.ColorRole.WindowText,
+        )
 
 
 def compact_combo(combo):

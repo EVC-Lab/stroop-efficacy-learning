@@ -1881,9 +1881,9 @@ class PsychoPyDialogTests(unittest.TestCase):
                 assert not start.isEnabled()
                 select_registered_code(panel, code)
 
-            assert panel.findChild(
-                QtWidgets.QTextEdit, "archive_path"
-            ).toPlainText() == str(self.root)
+            assert panel.findChild(QtWidgets.QLabel, "archive_path").text() == str(
+                self.root
+            )
             select_registered_code(panel, code, check_unknown=True)
             check_panel_layout(panel)
             assert check_panel(panel).text() == code
@@ -2156,8 +2156,8 @@ class PsychoPyDialogTests(unittest.TestCase):
 
         def interact(panel):
             panel.findChild(QtWidgets.QToolButton, "development_toggle").click()
-            path = panel.findChild(QtWidgets.QTextEdit, "development_archive_path")
-            quick_root = Path(path.toPlainText())
+            path = panel.findChild(QtWidgets.QLabel, "development_archive_path")
+            quick_root = Path(path.text())
             assert (
                 quick_root.name == "quick"
                 and quick_root.parent.parent == self.root / "temp"
@@ -2208,7 +2208,7 @@ class PsychoPyDialogTests(unittest.TestCase):
             result = panel.findChild(QtWidgets.QTextEdit, "session_result")
             direction = panel.findChild(QtWidgets.QComboBox, "sequence_assignment")
             temporary_path = panel.findChild(
-                QtWidgets.QTextEdit, "development_archive_path"
+                QtWidgets.QLabel, "development_archive_path"
             )
             quick_start = button(panel, "启动快跑")
 
@@ -2229,7 +2229,7 @@ class PsychoPyDialogTests(unittest.TestCase):
                     )
                     assert f"效能序列 {sequence}" in dialog.text()
                     assert (
-                        str(Path(temporary_path.toPlainText()) / code)
+                        str(Path(temporary_path.text()) / code)
                         in dialog.informativeText()
                     )
                     assert "快跑" in dialog.text()
@@ -2240,7 +2240,7 @@ class PsychoPyDialogTests(unittest.TestCase):
                 check_panel(panel)
                 if len(paths) > saved_count:
                     assert paths[-1].parent == (
-                        Path(temporary_path.toPlainText()) / confirmations[-1]
+                        Path(temporary_path.text()) / confirmations[-1]
                     )
 
             def check_completed():

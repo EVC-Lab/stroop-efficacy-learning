@@ -388,8 +388,8 @@ def verify_operator(settings, project, first, second, code):
         nonlocal disconnect_on_practice, project_available
         button(dialog, "登记参与者").click()
         field = dialog.findChild(QtWidgets.QLineEdit, "participant_code")
-        path = dialog.findChild(QtWidgets.QTextEdit, "archive_path")
-        assert field.text() == code and "环境变量指定项目" in path.toPlainText()
+        path = dialog.findChild(QtWidgets.QLabel, "archive_path")
+        assert field.text() == code and "环境变量指定项目" in path.toolTip()
 
         settings_button = button(dialog, "采集设置")
         for _ in range(2):
@@ -422,10 +422,10 @@ def verify_operator(settings, project, first, second, code):
         assert field.text() == ""
         active = dialog.findChild(QtWidgets.QLabel, "active_batch")
         assert second.description in active.text()
-        assert str(second.root) in path.toPlainText()
+        assert str(second.root) in path.text()
         assert not button(dialog, "练习").isEnabled()
-        path = dialog.findChild(QtWidgets.QTextEdit, "development_archive_path")
-        assert path.toPlainText() == str(quick_archive / "quick")
+        path = dialog.findChild(QtWidgets.QLabel, "development_archive_path")
+        assert path.text() == str(quick_archive / "quick")
 
     with (
         patch.object(operator.OperatorDialog, "exec", drive),

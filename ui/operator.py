@@ -37,13 +37,15 @@ from stroop_efficacy.runtime import (
 )
 
 from .collection import request_collection
-from .common import AdaptiveRow, compact_combo, confirm_action, open_folder, plain_label
-from .device_check import (
-    DEVICE_CHECK_CANCELLED,
-    DEVICE_STILL_ACTIVE,
-    device_check_pending,
-    run_device_check,
+from .common import (
+    AdaptiveRow,
+    ElidedValue,
+    compact_combo,
+    confirm_action,
+    open_folder,
+    plain_label,
 )
+from .device_check import DEVICE_STILL_ACTIVE, device_check_pending, run_device_check
 from .project_backup import request_project_backup
 from .registration import request_registration
 from .rehearsal import RehearsalControls
@@ -358,9 +360,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     direction_field.setAccessibleDescription("自动按参与者编号的最后一个数字分配序列。")
     direction_field.addItem("手动指定 A", "正向")
     direction_field.addItem("手动指定 B", "反向")
-    path = WrappingText(str(root) if root is not None else "尚未选择项目")
+    path = ElidedValue(str(root) if root is not None else "尚未选择项目")
     path.setObjectName("archive_path")
-    version_field = WrappingText(version)
+    version_field = ElidedValue(version, mode=QtCore.Qt.TextElideMode.ElideRight)
     version_field.setObjectName("operator_version")
     captions = []
     for caption, field in (
@@ -436,6 +438,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     layout.addLayout(formal_layout)
 
     buttons = AdaptiveRow()
+    dialog.reflow.append(buttons.fit_width)
     history = QtWidgets.QPushButton("查找场次")
     devices = QtWidgets.QPushButton("设备检查")
     buttons.addWidget(history)
@@ -455,41 +458,14 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         local_environment.setAutoDefault(False)
         local_environment.clicked.connect(lambda: show_local_environment(dialog))
         buttons.addWidget(local_environment)
-    cancelled_status = plain_label(DEVICE_CHECK_CANCELLED)
-    cancelled_status.setWordWrap(False)
-    cancelled_status.setObjectName("device_cancelled_status")
-    cancelled_status.hide()
-    tools_row = QtWidgets.QHBoxLayout()
-    tools_row.addLayout(buttons)
-    tools_row.addWidget(cancelled_status)
-    tools_row.addStretch()
-    layout.addLayout(tools_row)
-
-    def fit_tools(width):
-        buttons.fit_width(width)
-        inline_width = (
-            buttons.row_width()
-            + tools_row.spacing()
-            + cancelled_status.sizeHint().width()
-        )
-        cancelled_status.setVisible(
-            bool(cancelled_status.toolTip()) and inline_width <= width
-        )
-
-    dialog.reflow.append(fit_tools)
+    buttons.addStretch()
+    layout.addLayout(buttons)
     notice = plain_label(startup_notice)
     notice.setObjectName("operator_notice")
     layout.addWidget(notice)
     notice.setVisible(bool(startup_notice))
 
-    def set_notice(message, *, cancelled=False):
-        detail = message if cancelled else ""
-        cancelled_status.setToolTip(detail)
-        cancelled_status.setAccessibleDescription(detail)
-        devices.setToolTip(detail)
-        devices.setAccessibleDescription(detail)
-        if cancelled:
-            message = ""
+    def set_notice(message):
         notice.setText(message)
         notice.setVisible(bool(message))
         dialog.fit_content()
@@ -534,7 +510,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     dev_layout.setFieldGrowthPolicy(
         QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
     )
-    dev_path = WrappingText(str(quick_root))
+    dev_path = ElidedValue(str(quick_root))
     dev_path.setObjectName("development_archive_path")
     dev_start = QtWidgets.QPushButton("启动快跑")
     dev_start.setAutoDefault(False)
@@ -590,15 +566,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         return run_in_task_window(start_session, info, mode, **kwargs)
 
     def show_device_check():
-        message = run_device_check(dialog, check_devices)
-        cancelled = message.startswith(DEVICE_CHECK_CANCELLED)
-        set_notice(message, cancelled=cancelled)
+        set_notice(run_device_check(dialog, check_devices))
         dialog.raise_()
         dialog.activateWindow()
-        if cancelled and cancelled_status.isHidden():
-            QtWidgets.QToolTip.showText(
-                devices.mapToGlobal(devices.rect().bottomLeft()), message, devices
-            )
 
     def show_result(result, code, mode, *, plan=None, stage=None):
         nonlocal last_path
@@ -678,9 +648,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         )
         shown_root = formal_root or root
         caption = str(shown_root) if shown_root else "尚未选择项目"
-        if collection.override:
-            caption += " · 环境变量指定项目"
-        path.setPlainText(caption)
+        path.set_value(caption, note="环境变量指定项目" if collection.override else "")
         open_archive.setEnabled(root is not None)
         backup.setEnabled(project is not None)
         new_code.setEnabled(batch is not None)

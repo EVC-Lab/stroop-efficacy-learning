@@ -9,7 +9,7 @@ from stroop_efficacy.collection import Batch, CollectionError, Project
 from stroop_efficacy.registration import export_batch_links
 from stroop_efficacy.runtime import DATA_DIR_ENV, default_archive_root
 
-from .common import plain_label
+from .common import ElidedValue, plain_label
 
 
 _PENDING_FIRST_BATCH = "new-project-first-batch"
@@ -69,10 +69,16 @@ def request_collection(parent, settings, project, batch):
     dialog.setWindowTitle("采集设置")
     dialog.setMinimumWidth(480)
     form = QtWidgets.QFormLayout(dialog)
-    path = plain_label("")
+    form.setFieldGrowthPolicy(
+        QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+    )
+    path = ElidedValue("尚未选择")
+    path.setObjectName("collection_project_path")
+    pending_note = plain_label("将在此建立采集项目。")
     pick = QtWidgets.QPushButton("选择项目文件夹…")
     pick.setAutoDefault(False)
     form.addRow("项目文件夹", path)
+    form.addRow(pending_note)
     form.addRow(pick)
     batches = QtWidgets.QComboBox()
     batches.setObjectName("collection_batch_choice")
@@ -98,11 +104,12 @@ def request_collection(parent, settings, project, batch):
     pending_path = None
 
     def refresh(selected=None):
-        suffix = f" · 来自 {DATA_DIR_ENV}" if settings.override else ""
-        caption = str(project.root) if project else "尚未选择"
-        if pending_path is not None:
-            caption = f"{pending_path}\n将在此建立采集项目。"
-        path.setText(caption + suffix)
+        root = pending_path or (project.root if project else None)
+        path.set_value(
+            str(root) if root else "尚未选择",
+            note=f"来自 {DATA_DIR_ENV}" if settings.override else "",
+        )
+        pending_note.setVisible(pending_path is not None)
         batches.clear()
         batches.addItem("未选择批次", None)
         apply.setEnabled(project is not None or pending_path is not None)
