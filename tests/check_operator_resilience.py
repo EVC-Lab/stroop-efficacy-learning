@@ -512,21 +512,12 @@ class OperatorResilienceTests(unittest.TestCase):
         ):
             self.run_panel(interact)
 
-    def test_stale_retest_plan_is_not_started(self):
-        progress = SimpleNamespace(
-            blocked_reason=lambda *_args, **_kwargs: "",
-            summary=lambda **_kwargs: "已完成",
-        )
-        participant = SimpleNamespace(
-            plan_candidates=lambda: [1],
-            next_retest_plan=Mock(side_effect=[2, None]),
-            for_plan=lambda _plan: progress,
-        )
+    def assert_updated_progress_blocks_launch(self, button, **progress_result):
         start = Mock()
 
         def interact(dialog):
             self.button(dialog, "登记参与者").click()
-            self.button(dialog, "安排复测").click()
+            self.button(dialog, button).click()
             self.assertTrue(
                 any(
                     "场次进度已更新" in label.text()
@@ -539,10 +530,22 @@ class OperatorResilienceTests(unittest.TestCase):
                 operator, "request_registration", return_value=("S001", False)
             ),
             patch.object(operator, "require_registered_code"),
-            patch.object(operator, "participant_progress", return_value=participant),
+            patch.object(operator, "participant_progress", **progress_result),
         ):
             self.run_panel(interact, start_session=start)
         start.assert_not_called()
+
+    def test_stale_retest_plan_is_not_started(self):
+        progress = SimpleNamespace(
+            blocked_reason=lambda *_args, **_kwargs: "",
+            summary=lambda **_kwargs: "已完成",
+        )
+        participant = SimpleNamespace(
+            plan_candidates=lambda: [1],
+            next_retest_plan=Mock(side_effect=[2, None]),
+            for_plan=lambda _plan: progress,
+        )
+        self.assert_updated_progress_blocks_launch("安排复测", return_value=participant)
 
     def test_declining_retest_does_not_start_new_session(self):
         progress = SimpleNamespace(
@@ -591,97 +594,57 @@ class OperatorResilienceTests(unittest.TestCase):
                 for_plan=lambda _plan: progress,
             )
 
-        start = Mock()
+        self.assert_updated_progress_blocks_launch(
+            "开始任务", side_effect=[participant(1), participant(2)]
+        )
 
+    def test_practice_selection_does_not_launch_when_cancelled_or_stale(self):
         def interact(dialog):
             self.button(dialog, "登记参与者").click()
-            self.button(dialog, "开始任务").click()
-            self.assertTrue(
-                any(
-                    "场次进度已更新" in label.text()
-                    for label in dialog.findChildren(QtWidgets.QLabel)
-                )
+            self.button(dialog, "练习").click()
+
+        for selected in (None, "prac1"):
+            stale = False
+
+            def blocked_reason(stage, **_kwargs):
+                return "练习进度已更新" if stale and stage == "prac1" else ""
+
+            def choose_practice(*_args):
+                nonlocal stale
+                stale = selected is not None
+                return selected
+
+            progress = SimpleNamespace(
+                blocked_reason=blocked_reason, summary=lambda **_kwargs: "可开始"
             )
-
-        with (
-            patch.object(
-                operator, "request_registration", return_value=("S001", False)
-            ),
-            patch.object(operator, "require_registered_code"),
-            patch.object(
-                operator,
-                "participant_progress",
-                side_effect=[participant(1), participant(2)],
-            ),
-        ):
-            self.run_panel(interact, start_session=start)
-        start.assert_not_called()
-
-    def test_cancelled_practice_does_not_start_session(self):
-        progress = SimpleNamespace(
-            blocked_reason=lambda *_args, **_kwargs: "",
-            summary=lambda **_kwargs: "可开始",
-        )
-        participant = SimpleNamespace(
-            plan_candidates=lambda: [1],
-            next_retest_plan=lambda: None,
-            for_plan=lambda _plan: progress,
-        )
-        start = Mock()
-
-        def interact(dialog):
-            self.button(dialog, "登记参与者").click()
-            self.button(dialog, "练习").click()
-
-        with (
-            patch.object(
-                operator, "request_registration", return_value=("S001", False)
-            ),
-            patch.object(operator, "require_registered_code"),
-            patch.object(operator, "participant_progress", return_value=participant),
-            patch.object(operator, "choose_practice", return_value=None),
-        ):
-            self.run_panel(interact, start_session=start)
-        start.assert_not_called()
-
-    def test_stage_blocked_while_practice_choice_is_open_is_rejected(self):
-        state = {"blocked": False}
-
-        def blocked_reason(stage, **_kwargs):
-            return "练习进度已更新" if state["blocked"] and stage == "prac1" else ""
-
-        progress = SimpleNamespace(
-            blocked_reason=blocked_reason,
-            summary=lambda **_kwargs: "可开始",
-        )
-        participant = SimpleNamespace(
-            plan_candidates=lambda: [1],
-            next_retest_plan=lambda: None,
-            for_plan=lambda _plan: progress,
-        )
-        start = Mock()
-
-        def choose_practice(*_args):
-            state["blocked"] = True
-            return "prac1"
-
-        def interact(dialog):
-            self.button(dialog, "登记参与者").click()
-            self.button(dialog, "练习").click()
-
-        with (
-            patch.object(
-                operator, "request_registration", return_value=("S001", False)
-            ),
-            patch.object(operator, "require_registered_code"),
-            patch.object(operator, "participant_progress", return_value=participant),
-            patch.object(operator, "choose_practice", side_effect=choose_practice),
-            patch.object(QtWidgets.QMessageBox, "warning") as warning,
-        ):
-            self.run_panel(interact, start_session=start)
-        warning.assert_called_once()
-        self.assertIn("练习进度已更新", warning.call_args.args[2])
-        start.assert_not_called()
+            participant = SimpleNamespace(
+                plan_candidates=lambda: [1],
+                next_retest_plan=lambda: None,
+                for_plan=lambda _plan: progress,
+            )
+            start = Mock()
+            with (
+                self.subTest(selected=selected),
+                patch.object(
+                    operator, "request_registration", return_value=("S001", False)
+                ),
+                patch.object(operator, "require_registered_code"),
+                patch.object(
+                    operator, "participant_progress", return_value=participant
+                ),
+                patch.object(
+                    operator, "choose_practice", side_effect=choose_practice
+                ) as choose,
+                patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            ):
+                self.run_panel(interact, start_session=start)
+                choose.assert_called_once()
+                start.assert_not_called()
+                if selected is None:
+                    warning.assert_not_called()
+                else:
+                    warning.assert_called_once()
+                    self.assertIn("练习进度已更新", warning.call_args.args[2])
 
     def test_panel_uses_size_hint_when_layout_has_no_width_height(self):
         with patch.object(
