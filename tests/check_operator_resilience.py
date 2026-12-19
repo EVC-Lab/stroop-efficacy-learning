@@ -244,13 +244,18 @@ class OperatorResilienceTests(unittest.TestCase):
             self.app.processEvents()
             dialog.resize(dialog.width(), dialog.minimumHeight() + 40)
             self.app.processEvents()
-            manual_height = dialog.height()
+            width = min(dialog.maximumWidth(), dialog.width() + 60)
+            dialog.resize(width, dialog.height())
+            self.app.processEvents()
+            manual_size = dialog.size()
+            self.assertEqual(manual_size.width(), width)
             self.button(dialog, "设备检查").click()
             self.app.processEvents()
-            self.assertGreater(dialog.height(), manual_height)
+            self.assertGreater(dialog.height(), manual_size.height())
+            self.assertEqual(dialog.width(), width)
             self.button(dialog, "设备检查").click()
             self.app.processEvents()
-            self.assertEqual(dialog.height(), manual_height)
+            self.assertEqual(dialog.size(), manual_size)
 
         with patch.object(operator, "run_device_check", side_effect=[message, ""]):
             self.run_panel(interact)
@@ -282,15 +287,24 @@ class OperatorResilienceTests(unittest.TestCase):
         self.assertEqual(dialog.size(), manual_size)
 
     def test_quick_run_restores_a_maximized_panel(self):
-        start = Mock(return_value=None)
+        start = Mock()
+        while_running = []
 
         def interact(dialog):
+            def run_while_minimized(*_args, **_kwargs):
+                before = dialog.isMinimized()
+                with patch.object(dialog, "work_area", wraps=dialog.work_area) as area:
+                    dialog.fit_content()
+                while_running.append((before, dialog.isMinimized(), area.called))
+
+            start.side_effect = run_while_minimized
             dialog.showMaximized()
             self.app.processEvents()
             dialog.findChild(QtWidgets.QToolButton, "development_toggle").click()
             self.button(dialog, "启动快跑").click()
             self.app.processEvents()
             start.assert_called_once()
+            self.assertEqual(while_running, [(True, True, False)])
             self.assertTrue(dialog.isMaximized())
             self.assertTrue(dialog.isEnabled())
 
