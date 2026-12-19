@@ -1752,6 +1752,107 @@ class PsychoPyDialogTests(unittest.TestCase):
         assert {record.code for record in updated_records} == {code, "S002"}
         assert all(record.identity == after for record in updated_records)
 
+    def test_refresh_warning_escape_allows_normal_formal_restart(self):
+        code = issue_code(self.root, "QA-Refresh-Restart")
+        previous = [
+            record_stage(self.root, code, 1, stage, "completed")
+            for stage in archive.PRACTICE_STAGES
+        ]
+        clock = VirtualClock()
+        keyboard = ScriptedKeyboard(clock.getTime)
+        measured = iter((None, 1 / clock.frame_period))
+        screens = []
+        attempts = []
+
+        class EscapeAtFirstScreen(VirtualStim):
+            def draw(self):
+                screens.append(self.text)
+                keyboard.queue("escape", clock.getTime() + clock.frame_period / 2)
+
+        def open_window(_settings):
+            return SimpleNamespace(
+                flip=clock.flip,
+                monitorFramePeriod=clock.frame_period,
+                getActualFrameRate=lambda **_: next(measured),
+                setMouseVisible=Mock(),
+                close=Mock(),
+            )
+
+        def bounded_wait(seconds, **kwargs):
+            clock.wait(seconds, **kwargs)
+            assert clock.getTime() < 2, "Synthetic Esc was not handled"
+
+        def launch(info, mode, **kwargs):
+            result = launcher.start_session(info, mode, self.root, **kwargs)
+            attempts.append(result)
+            return result
+
+        def verify_attempt(result):
+            self.assertEqual(result.status, "interrupted", result.detail)
+            meta, recovered = read_session_snapshot(result.path)
+            self.assertFalse(recovered)
+            self.assertEqual(meta["session_status"], "interrupted")
+            self.assertEqual(meta["stage"], "main")
+            self.assertFalse(meta["main_confirmed"])
+            self.assertEqual(meta["tables"]["trials"]["row_count"], 0)
+            self.assertEqual(meta["tables"]["intervals"]["row_count"], 0)
+            return meta
+
+        def interact(panel):
+            select_registered_code(panel, code)
+            start = button(panel, "开始任务")
+            result_text = panel.findChild(QtWidgets.QTextEdit, "session_result")
+            expected_sequence = "B" if archive.performance_first(code) else "A"
+            self.assertIn(f"效能序列 {expected_sequence}", progress_text(panel))
+            with patch.object(
+                operator_ui, "confirm_action", return_value=False
+            ) as retry:
+                start.click()
+                check_panel(panel)
+                self.assertTrue(start.isEnabled())
+                self.assertIn("已中断", result_text.toPlainText())
+                first = verify_attempt(attempts[0])
+                self.assertTrue(screens[0].startswith("未测得稳定的屏幕刷新率"))
+                self.assertIsNone(first["refresh_hz"])
+                self.assertFalse(
+                    formal_progress(self.root, code, 1).has_unfinished_attempt("main")
+                )
+                start.click()
+                check_panel(panel)
+                retry.assert_not_called()
+            self.assertEqual(len(screens), 2)
+            expected_intro = task.load_instructions().text("正式任务 · 准备环节")
+            self.assertEqual(screens[1], expected_intro)
+            second = verify_attempt(attempts[1])
+            self.assertNotEqual(attempts[0].path, attempts[1].path)
+            self.assertEqual(second["refresh_hz"], 1 / clock.frame_period)
+            for meta in (first, second):
+                self.assertEqual(meta["main_schedule"]["sequence"], expected_sequence)
+                self.assertEqual(meta["plan_index"], 1)
+                self.assertEqual(meta["participant_code"], code)
+            self.assertEqual(verify_attempt(attempts[0]), first)
+            for path in previous:
+                meta, recovered = read_session_snapshot(path)
+                self.assertFalse(recovered)
+                self.assertEqual(meta["session_status"], "completed")
+
+        with (
+            patch.object(launcher, "open_timed_keyboard", return_value=keyboard),
+            patch.object(task, "open_task_window", open_window),
+            patch.object(
+                task,
+                "visual",
+                SimpleNamespace(
+                    TextStim=EscapeAtFirstScreen,
+                    Rect=VirtualStim,
+                    Line=VirtualStim,
+                    Circle=VirtualStim,
+                ),
+            ),
+            patch.object(task.core, "wait", bounded_wait),
+        ):
+            self.run_panel(interact, start_session=launch)
+
     def test_formal(self):
         """同一窗口完成三轮练习、中断与重试、正式启动、复测和多场次选择。"""
         first = issue_code(self.root, "QA-UI-First")
