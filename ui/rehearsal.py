@@ -11,7 +11,7 @@ from stroop_efficacy.rehearsal import (
     require_rehearsal_owner,
 )
 
-from .common import open_folder, plain_label
+from .common import AdaptiveRow, compact_combo, open_folder, plain_label
 
 
 class RehearsalControls(QtWidgets.QWidget):
@@ -25,10 +25,11 @@ class RehearsalControls(QtWidgets.QWidget):
         controls = QtWidgets.QVBoxLayout(self)
         controls.setContentsMargins(16, 0, 0, 0)
 
-        records = QtWidgets.QHBoxLayout()
+        records = AdaptiveRow()
         self.records = QtWidgets.QComboBox()
         self.records.setObjectName("rehearsal_record")
         self.records.setAccessibleName("演练记录")
+        compact_combo(self.records)
         records.addWidget(self.records, 1)
         create = QtWidgets.QPushButton("新建演练")
         create.setAutoDefault(False)
@@ -43,7 +44,7 @@ class RehearsalControls(QtWidgets.QWidget):
         self.status.setObjectName("rehearsal_progress")
         controls.addWidget(self.status)
 
-        actions = QtWidgets.QHBoxLayout()
+        actions = AdaptiveRow()
         self.practice = QtWidgets.QPushButton("练习检测")
         self.start = QtWidgets.QPushButton("任务检测")
         for button in (self.practice, self.start):
@@ -51,10 +52,16 @@ class RehearsalControls(QtWidgets.QWidget):
             actions.addWidget(button)
         actions.addStretch(1)
         controls.addLayout(actions)
+        self.adaptive_rows = records, actions
         create.clicked.connect(self.new_record)
         self.records.currentIndexChanged.connect(self.update_progress)
         self.practice.clicked.connect(lambda: self.launch(choose_stage=True))
         self.start.clicked.connect(lambda: self.launch(choose_stage=False))
+
+    def fit_width(self, width):
+        margins = self.layout().contentsMargins()
+        for row in self.adaptive_rows:
+            row.fit_width(width - margins.left() - margins.right())
 
     def reload(self, *, select=None):
         selected = select or self.records.currentData()
@@ -72,6 +79,7 @@ class RehearsalControls(QtWidgets.QWidget):
                     self.records.setCurrentIndex(self.records.findData(selected))
             else:
                 self.records.addItem("尚无演练记录")
+        self.records.setToolTip(self.records.currentText())
         self.update_progress()
 
     def open_archive(self):
