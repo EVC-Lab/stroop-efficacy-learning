@@ -202,35 +202,131 @@ class OperatorResilienceTests(unittest.TestCase):
 
         self.run_panel(interact, check_devices=fail_device_check)
 
-    def test_device_notice_grows_the_panel_without_widening_it(self):
+    def test_device_cancel_uses_the_button_row_at_the_screen_height_limit(self):
         cancelled = "设备检查已取消。最后到达：启动检查进程。"
-        diagnostic = cancelled + "\n" + "请确认显示设备和键盘后再重试。\n" * 3
+        project = SimpleNamespace(root=self.root)
+        batch = SimpleNamespace(
+            root=self.root / "batches" / ("a" * 32),
+            description="第 1 批 · 2026-12-18",
+        )
+        collection = SimpleNamespace(
+            override=False, restore=lambda: (project, batch, "")
+        )
 
         def interact(dialog):
             self.app.processEvents()
-            dialog.resize(dialog.minimumSize())
+            scroll = dialog.findChild(QtWidgets.QScrollArea)
+            tail = dialog.findChild(QtWidgets.QToolButton, "development_toggle")
+            path = dialog.findChild(QtWidgets.QTextEdit, "archive_path")
+            inline = dialog.findChild(QtWidgets.QLabel, "device_cancelled_status")
+            notice = dialog.findChild(QtWidgets.QLabel, "operator_notice")
+            devices = self.button(dialog, "设备检查")
+            size, viewport = dialog.size(), scroll.viewport()
+            self.assertFalse(inline.isVisible())
+            original = [widget.geometry() for widget in (path, tail, devices)]
+            screen_limit = dialog.frameGeometry()
+            with patch.object(dialog, "work_area", return_value=screen_limit):
+                devices.click()
+                self.app.processEvents()
+            self.assertEqual(dialog.size(), size)
+            self.assertEqual(
+                [widget.geometry() for widget in (path, tail, devices)], original
+            )
+            self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
+            self.assertFalse(notice.isVisible())
+            self.assertTrue(inline.isVisible())
+            self.assertEqual(inline.text(), "设备检查已取消。")
+            self.assertEqual(inline.toolTip(), cancelled)
+            self.assertEqual(inline.accessibleDescription(), cancelled)
+            self.assertGreater(inline.geometry().left(), devices.geometry().right())
+            self.assertTrue(
+                viewport.rect().contains(
+                    QtCore.QRect(tail.mapTo(viewport, QtCore.QPoint()), tail.size())
+                )
+            )
+
+        with (
+            patch.object(operator, "app_data_root", return_value=self.root),
+            patch.object(operator, "run_device_check", return_value=cancelled),
+        ):
+            self.run_panel(interact, collection=collection)
+
+    def test_device_cancel_on_a_narrow_panel_does_not_reflow_buttons(self):
+        cancelled = "设备检查已取消。最后到达：启动检查进程。"
+        area = QtCore.QRect(8, 8, 390, 350)
+
+        def interact(dialog):
+            dialog.setFont(QtGui.QFont("Microsoft YaHei UI", 24))
+            self.app.processEvents()
+            scroll = dialog.findChild(QtWidgets.QScrollArea)
+            devices = self.button(dialog, "设备检查")
+            tail = dialog.findChild(QtWidgets.QToolButton, "development_toggle")
+            inline = dialog.findChild(QtWidgets.QLabel, "device_cancelled_status")
+            size = dialog.size()
+            before = (
+                devices.geometry(),
+                tail.geometry(),
+                scroll.verticalScrollBar().maximum(),
+            )
+            with patch.object(QtWidgets.QToolTip, "showText") as show_tooltip:
+                devices.click()
+                self.app.processEvents()
+            show_tooltip.assert_called_once_with(
+                devices.mapToGlobal(devices.rect().bottomLeft()), cancelled, devices
+            )
+            self.assertEqual(dialog.size(), size)
+            self.assertEqual(
+                (
+                    devices.geometry(),
+                    tail.geometry(),
+                    scroll.verticalScrollBar().maximum(),
+                ),
+                before,
+            )
+            self.assertFalse(inline.isVisible())
+            self.assertEqual(devices.toolTip(), cancelled)
+            self.assertEqual(devices.accessibleDescription(), cancelled)
+
+        with (
+            patch.object(operator.OperatorDialog, "work_area", return_value=area),
+            patch.object(operator, "run_device_check", return_value=cancelled),
+        ):
+            self.run_panel(interact)
+
+    def test_device_failure_replaces_cancel_with_full_diagnostic(self):
+        cancelled = "设备检查已取消。最后到达：启动检查进程。"
+        diagnostic = "设备检查未能完成。\n" + "\n".join(
+            ["请确认显示设备和键盘后再重试。"] * 3
+        )
+
+        def interact(dialog):
             self.app.processEvents()
             width, height = dialog.width(), dialog.height()
             scroll = dialog.findChild(QtWidgets.QScrollArea)
             notice = dialog.findChild(QtWidgets.QLabel, "operator_notice")
+            inline = dialog.findChild(QtWidgets.QLabel, "device_cancelled_status")
             tail = dialog.findChild(QtWidgets.QToolButton, "development_toggle")
             device_button = self.button(dialog, "设备检查")
-            for message in (cancelled, diagnostic):
-                device_button.click()
-                self.app.processEvents()
-                self.assertEqual(notice.text(), message)
-                self.assertEqual(dialog.width(), width)
-                self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
-                viewport = scroll.viewport()
-                self.assertTrue(
-                    viewport.rect().contains(
-                        QtCore.QRect(tail.mapTo(viewport, QtCore.QPoint()), tail.size())
-                    )
-                )
-                self.assertGreaterEqual(
-                    notice.height(), notice.heightForWidth(notice.width())
-                )
+            device_button.click()
+            self.app.processEvents()
+            self.assertTrue(inline.isVisible())
+            device_button.click()
+            self.app.processEvents()
+            self.assertFalse(inline.isVisible())
+            self.assertEqual(inline.toolTip(), "")
+            self.assertEqual(notice.text(), diagnostic)
+            self.assertEqual(dialog.width(), width)
             self.assertGreater(dialog.height(), height)
+            self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
+            viewport = scroll.viewport()
+            self.assertTrue(
+                viewport.rect().contains(
+                    QtCore.QRect(tail.mapTo(viewport, QtCore.QPoint()), tail.size())
+                )
+            )
+            self.assertGreaterEqual(
+                notice.height(), notice.heightForWidth(notice.width())
+            )
 
         with patch.object(
             operator, "run_device_check", side_effect=[cancelled, diagnostic]

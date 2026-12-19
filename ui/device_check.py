@@ -25,9 +25,11 @@ STAGE_TEXT = {
     Stage.READY: "等待按键与中文显示确认",
     Stage.CLEANUP: "关闭检查窗口和键盘",
 }
+DEVICE_CHECK_CANCELLED = "设备检查已取消。"
+
 RESULTS = {
     Outcome.PASSED: "设备检查通过。四个响应键已收到，中文显示已确认。",
-    Outcome.CANCELLED: "设备检查已取消。",
+    Outcome.CANCELLED: DEVICE_CHECK_CANCELLED,
     Outcome.INPUT_TIMEOUT: "按键确认已超时。请检查显示和键盘后重试。",
     Outcome.OPENGL: (
         "设备检查未能创建实验窗口：当前图形环境未提供 OpenGL 2.0 或更高版本。"
@@ -82,7 +84,7 @@ class DeviceCheckDialog(QtWidgets.QDialog):
 
     def reject(self):
         step = STAGE_TEXT[self.stage.value]
-        self.stop(f"设备检查已取消。最后到达：{step}。")
+        self.stop(f"{DEVICE_CHECK_CANCELLED}最后到达：{step}。")
 
     def closeEvent(self, event):
         event.ignore()
