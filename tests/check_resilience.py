@@ -1,6 +1,7 @@
 """Verify archive, registration, and runtime failure paths with synthetic data."""
 
 import errno
+import hashlib
 import json
 import os
 import random
@@ -390,6 +391,47 @@ class ResilienceTests(unittest.TestCase):
         self.assertEqual(
             [call.kwargs["timeout"] for call in git.call_args_list], [10] * 6
         )
+
+    def test_code_version_keeps_source_hashes_when_git_is_unavailable(self):
+        entrypoint = self.root / "run.py"
+        module = self.root / "stroop_efficacy" / "session_data.py"
+        module.parent.mkdir()
+        instructions = module.with_name("instructions.md")
+        payloads = {
+            entrypoint: b"# task entrypoint",
+            module: b"# task module",
+            instructions: b"synthetic instructions",
+        }
+        for file, payload in payloads.items():
+            file.write_bytes(payload)
+        for failure in (
+            FileNotFoundError("git"),
+            subprocess.CalledProcessError(1, ["git", "ls-files"]),
+            subprocess.TimeoutExpired(["git", "ls-files"], 2),
+        ):
+            with (
+                self.subTest(error=type(failure).__name__),
+                patch.object(session_data, "__file__", str(module)),
+                patch.object(runtime, "bundled_build_info", return_value=None),
+                patch.object(
+                    session_data.subprocess, "check_output", side_effect=failure
+                ) as git,
+            ):
+                commit, entry_hash, hashes = session_data.code_version(entrypoint)
+            git.assert_called_once()
+            self.assertEqual(commit, "unknown")
+            self.assertEqual(
+                entry_hash, hashlib.sha256(payloads[entrypoint]).hexdigest()
+            )
+            self.assertEqual(
+                hashes,
+                {
+                    path.relative_to(self.root).as_posix(): hashlib.sha256(
+                        payloads[path]
+                    ).hexdigest()
+                    for path in (module, instructions)
+                },
+            )
 
     def test_ambiguous_owner_marker_rejects_archive(self):
         directory = self.root / "formal" / "S001"

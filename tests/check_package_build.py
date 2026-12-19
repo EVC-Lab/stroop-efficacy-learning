@@ -303,6 +303,40 @@ class PackageBuildTests(unittest.TestCase):
             builder.main()
         build.assert_called_once_with("1.2.3", "windows-x64", output_root=None)
 
+    def test_bundle_script_help_runs_without_building(self):
+        script = ROOT / "packaging" / "build_bundle.py"
+        with (
+            patch.object(sys, "argv", [str(script), "--help"]),
+            contextlib.redirect_stdout(StringIO()) as output,
+            self.assertRaises(SystemExit) as error,
+        ):
+            runpy.run_path(str(script), run_name="__main__")
+        self.assertEqual(error.exception.code, 0)
+        self.assertIn("--platform-tag", output.getvalue())
+
+    def test_bundle_cli_builds_when_tag_and_version_agree(self):
+        output = self.root / "output"
+        with (
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "build_bundle.py",
+                    "--tag",
+                    "v1.2.3-rc.1",
+                    "--version",
+                    "1.2.3-rc.1",
+                    "--platform-tag",
+                    "windows-x64",
+                    "--output-root",
+                    str(output),
+                ],
+            ),
+            patch.object(builder, "build") as build,
+        ):
+            builder.main()
+        build.assert_called_once_with("1.2.3-rc.1", "windows-x64", output_root=output)
+
     def test_pyinstaller_receives_required_runtime_dependencies(self):
         pyinstaller = ModuleType("PyInstaller")
         pyinstaller.__path__ = []
