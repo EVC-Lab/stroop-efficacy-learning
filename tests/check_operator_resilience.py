@@ -199,6 +199,41 @@ class OperatorResilienceTests(unittest.TestCase):
 
         self.run_panel(interact, check_devices=fail_device_check)
 
+    def test_device_notice_grows_the_panel_without_widening_it(self):
+        cancelled = "设备检查已取消。最后到达：启动检查进程。"
+        diagnostic = cancelled + "\n" + "请确认显示设备和键盘后再重试。\n" * 3
+
+        def interact(dialog):
+            self.app.processEvents()
+            dialog.resize(dialog.minimumSize())
+            self.app.processEvents()
+            width, height = dialog.width(), dialog.height()
+            scroll = dialog.findChild(QtWidgets.QScrollArea)
+            notice = dialog.findChild(QtWidgets.QLabel, "operator_notice")
+            tail = dialog.findChild(QtWidgets.QToolButton, "development_toggle")
+            device_button = self.button(dialog, "设备检查")
+            for message in (cancelled, diagnostic):
+                device_button.click()
+                self.app.processEvents()
+                self.assertEqual(notice.text(), message)
+                self.assertEqual(dialog.width(), width)
+                self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
+                viewport = scroll.viewport()
+                self.assertTrue(
+                    viewport.rect().contains(
+                        QtCore.QRect(tail.mapTo(viewport, QtCore.QPoint()), tail.size())
+                    )
+                )
+                self.assertGreaterEqual(
+                    notice.height(), notice.heightForWidth(notice.width())
+                )
+            self.assertGreater(dialog.height(), height)
+
+        with patch.object(
+            operator, "run_device_check", side_effect=[cancelled, diagnostic]
+        ):
+            self.run_panel(interact)
+
     def test_registry_read_failure_blocks_launch(self):
         start = Mock()
 

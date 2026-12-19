@@ -384,6 +384,10 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     notice.setObjectName("operator_notice")
     layout.addWidget(notice)
 
+    def set_notice(message):
+        notice.setText(message)
+        dialog.fit_content()
+
     def add_disclosure(title, name, contents, *, on_open=None):
         toggle = QtWidgets.QToolButton()
         toggle.setObjectName(f"{name}_toggle")
@@ -451,7 +455,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
 
     def run_in_task_window(action, *args, **kwargs):
         if device_check_pending(dialog):
-            notice.setText(DEVICE_STILL_ACTIVE)
+            set_notice(DEVICE_STILL_ACTIVE)
             return None
         dialog.setEnabled(False)
         dialog.showMinimized()
@@ -471,14 +475,14 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                 try:
                     project.verify()
                 except CollectionError as exc:
-                    notice.setText(str(exc))
+                    set_notice(str(exc))
                     return None
                 kwargs["archive_root"] = root
                 kwargs["batch"] = batch
         return run_in_task_window(start_session, info, mode, **kwargs)
 
     def show_device_check():
-        notice.setText(run_device_check(dialog, check_devices))
+        set_notice(run_device_check(dialog, check_devices))
         dialog.raise_()
         dialog.activateWindow()
 
@@ -550,7 +554,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             with QtCore.QSignalBlocker(direction_field):
                 direction_field.setCurrentIndex(0)
             latest.hide()
-        notice.clear()
+        set_notice("")
         refresh_collection()
         update_preview()
 
@@ -584,7 +588,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
                 direction_field.setCurrentIndex(0)
             last_path = None
             latest.hide()
-            notice.clear()
+            set_notice("")
         selected_code = code
         code_field.setText(code)
         update_preview()
@@ -655,7 +659,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         plan = displayed_plan
         progress = update_preview()
         if plan is None or plan != displayed_plan or progress is None:
-            notice.setText("场次进度已更新。请核对登记页后再启动。")
+            set_notice("场次进度已更新。请核对登记页后再启动。")
             return
         launch_stage(info, "formal", plan, progress, choose_stage)
 
@@ -689,7 +693,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         plan = next_retest
         update_preview()
         if plan is None or plan != next_retest:
-            notice.setText("场次进度已更新。请先核对登记页，再安排复测。")
+            set_notice("场次进度已更新。请先核对登记页，再安排复测。")
             return
         code = info["被试编号"]
         if confirm_action(
@@ -702,7 +706,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
             run_stage(info, "formal", plan, "prac1", new_plan=True)
 
     def run_stage(info, mode, plan, stage, *, retry=None, new_plan=False):
-        notice.clear()
+        set_notice("")
         result = start_current(
             info,
             mode,
