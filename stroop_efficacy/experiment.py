@@ -483,7 +483,7 @@ class StroopEfficacyExp:
         n_answered = 0
         n_correct = 0
         n_congruent = 0
-        interrupted_trial = False
+        unevaluable_trial = False
         frame_period = self.frame_period
         while escape_at is None:
             ink, word, condition = self.make_trial_content()
@@ -494,9 +494,17 @@ class StroopEfficacyExp:
             response, pressed_at, escape_at = self.timed_input.wait_for_response(
                 self.response_keys, onset, deadline
             )
-            interrupted_trial = (
-                escape_at is not None and not response and escape_at < deadline
+            response_fields = trial_response_fields(
+                response,
+                pressed_at,
+                onset,
+                deadline,
+                interrupted=escape_at is not None
+                and not response
+                and escape_at < deadline,
             )
+            status = response_fields["作答状态"]
+            unevaluable_trial = status in ("interrupted", "late_onset")
 
             correct_key = self.settings["KEYS"][ink]
             correct = int(response == correct_key)
@@ -522,11 +530,9 @@ class StroopEfficacyExp:
                     词=word,
                     墨色=ink,
                     正确键=correct_key,
-                    正确=("" if interrupted_trial else correct),
-                    试次中断=int(interrupted_trial),
-                    **trial_response_fields(
-                        response, pressed_at, onset, deadline, interrupted_trial
-                    ),
+                    正确=("" if unevaluable_trial else correct),
+                    试次中断=int(status == "interrupted"),
+                    **response_fields,
                 )
             )
             if escape_at is not None:
@@ -595,8 +601,8 @@ class StroopEfficacyExp:
         if interval_start is not None:
             window_end = deadline if escape_at is None else min(deadline, escape_at)
             elapsed = round(max(0.0, window_end - interval_start), 6)
-        # 正确率排除中断试次。一致比例按所有已呈现试次统计。
-        n_evaluable = n_done - int(interrupted_trial)
+        # Only the last trial can be unevaluable; the loop stops when no response is accepted.
+        n_evaluable = n_done - int(unevaluable_trial)
         row = dict(
             被试=self.subj,
             组别=self.group,

@@ -1,5 +1,9 @@
 # 变更记录
 
+## 未发布
+
+- 若刺激恰在作答截止时或之后才显示，保留原始翻屏时间并标记为 `late_onset`，不计为截止未答，也不纳入正确率。作答窗、A/B 调度及计分规则不变。
+
 ## [0.1.0-rc.1](https://github.com/EVC-Lab/stroop-efficacy-learning/releases/tag/v0.1.0-rc.1) — 2026-12-19
 
 用于学生预实验准备，不是正式采集版。先在计划使用的电脑上用新项目和合成资料演练；验收通过后，用同一版本开展小规模预实验。机房 Windows 电脑优先使用 Bundle；已安装兼容 PsychoPy 的电脑可选 Local PsychoPy。实机验收与定版见 [#7](https://github.com/EVC-Lab/stroop-efficacy-learning/issues/7)。

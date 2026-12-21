@@ -54,7 +54,7 @@
 
 1. 从匹配到区段的正式试次中挑 `response_status=responded`、有效按键和有限的秒制 RT。核对 `0 ≤ rt_s < available_response_time_s`。保留完整原始表，按阶段、状态和窗长记录排除数量。预先说明是否排除中断区段内已经有效作答的题。
 2. 论文描述排除低于 250 ms 的反应。作者公开预处理脚本使用严格的 `250 < RT < 2000 ms`，并在 HDDM 输入时保留正确和按干扰词键的错误，将原数据的毫秒换成秒。复现这一版筛选时，本项目直接用秒制 `0.25 < RT < 2.0`。按元数据中的颜色—词与颜色—按键表，判断错误键是否是当前字义对应键。记录是否采用各项筛选及各步骤排除量。[论文 DDM 方法](https://doi.org/10.1093/cercor/bhac215) · [作者 RT 筛选](https://github.com/igrahek/LFXC_EEG_2022/blob/eaebcb7a348109f20606a87f2210d3bb59bc7bf7/Analyses/Experiment2/Stats/brms/Experiment2_brms_models.R#L588-L597) · [错误分类](https://github.com/igrahek/LFXC_EEG_2022/blob/eaebcb7a348109f20606a87f2210d3bb59bc7bf7/Analyses/Experiment2/Stats/brms/Experiment2_brms_models.R#L193-L197) · [HDDM 数据导出](https://github.com/igrahek/LFXC_EEG_2022/blob/eaebcb7a348109f20606a87f2210d3bb59bc7bf7/Analyses/Experiment2/Stats/brms/Experiment2_brms_models.R#L824-L845)
-3. 区段尾部可用作答时间因题而异。短剩余时间会优先截去较慢反应。拟合前按窗长和一致性报告各题可作答时间及截止未答率。只拟合已作答的常规 DDM 时，结果条件于有效作答。预实验可比较限制到共同可作答时长的敏感性分析，或评估能按各题截止时间处理右删失的模型。截止未答留在缺失和时限诊断中。
+3. 区段尾部可用作答时间因题而异。短剩余时间会优先截去较慢反应。拟合前按窗长和一致性报告各题可作答时间及截止未答率。只拟合已作答的常规 DDM 时，结果条件于有效作答。预实验可比较限制到共同可作答时长的敏感性分析，或评估能按各题截止时间处理右删失的模型。截止未答留在缺失和时限诊断中。若 `response_status=late_onset`，说明目标在截止时或之后才显示，保留翻屏时间并单列，不计入正确率或普通未答率。
 
 ## 回归验证
 

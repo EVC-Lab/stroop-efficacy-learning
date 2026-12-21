@@ -44,11 +44,11 @@ One row per presented trial, including independent `prac1` and `prac2` practice.
 | `ink_color` | 刺激墨色。`red`、`green`、`blue` 或 `yellow` | Ink color. `red`, `green`, `blue`, or `yellow` |
 | `correct_key` | 墨色对应的正确键 | Correct response key for the ink color |
 | `response_key` | 有效作答键，未答留空 | Valid response key. Blank without a response |
-| `correct` | 正确为 1，答错或截止未答为 0，中断未答留空 | 1 for correct, 0 for incorrect or timed out, blank for interrupted trials without a response |
+| `correct` | 正确为 1，答错或截止未答为 0，中断未答或迟到翻屏留空 | 1 for correct, 0 for incorrect or timed out, blank for interrupted or late-onset trials |
 | `trial_interrupted` | 试次中断标记，0 或 1 | Trial interruption flag, 0 or 1 |
 | `rt_s` | 有效按键时刻减目标翻屏时刻，单位秒。未答留空 | Valid keypress time minus target onset, in seconds. Blank without a response |
 | `too_fast` | RT 小于 0.25 秒记 1，否则记 0。未答留空 | 1 if RT is below 0.25 s, 0 otherwise. Blank without a response |
-| `response_status` | `responded` 为有效按键，`timeout` 为截止未答，`interrupted` 为作答中断 | `responded` = valid keypress, `timeout` = deadline without a response, `interrupted` = response interrupted |
+| `response_status` | `responded` 为有效按键，`timeout` 为截止未答，`interrupted` 为作答中断，`late_onset` 为目标在截止时或截止后才显示 | `responded` = valid keypress, `timeout` = deadline without a response, `interrupted` = response interrupted, `late_onset` = target appeared at or after the deadline |
 | `available_response_time_s` | 本题目标翻屏至原定截止的时长，单位秒 | Time from target flip to the scheduled deadline, in seconds |
 
 ## `intervals.csv`
@@ -72,7 +72,7 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 | `feedback_interrupted` | 在反馈中退出记 1，否则记 0 | 1 if interrupted during feedback, 0 otherwise |
 | `trial_count` | 已呈现试次数，含中断题 | Presented trials, including interrupted trials |
 | `correct_count` | 答对的试次数 | Correct responses |
-| `accuracy` | 答对数除以未被中断的试次数，含截止未答。分母为 0 时留空 | Proportion correct across noninterrupted trials, including timeouts. Blank with a zero denominator |
+| `accuracy` | 答对数除以有作答机会且未中断的试次数，含普通截止未答。分母为 0 时留空 | Proportion correct among trials with a response opportunity that were not interrupted, including ordinary timeouts. Blank with a zero denominator |
 | `congruent_proportion` | 一致试次数除以实际呈现数。分母为 0 时留空 | Proportion congruent among all presented trials. Blank with a zero denominator |
 | `efficacy_probability` | 预设的表现计分概率。逐段数值尚未确认，当前留空 | Programmed probability of performance-based scoring. Currently blank while the original values are unconfirmed |
 | `scheduled_source` | 预定积分来源。`performance` 为表现计分，`random` 为随机抽取，短练习留空 | Scheduled source. `performance` = performance-based, `random` = randomly sampled. Blank in `calibration` |
@@ -80,7 +80,7 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 | `interval_points` | 本段结算积分。未结算留空，已结算 0 分保留 | Points settled for the interval. Blank if unsettled. Settled zero is recorded as 0 |
 | `interval_status` | 区段完整或中断。反馈期间中断的区段可能已结算 | `completed` or `interrupted`. An interval interrupted during feedback can have settled points |
 | `response_count` | 有效作答次数 | Number of valid responses |
-| `timeout_count` | 普通截止未答次数 | Number of trials that reached the deadline without a response |
+| `timeout_count` | 有作答机会但截止未答的次数，不含迟到翻屏 | Number of trials with a response opportunity but no response by the deadline |
 
 ## `probes.csv`
 
@@ -237,14 +237,14 @@ One row per completed or recorded interrupted interval. For `phase=calibration`,
 | `orphan_trials[].ink_color` | enum | 实际墨色 ID：`red`、`green`、`blue`、`yellow`。 / Actual ink color ID. |
 | `orphan_trials[].correct_key` | string | 正确键 `d`、`f`、`j` 或 `k`。 / Correct key according to the task mapping. |
 | `orphan_trials[].response_key` | string or `null` | 有效按键 `d`、`f`、`j`、`k`，未答为 `null`。 / Valid response key; `null` without a response. |
-| `orphan_trials[].correct` | integer or `null` | 正确为 1，答错或截止未答为 0，中断未答为 `null`。 / Correct = 1, incorrect or timed out = 0, interrupted without response = `null`. |
+| `orphan_trials[].correct` | integer or `null` | 正确为 1，答错或截止未答为 0，中断未答或迟到翻屏为 `null`。 / Correct = 1, incorrect or timed out = 0, interrupted or late onset = `null`. |
 | `orphan_trials[].trial_interrupted` | integer | 试次是否在作答时中断：1 是，0 否。 / Interruption flag: 1 or 0. |
 | `orphan_trials[].rt_s` | number or `null` | 有效反应时，秒；未答为 `null`。 / Valid reaction time in seconds; `null` without a response. |
 | `orphan_trials[].too_fast` | integer or `null` | 反应时低于 0.25 秒为 1，否则为 0；未答为 `null`。 / 1 for RT below 0.25 seconds, otherwise 0; `null` without a response. |
 | `orphan_trials[].session_id` | string | 会话唯一编号。 / Unique session ID. |
 | `orphan_trials[].block_index` | integer or `null` | 正式组块号，从 1 开始；非正式阶段为 `null`。 / One-based main block index; `null` in other phases. |
 | `orphan_trials[].trial_index` | integer | 会话内从 1 起的试次号。 / One-based trial index within session. |
-| `orphan_trials[].response_status` | enum | `responded` 有效应答、`timeout` 截止未答、`interrupted` 中断未答。 / Valid response, timeout, or interruption. |
+| `orphan_trials[].response_status` | enum | `responded` 有效应答、`timeout` 截止未答、`interrupted` 中断未答、`late_onset` 迟到翻屏。 / Valid response, timeout, interruption, or late target onset. |
 | `orphan_trials[].available_response_time_s` | number | 目标翻屏至原定截止的可作答时长，秒。 / Available response time from target flip to scheduled deadline in seconds. |
 
 ## 跨批编号对照 CSV / Cross-batch code link CSV
