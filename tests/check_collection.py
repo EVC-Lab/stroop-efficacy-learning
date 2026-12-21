@@ -14,6 +14,7 @@ from PyQt6 import QtCore, QtWidgets
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import run
+from qt_test_helpers import button
 from stroop_efficacy import registration as registry
 from stroop_efficacy import runtime
 from stroop_efficacy.collection import (
@@ -36,14 +37,6 @@ def check_rejected(action, error, text):
         assert text in str(exc)
     else:
         raise AssertionError("Invalid collection operation was accepted.")
-
-
-def button(dialog, label):
-    return next(
-        item
-        for item in dialog.findChildren(QtWidgets.QPushButton)
-        if item.text() == label
-    )
 
 
 def verify_picker(root, settings):
