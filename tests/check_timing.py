@@ -792,6 +792,48 @@ def check_intertrial_wait_overshoot(exp, clock):
     assert row["区段得分"] == 10 and exp.total_score == previous_score
 
 
+def check_late_target_flip(exp, clock):
+    """Preserve the stimulus record without counting it as a missed response."""
+    original_target = exp._present_target
+    for delay in (0.0, 0.5):
+        first_onset = None
+        before = len(exp.rows_trials)
+
+        def present_with_stalled_flip(ink, word):
+            nonlocal first_onset
+            if first_onset is None:
+                first_onset = original_target(ink, word)
+                exp.timed_input.keyboard.queue(CFG["KEYS"][ink], first_onset + 0.1)
+                return first_onset
+
+            def stalled_flip():
+                clock.now = first_onset + 2.0 + delay
+                return clock.now
+
+            with patch.object(exp.win, "flip", stalled_flip):
+                return original_target(ink, word)
+
+        with (
+            patch.object(exp, "_present_target", present_with_stalled_flip),
+            patch.dict(exp.settings, {"ISI_BETWEEN": 0.25}),
+        ):
+            row = exp.run_interval(
+                0, 2.0, "performance", phase="prac3", practice_yoke=task.YokeWindow()
+            )
+        assert len(exp.rows_trials) == before + 2
+        trial = session_data.export_orphan_trial(exp.rows_trials[-1])
+        assert trial["trial_onset_s"] == row["区段截止时刻s"] + delay
+        assert trial["response_status"] == "late_onset", trial
+        assert trial["available_response_time_s"] == 0
+        assert trial["correct"] is None and trial["rt_s"] is None
+        assert trial["trial_interrupted"] == 0
+        assert row["试次数"] == 2
+        assert row["作答数"] == row["正确数"] == 1
+        assert row["正确率"] == 1 and row["截止未答数"] == 0
+        assert row["区段状态"] == "completed" and row["区段得分"] == 10
+        assert row["反馈翻屏时刻s"] > trial["trial_onset_s"]
+
+
 def check_failed_save(exp):
     """A partial write in staging cannot damage the previously published files."""
 
@@ -1095,6 +1137,7 @@ def run_intervals(args):
         check_failed_save(exp)
         if not args.psychopy_window:
             check_intertrial_wait_overshoot(exp, task.psylog.defaultClock)
+            check_late_target_flip(exp, task.psylog.defaultClock)
             with patch.object(task, "visual", virtual_visual):
                 check_formal_protocol(exp, color_keys)
     finally:

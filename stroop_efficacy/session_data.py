@@ -101,7 +101,12 @@ TABLE_FIELDS = {name: tuple(columns.values()) for name, columns in _CSV_COLUMNS.
 def trial_response_fields(response, pressed_at, onset, deadline, interrupted):
     """保留按键时间差的秒制精度，并标记缺失的原因。"""
     rt = None if pressed_at is None else pressed_at - onset
-    status = "responded" if response else ("interrupted" if interrupted else "timeout")
+    if onset >= deadline:
+        status = "late_onset"
+    else:
+        status = (
+            "responded" if response else ("interrupted" if interrupted else "timeout")
+        )
     return dict(
         按键时刻s=("" if pressed_at is None else pressed_at),
         反应键=response,
