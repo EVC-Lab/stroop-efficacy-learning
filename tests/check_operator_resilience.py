@@ -508,12 +508,12 @@ class OperatorResilienceTests(unittest.TestCase):
         ):
             self.run_panel(interact)
 
-    def assert_updated_progress_blocks_launch(self, button, **progress_result):
+    def assert_updated_progress_blocks_launch(self, button_label, **progress_result):
         start = Mock()
 
         def interact(dialog):
             button(dialog, "登记参与者").click()
-            button(dialog, button).click()
+            button(dialog, button_label).click()
             self.assertTrue(
                 any(
                     "场次进度已更新" in label.text()
