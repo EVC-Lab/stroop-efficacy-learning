@@ -7,10 +7,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from stroop_efficacy.collection import Batch, Project  # noqa: E402
+from qt_test_helpers import button, drive_modal  # noqa: E402
 from stroop_efficacy.registration import (  # noqa: E402
     Identity,
     Registration,
@@ -33,31 +34,17 @@ class RegistrationDialogTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
 
     def run_dialog(self, action, *, current_code=None, batch=None):
-        errors = []
+        def drive(dialog):
+            action(dialog)
+            if dialog.isVisible():
+                dialog.reject()
 
-        def drive():
-            dialog = self.app.activeModalWidget()
-            try:
-                action(dialog)
-            except BaseException as error:
-                errors.append(error)
-            finally:
-                if dialog.isVisible():
-                    dialog.reject()
-
-        QtCore.QTimer.singleShot(0, drive)
-        result = registration_ui.request_registration(
-            None, self.root if batch is None else batch, current_code=current_code
-        )
-        if errors:
-            raise errors[0]
-        return result
-
-    def button(self, dialog, text):
-        return next(
-            button
-            for button in dialog.findChildren(QtWidgets.QPushButton)
-            if button.text() == text
+        return drive_modal(
+            "参与者资料" if current_code is not None else "参与者登记",
+            lambda: registration_ui.request_registration(
+                None, self.root if batch is None else batch, current_code=current_code
+            ),
+            drive,
         )
 
     def fill_identity(self, dialog, identity):
@@ -75,8 +62,8 @@ class RegistrationDialogTests(unittest.TestCase):
             self.fill_identity(dialog, Identity("Synthetic", "其他", "2000-02-29"))
             field = dialog.findChild(QtWidgets.QLineEdit, "registration_birthday")
             status = dialog.findChild(QtWidgets.QLabel, "registration_status")
-            check = self.button(dialog, "核对登记")
-            create = self.button(dialog, "登记并发号")
+            check = button(dialog, "核对登记")
+            create = button(dialog, "登记并发号")
             for birthday, message in (
                 ("2000/02/29", "请按 YYYY-MM-DD 格式填写出生日期。"),
                 ("2001-02-29", "该出生日期不存在，请核对年份、月份和日期。"),
@@ -105,21 +92,21 @@ class RegistrationDialogTests(unittest.TestCase):
 
         def interact(dialog):
             self.fill_identity(dialog, original)
-            self.button(dialog, "核对登记").click()
+            button(dialog, "核对登记").click()
             candidates = dialog.findChild(
                 QtWidgets.QListWidget, "registration_candidates"
             )
             self.assertIn("第 1 批（S001）", candidates.item(0).text())
             candidates.setCurrentRow(0)
-            self.button(dialog, "更正资料").click()
+            button(dialog, "更正资料").click()
             self.fill_identity(dialog, corrected)
-            self.button(dialog, "保存更正").click()
+            button(dialog, "保存更正").click()
             status = dialog.findChild(QtWidgets.QLabel, "registration_status")
             self.assertIn("身份资料已更正", status.text())
             self.assertTrue(dialog.isVisible())
             candidates.setCurrentRow(0)
 
-            join = self.button(dialog, "加入当前批次")
+            join = button(dialog, "加入当前批次")
             join.click()
             self.assertTrue(dialog.isVisible())
             self.assertIsNone(get_registration_by_code(second, "S002"))
@@ -149,12 +136,12 @@ class RegistrationDialogTests(unittest.TestCase):
             dialog.findChild(QtWidgets.QLineEdit, "registration_code_search").setText(
                 "S001"
             )
-            self.button(dialog, "查找编号").click()
-            self.button(dialog, "使用所选登记").click()
+            button(dialog, "查找编号").click()
+            button(dialog, "使用所选登记").click()
             status = dialog.findChild(QtWidgets.QLabel, "registration_status")
             self.assertIn("登记已更新", status.text())
             self.assertTrue(dialog.isVisible())
-            self.button(dialog, "使用所选登记").click()
+            button(dialog, "使用所选登记").click()
 
         with patch.object(
             registration_ui,
@@ -175,11 +162,11 @@ class RegistrationDialogTests(unittest.TestCase):
 
             def interact(dialog):
                 self.fill_identity(dialog, entered)
-                self.button(dialog, "核对登记").click()
+                button(dialog, "核对登记").click()
                 dialog.findChild(
                     QtWidgets.QListWidget, "registration_candidates"
                 ).setCurrentRow(0)
-                use_number = self.button(dialog, "使用所选登记")
+                use_number = button(dialog, "使用所选登记")
                 use_number.click()
                 if not same_birthday:
                     register.assert_not_called()
@@ -209,8 +196,8 @@ class RegistrationDialogTests(unittest.TestCase):
 
         def interact(dialog):
             self.fill_identity(dialog, identity)
-            self.button(dialog, "核对登记").click()
-            self.button(dialog, "登记并发号").click()
+            button(dialog, "核对登记").click()
+            button(dialog, "登记并发号").click()
             self.assertTrue(dialog.isVisible())
             self.assertIn(
                 "登记失败",
@@ -238,8 +225,8 @@ class RegistrationDialogTests(unittest.TestCase):
             dialog.findChild(QtWidgets.QLineEdit, "registration_code_search").setText(
                 "S001"
             )
-            self.button(dialog, "查找编号").click()
-            self.button(dialog, "使用所选登记").click()
+            button(dialog, "查找编号").click()
+            button(dialog, "使用所选登记").click()
             self.assertTrue(dialog.isVisible())
             self.assertIn(
                 "读取失败",
@@ -265,20 +252,20 @@ class RegistrationDialogTests(unittest.TestCase):
             dialog.findChild(QtWidgets.QLineEdit, "registration_code_search").setText(
                 "S001"
             )
-            self.button(dialog, "查找编号").click()
-            self.button(dialog, "更正资料").click()
+            button(dialog, "查找编号").click()
+            button(dialog, "更正资料").click()
             dialog.findChild(QtWidgets.QLineEdit, "registration_birthday").setText(
                 "invalid"
             )
-            self.button(dialog, "保存更正").click()
+            button(dialog, "保存更正").click()
             self.assertIn(
                 "出生日期",
                 dialog.findChild(QtWidgets.QLabel, "registration_status").text(),
             )
             self.fill_identity(dialog, corrected)
-            self.button(dialog, "保存更正").click()
+            button(dialog, "保存更正").click()
             self.assertTrue(dialog.isVisible())
-            self.button(dialog, "保存更正").click()
+            button(dialog, "保存更正").click()
 
         with (
             patch.object(
@@ -303,10 +290,10 @@ class RegistrationDialogTests(unittest.TestCase):
 
         def interact(dialog):
             self.fill_identity(dialog, identity)
-            self.button(dialog, "核对登记").click()
-            self.button(dialog, "登记为不同参与者").click()
+            button(dialog, "核对登记").click()
+            button(dialog, "登记为不同参与者").click()
             self.assertTrue(dialog.isVisible())
-            self.button(dialog, "登记为不同参与者").click()
+            button(dialog, "登记为不同参与者").click()
 
         with (
             patch.object(
@@ -339,13 +326,13 @@ class RegistrationDialogTests(unittest.TestCase):
             dialog.findChild(QtWidgets.QLineEdit, "registration_code_search").setText(
                 "S001"
             )
-            self.button(dialog, "查找编号").click()
-            self.button(dialog, "更正资料").click()
+            button(dialog, "查找编号").click()
+            button(dialog, "更正资料").click()
             self.fill_identity(dialog, corrected)
-            self.button(dialog, "保存更正").click()
-            review = self.button(dialog, "重新核对原登记")
+            button(dialog, "保存更正").click()
+            review = button(dialog, "重新核对原登记")
             self.assertTrue(review.isVisible())
-            self.assertFalse(self.button(dialog, "保存更正").isEnabled())
+            self.assertFalse(button(dialog, "保存更正").isEnabled())
             review.click()
             self.assertIn(
                 "无法找到",
@@ -358,19 +345,19 @@ class RegistrationDialogTests(unittest.TestCase):
             )
             review.click()
             self.assertTrue(review.isVisible())
-            self.assertFalse(self.button(dialog, "保存更正").isEnabled())
+            self.assertFalse(button(dialog, "保存更正").isEnabled())
             self.assertEqual(correct.call_count, 1)
             self.assertEqual(
                 dialog.findChild(QtWidgets.QLineEdit, "registration_name").text(),
                 corrected.name,
             )
             review.click()
-            self.assertTrue(self.button(dialog, "保存更正").isEnabled())
+            self.assertTrue(button(dialog, "保存更正").isEnabled())
             self.assertEqual(
                 dialog.findChild(QtWidgets.QLineEdit, "registration_name").text(),
                 corrected.name,
             )
-            self.button(dialog, "保存更正").click()
+            button(dialog, "保存更正").click()
 
         with (
             patch.object(
@@ -407,18 +394,18 @@ class RegistrationDialogTests(unittest.TestCase):
                         dialog.findChild(
                             QtWidgets.QLineEdit, "registration_code_search"
                         ).setText("S001")
-                        self.button(dialog, "查找编号").click()
+                        button(dialog, "查找编号").click()
                     elif route == "identity":
                         self.fill_identity(dialog, record.identity)
-                        self.button(dialog, "核对登记").click()
+                        button(dialog, "核对登记").click()
                         dialog.findChild(
                             QtWidgets.QListWidget, "registration_candidates"
                         ).setCurrentRow(0)
-                    self.button(dialog, "更正资料").click()
+                    button(dialog, "更正资料").click()
                     dialog.findChild(QtWidgets.QLineEdit, "registration_name").setText(
                         "Draft"
                     )
-                    self.button(
+                    button(
                         dialog, "取消更正" if route == "details" else "返回查找"
                     ).click()
                     if route == "details":

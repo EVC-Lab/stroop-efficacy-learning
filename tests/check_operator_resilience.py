@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from qt_test_helpers import button, drive_modal  # noqa: E402
 from stroop_efficacy.archive import ArchiveEntry  # noqa: E402
 from stroop_efficacy.formal_progress import FormalProgress, ParticipantProgress  # noqa: E402
 from stroop_efficacy.registration import RegistrationError  # noqa: E402
@@ -103,38 +104,24 @@ class OperatorResilienceTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    @staticmethod
-    def button(dialog, text):
-        return next(
-            button
-            for button in dialog.findChildren(QtWidgets.QPushButton)
-            if button.text() == text
-        )
-
     def run_panel(
         self, action, *, start_session=None, check_devices=None, collection=None
     ):
-        errors = []
+        def drive(dialog):
+            action(dialog)
+            dialog.accept()
 
-        def drive():
-            dialog = self.app.activeModalWidget()
-            try:
-                action(dialog)
-            except BaseException as error:
-                errors.append(error)
-            finally:
-                dialog.accept()
-
-        QtCore.QTimer.singleShot(0, drive)
-        operator.run_operator_panel(
-            self.root,
-            start_session=start_session or Mock(),
-            check_devices=check_devices or Mock(),
-            version="synthetic",
-            collection=collection,
+        drive_modal(
+            "实验员登记",
+            lambda: operator.run_operator_panel(
+                self.root,
+                start_session=start_session or Mock(),
+                check_devices=check_devices or Mock(),
+                version="synthetic",
+                collection=collection,
+            ),
+            drive,
         )
-        if errors:
-            raise errors[0]
 
     def test_creating_first_rehearsal_expands_to_show_all_progress(self):
         def interact(dialog):
@@ -148,7 +135,7 @@ class OperatorResilienceTests(unittest.TestCase):
                 "getItem",
                 return_value=("A · 首段随机计分", True),
             ):
-                self.button(dialog, "新建演练").click()
+                button(dialog, "新建演练").click()
             self.app.processEvents()
             status = dialog.findChild(QtWidgets.QLabel, "rehearsal_progress")
             self.assertIn("下一步", status.text())
@@ -198,7 +185,7 @@ class OperatorResilienceTests(unittest.TestCase):
 
     def test_device_failure_is_visible_after_window_restoration(self):
         def interact(dialog):
-            self.button(dialog, "设备检查").click()
+            button(dialog, "设备检查").click()
             self.assertTrue(dialog.isEnabled())
             self.assertTrue(
                 any(
@@ -273,7 +260,7 @@ class OperatorResilienceTests(unittest.TestCase):
             self.assertIn("…", path.display_text())
             self.assertEqual(path.value, str(batch.root))
             with patch.object(dialog, "work_area", return_value=area):
-                self.button(dialog, "设备检查").click()
+                button(dialog, "设备检查").click()
                 self.app.processEvents()
                 self.assertTrue(area.contains(dialog.frameGeometry()))
             self.assertEqual(dialog.width(), width)
@@ -305,7 +292,7 @@ class OperatorResilienceTests(unittest.TestCase):
             scroll = dialog.findChild(QtWidgets.QScrollArea)
             notice = dialog.findChild(QtWidgets.QLabel, "operator_notice")
             tail = dialog.findChild(QtWidgets.QToolButton, "development_toggle")
-            device_button = self.button(dialog, "设备检查")
+            device_button = button(dialog, "设备检查")
             for message in (cancelled, diagnostic):
                 device_button.click()
                 self.app.processEvents()
@@ -340,11 +327,11 @@ class OperatorResilienceTests(unittest.TestCase):
             self.app.processEvents()
             manual_size = dialog.size()
             self.assertEqual(manual_size.width(), width)
-            self.button(dialog, "设备检查").click()
+            button(dialog, "设备检查").click()
             self.app.processEvents()
             self.assertGreater(dialog.height(), manual_size.height())
             self.assertEqual(dialog.width(), width)
-            self.button(dialog, "设备检查").click()
+            button(dialog, "设备检查").click()
             self.app.processEvents()
             self.assertEqual(dialog.size(), manual_size)
 
@@ -392,7 +379,7 @@ class OperatorResilienceTests(unittest.TestCase):
             dialog.showMaximized()
             self.app.processEvents()
             dialog.findChild(QtWidgets.QToolButton, "development_toggle").click()
-            self.button(dialog, "启动快跑").click()
+            button(dialog, "启动快跑").click()
             self.app.processEvents()
             start.assert_called_once()
             self.assertEqual(while_running, [(True, True, False)])
@@ -418,7 +405,7 @@ class OperatorResilienceTests(unittest.TestCase):
             scroll = dialog.findChild(QtWidgets.QScrollArea)
             direction = dialog.findChild(QtWidgets.QComboBox, "sequence_assignment")
             batch_label = dialog.findChild(QtWidgets.QLabel, "active_batch")
-            backup = self.button(dialog, "备份项目到…")
+            backup = button(dialog, "备份项目到…")
             vp = scroll.viewport()
 
             def visible_after_scroll(widget):
@@ -441,7 +428,7 @@ class OperatorResilienceTests(unittest.TestCase):
                 )
                 self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
                 self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
-                for widget in (backup, direction, self.button(dialog, "设备检查")):
+                for widget in (backup, direction, button(dialog, "设备检查")):
                     visible_after_scroll(widget)
                 rehearsal_toggle = dialog.findChild(
                     QtWidgets.QToolButton, "rehearsal_toggle"
@@ -449,7 +436,7 @@ class OperatorResilienceTests(unittest.TestCase):
                 rehearsal_toggle.click()
                 self.app.processEvents()
                 self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
-                visible_after_scroll(self.button(dialog, "打开演练目录"))
+                visible_after_scroll(button(dialog, "打开演练目录"))
                 rehearsal_toggle.click()
             dialog.setFont(QtGui.QFont("Microsoft YaHei UI", 10))
             dialog.schedule_geometry_update()
@@ -475,14 +462,14 @@ class OperatorResilienceTests(unittest.TestCase):
         start = Mock()
 
         def interact(dialog):
-            self.button(dialog, "登记参与者").click()
+            button(dialog, "登记参与者").click()
             self.assertTrue(
                 any(
                     "登记不可用" in label.text()
                     for label in dialog.findChildren(QtWidgets.QLabel)
                 )
             )
-            self.assertFalse(self.button(dialog, "开始任务").isEnabled())
+            self.assertFalse(button(dialog, "开始任务").isEnabled())
 
         with (
             patch.object(
@@ -499,14 +486,14 @@ class OperatorResilienceTests(unittest.TestCase):
 
     def test_progress_read_failure_blocks_launch(self):
         def interact(dialog):
-            self.button(dialog, "登记参与者").click()
+            button(dialog, "登记参与者").click()
             self.assertTrue(
                 any(
                     "无法读取参与者采集进度" in label.text()
                     for label in dialog.findChildren(QtWidgets.QLabel)
                 )
             )
-            self.assertFalse(self.button(dialog, "开始任务").isEnabled())
+            self.assertFalse(button(dialog, "开始任务").isEnabled())
 
         with (
             patch.object(
@@ -525,8 +512,8 @@ class OperatorResilienceTests(unittest.TestCase):
         start = Mock()
 
         def interact(dialog):
-            self.button(dialog, "登记参与者").click()
-            self.button(dialog, button).click()
+            button(dialog, "登记参与者").click()
+            button(dialog, button).click()
             self.assertTrue(
                 any(
                     "场次进度已更新" in label.text()
@@ -569,8 +556,8 @@ class OperatorResilienceTests(unittest.TestCase):
         start = Mock()
 
         def interact(dialog):
-            self.button(dialog, "登记参与者").click()
-            retest = self.button(dialog, "安排复测")
+            button(dialog, "登记参与者").click()
+            retest = button(dialog, "安排复测")
             self.assertTrue(retest.isVisible())
             retest.click()
             self.assertTrue(dialog.isVisible())
@@ -611,8 +598,8 @@ class OperatorResilienceTests(unittest.TestCase):
 
     def test_practice_selection_does_not_launch_when_cancelled_or_stale(self):
         def interact(dialog):
-            self.button(dialog, "登记参与者").click()
-            self.button(dialog, "练习").click()
+            button(dialog, "登记参与者").click()
+            button(dialog, "练习").click()
 
         for selected in (None, "prac1"):
             stale = False
@@ -681,10 +668,10 @@ class OperatorResilienceTests(unittest.TestCase):
         start = Mock(return_value=result)
 
         def interact(dialog):
-            self.button(dialog, "登记参与者").click()
-            self.button(dialog, "开始任务").click()
+            button(dialog, "登记参与者").click()
+            button(dialog, "开始任务").click()
             start.assert_not_called()
-            self.button(dialog, "开始任务").click()
+            button(dialog, "开始任务").click()
 
         with (
             patch.object(
@@ -711,7 +698,7 @@ class OperatorResilienceTests(unittest.TestCase):
 
         def interact(dialog):
             dialog.findChild(QtWidgets.QToolButton, "development_toggle").click()
-            self.button(dialog, "启动快跑").click()
+            button(dialog, "启动快跑").click()
             self.app.processEvents()
             details = dialog.findChild(QtWidgets.QTextEdit, "session_result")
             self.assertIn("结束时的保存失败", details.toPlainText())
@@ -719,7 +706,7 @@ class OperatorResilienceTests(unittest.TestCase):
             self.assertEqual(details.verticalScrollBar().maximum(), 0)
             scroll = dialog.findChild(QtWidgets.QScrollArea)
             self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
-            last_button = self.button(dialog, "开始任务")
+            last_button = button(dialog, "开始任务")
             viewport = scroll.viewport()
             x = last_button.mapTo(viewport, QtCore.QPoint()).x()
             self.assertLessEqual(x + last_button.width(), viewport.width())
@@ -740,7 +727,7 @@ class OperatorResilienceTests(unittest.TestCase):
 
         def interact(dialog):
             dialog.findChild(QtWidgets.QToolButton, "development_toggle").click()
-            self.button(dialog, "启动快跑").click()
+            button(dialog, "启动快跑").click()
             details = dialog.findChild(QtWidgets.QTextEdit, "session_result")
             content = details.toPlainText()
             self.assertIn(archive_path.name, content)
@@ -836,8 +823,8 @@ class OperatorResilienceTests(unittest.TestCase):
                 table = dialog.findChild(QtWidgets.QTableWidget, "archive_sessions")
                 code = dialog.findChild(QtWidgets.QLineEdit, "archive_code")
                 mode = dialog.findChild(QtWidgets.QComboBox, "archive_mode_filter")
-                folder = self.button(dialog, "打开场次目录")
-                search = self.button(dialog, "查找")
+                folder = button(dialog, "打开场次目录")
+                search = button(dialog, "查找")
                 self.assertEqual(table.item(0, 0).text(), "S001")
                 self.assertTrue(folder.isEnabled())
                 mode.setCurrentIndex(mode.findData("quick"))
