@@ -600,6 +600,68 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
         self.assertEqual(command.call_count, 2)
         self.assertEqual(command.call_args.args[0][:2], ["hdiutil", "detach"])
 
+    def test_macos_artifact_retries_busy_detach_and_keeps_report(self):
+        mount = self.root / "解压的程序"
+        detach = ["hdiutil", "detach", str(mount)]
+        busy = subprocess.CalledProcessError(
+            16, detach, stderr="hdiutil: detach failed - Resource busy\n"
+        )
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch.object(
+                builder.subprocess, "run", side_effect=[None, busy, busy, busy, None]
+            ) as command,
+            patch.object(builder, "sleep") as wait,
+            patch.object(builder, "check_application", return_value={"verified": True}),
+        ):
+            result = builder.check_artifact(self.root / "package.dmg", {}, self.root)
+        self.assertEqual(result, {"verified": True})
+        self.assertEqual(
+            [call.args[0] for call in command.call_args_list[1:]], [detach] * 4
+        )
+        self.assertEqual([call.args for call in wait.call_args_list], [(1,), (2,), (4,)])
+
+    def test_macos_busy_detach_stops_after_four_attempts(self):
+        mount = self.root / "disk"
+        busy = subprocess.CalledProcessError(16, "detach", stderr="Resource busy")
+        with (
+            patch.object(builder.subprocess, "run", side_effect=busy) as command,
+            patch.object(builder, "sleep") as wait,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "exit 16.*Resource busy"):
+                builder.detach_disk_image(mount)
+        self.assertEqual(command.call_count, 4)
+        self.assertEqual(wait.call_count, 3)
+
+    def test_macos_detach_does_not_retry_other_errors(self):
+        mount = self.root / "disk"
+        for code, detail in ((16, "Permission denied"), (1, "Resource busy")):
+            error = subprocess.CalledProcessError(code, "detach", stderr=detail)
+            with (
+                self.subTest(code=code, detail=detail),
+                patch.object(builder.subprocess, "run", side_effect=error) as command,
+                patch.object(builder, "sleep") as wait,
+            ):
+                with self.assertRaisesRegex(RuntimeError, detail):
+                    builder.detach_disk_image(mount)
+                command.assert_called_once()
+                wait.assert_not_called()
+
+    def test_macos_detach_failure_keeps_original_check_error(self):
+        check_error = RuntimeError("invalid package")
+        detach_error = subprocess.CalledProcessError(
+            1, "detach", stderr="Permission denied"
+        )
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch.object(builder.subprocess, "run", side_effect=[None, detach_error]),
+            patch.object(builder, "check_application", side_effect=check_error),
+        ):
+            with self.assertRaises(RuntimeError) as raised:
+                builder.check_artifact(self.root / "package.dmg", {}, self.root)
+        self.assertIs(raised.exception, check_error)
+        self.assertIn("Permission denied", str(check_error.__cause__))
+
     def test_linux_artifact_checks_notices_before_launcher(self):
         artifact = self.root / "package.AppImage"
         with (

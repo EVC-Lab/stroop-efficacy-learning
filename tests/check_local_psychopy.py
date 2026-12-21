@@ -211,12 +211,23 @@ class LocalDiscoveryTests(unittest.TestCase):
             capture_output=True,
             timeout=30,
         )
-        self.assertEqual(result.returncode, status, result.stderr)
+        self.assertEqual(
+            result.returncode,
+            status,
+            f"{args!r}: stdout={result.stdout!r}; stderr={result.stderr!r}",
+        )
         return result
 
     def probe(self, *args):
         result = self.invoke("--check-environment", *args)
-        return Path(json.loads(result.stdout)["executable"])
+        try:
+            report = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise AssertionError(
+                f"Invalid environment report (exit {result.returncode}): "
+                f"stdout={result.stdout!r}; stderr={result.stderr!r}"
+            ) from exc
+        return Path(report["executable"])
 
     def venv(self, folder):
         subprocess.run(
@@ -389,8 +400,12 @@ class LocalDiscoveryTests(unittest.TestCase):
     def test_probe_ignores_noise_written_after_report(self):
         candidate = self.venv(self.versions / VERSION)
         (candidate.parent / "late-noise").touch()
-        self.assertEqual(self.probe(candidate), candidate)
-        self.assertEqual(self.probe(), candidate)
+        for mode, args in (
+            ("explicit interpreter", (candidate,)),
+            ("automatic discovery", ()),
+        ):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.probe(*args), candidate)
 
     def test_probe_rejects_invalid_reports_and_falls_back(self):
         preferred = self.venv(self.versions / VERSION)

@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+from time import sleep
 from urllib.request import urlopen
 
 from release_common import (
@@ -272,6 +273,34 @@ def check_appimage_notices(artifact, work):
             raise RuntimeError(f"AppImage 内的许可文件不一致：{name}")
 
 
+def detach_disk_image(mount):
+    command = ["hdiutil", "detach", str(mount)]
+    # Retry only the observed transient busy error, without forcing an eject.
+    retry_delays = iter((1, 2, 4))
+    while True:
+        try:
+            subprocess.run(
+                command,
+                check=True,
+                timeout=60,
+                stderr=subprocess.PIPE,
+                encoding="utf-8",
+                errors="replace",
+                env={**os.environ, "LC_ALL": "C"},
+            )
+            return
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or "").strip()
+            delay = next(retry_delays, None)
+            if delay is None or not (
+                exc.returncode == 16 and detail.lower().endswith("resource busy")
+            ):
+                raise RuntimeError(
+                    f"hdiutil detach failed (exit {exc.returncode}): {detail or mount}"
+                ) from exc
+            sleep(delay)
+
+
 def check_artifact(artifact, info, work):
     if sys.platform == "linux":
         check_appimage_notices(artifact, work)
@@ -294,9 +323,15 @@ def check_artifact(artifact, info, work):
     )
     try:
         launcher = mount / f"{APP_NAME}.app" / "Contents" / "MacOS" / LAUNCHER_NAME
-        return check_application(launcher, info, work)
-    finally:
-        subprocess.run(["hdiutil", "detach", str(mount)], check=True, timeout=60)
+        result = check_application(launcher, info, work)
+    except BaseException as check_error:
+        try:
+            detach_disk_image(mount)
+        except Exception as detach_error:
+            raise check_error from detach_error
+        raise
+    detach_disk_image(mount)
+    return result
 
 
 def runtime_matrix(info):
