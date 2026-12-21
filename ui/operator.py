@@ -1,7 +1,6 @@
 """常驻实验员登记与场次结果界面。"""
 
 import sys
-from dataclasses import dataclass
 from math import ceil
 from pathlib import Path
 from platform import python_version
@@ -24,12 +23,8 @@ from stroop_efficacy.archive import (
 from stroop_efficacy.formal_progress import (
     PRACTICE_BUTTON_LABELS,
     STAGE_LABELS,
-    FormalProgress,
-    ParticipantProgress,
-    participant_progress,
 )
 from stroop_efficacy.collection import CollectionError
-from stroop_efficacy.registration import RegistrationError, require_registered_code
 from stroop_efficacy.runtime import (
     app_data_root,
     bundled_build_info,
@@ -46,6 +41,7 @@ from .common import (
     plain_label,
 )
 from .device_check import DEVICE_STILL_ACTIVE, device_check_pending, run_device_check
+from .operator_progress import FormalProgressSection
 from .project_backup import request_project_backup
 from .registration import request_registration
 from .rehearsal import RehearsalControls
@@ -254,51 +250,6 @@ def choose_practice(parent, progress):
     return selection
 
 
-@dataclass(frozen=True)
-class FormalPreview:
-    """登记页的一次预览，不代替启动时的进度复核。"""
-
-    summary: str
-    choices: tuple[int, ...] = ()
-    plan: int | None = None
-    next_retest: int | None = None
-    progress: FormalProgress | None = None
-    can_practice: bool = False
-    can_start: bool = False
-
-
-def formal_preview(
-    participant: ParticipantProgress, code, direction, *, selected, start_label
-) -> FormalPreview:
-    """从已读取的进度计算下一步；多个待处理场次不能默认选中任何一场。"""
-    candidates = tuple(participant.plan_candidates())
-    if len(candidates) == 1:
-        plan = candidates[0]
-        choices = ()
-    elif selected in candidates:
-        plan = selected
-        choices = candidates
-    else:
-        return FormalPreview(
-            "有多个场次待处理。请核对后选择要继续的场次。", choices=candidates
-        )
-
-    progress = participant.for_plan(plan)
-    sequence = "B" if performance_first(code, direction) else "A"
-    return FormalPreview(
-        summary=(
-            f"第 {plan} 场 · 效能序列 {sequence}\n"
-            f"{progress.summary(sequence=sequence, start_label=start_label)}"
-        ),
-        choices=choices,
-        plan=plan,
-        next_retest=participant.next_retest_plan(),
-        progress=progress,
-        can_practice=not progress.blocked_reason("prac1"),
-        can_start=not progress.blocked_reason("main", sequence=sequence),
-    )
-
-
 def show_local_environment(parent):
     import psychopy
     import psychtoolbox
@@ -408,37 +359,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         layout.addLayout(config_row)
     layout.addLayout(form)
 
-    formal_layout = QtWidgets.QVBoxLayout()
-    plan_choice = QtWidgets.QComboBox()
-    plan_choice.setObjectName("formal_plan_choice")
-    plan_choice.setAccessibleName("要继续的采集场次")
-    compact_combo(plan_choice)
-    formal_layout.addWidget(plan_choice)
-    progress_widget = QtWidgets.QWidget()
-    progress_widget.setObjectName("formal_progress")
-    progress_layout = QtWidgets.QVBoxLayout(progress_widget)
-    progress_layout.setContentsMargins(0, 0, 0, 0)
-    progress_layout.setSpacing(2)
-    progress_lines = [plain_label("") for _ in range(len(STAGE_LABELS) + 5)]
-    for line in progress_lines:
-        progress_layout.addWidget(line)
-    formal_layout.addWidget(progress_widget)
-    formal_buttons = AdaptiveRow()
-    dialog.reflow.append(formal_buttons.fit_width)
-    practice = QtWidgets.QPushButton("练习")
-    start = QtWidgets.QPushButton("开始任务")
-    for action in (practice, start):
-        action.setMinimumWidth(96)
-        formal_buttons.addWidget(action)
-    primary_font = start.font()
-    primary_font.setBold(True)
-    start.setFont(primary_font)
-    retest = QtWidgets.QPushButton("安排复测")
-    retest.setAutoDefault(False)
-    formal_buttons.addWidget(retest)
-    formal_buttons.addStretch(1)
-    formal_layout.addLayout(formal_buttons)
-    layout.addLayout(formal_layout)
+    progress_section = FormalProgressSection(view_profile)
+    dialog.reflow.append(progress_section.action_row.fit_width)
+    layout.addLayout(progress_section.layout)
 
     buttons = AdaptiveRow()
     dialog.reflow.append(buttons.fit_width)
@@ -536,7 +459,7 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     latest.hide()
     layout.addStretch()
     last_path = None
-    selected_code = displayed_code = displayed_plan = next_retest = None
+    selected_code = None
 
     def run_in_task_window(action, *args, **kwargs):
         if device_check_pending(dialog):
@@ -681,60 +604,16 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         code_field.setText(code)
         update_preview()
 
-    def read_preview():
-        if collection is not None and batch is None:
-            return FormalPreview("在「采集设置」中选择项目和批次后，即可登记参与者。")
-        if selected_code is None:
-            return FormalPreview("点击「登记参与者」，选择已有参与者或登记新人。")
-        try:
-            require_registered_code(batch or root, selected_code)
-            participant = participant_progress(
-                formal_root, selected_code, mode="formal"
-            )
-        except (CollectionError, RegistrationError) as exc:
-            return FormalPreview(str(exc))
-        except OSError:
-            return FormalPreview(f"无法读取{MODES['formal']}进度。请检查保存位置。")
-        return formal_preview(
-            participant,
-            selected_code,
-            direction_field.currentData(),
-            selected=plan_choice.currentData()
-            if selected_code == displayed_code
-            else None,
-            start_label=start.text(),
-        )
-
     def update_preview():
-        nonlocal displayed_code, displayed_plan, next_retest
-        preview = read_preview()
-        displayed_code = selected_code
-        displayed_plan = preview.plan
-        next_retest = preview.next_retest
-        view_profile.setEnabled(selected_code is not None)
-        with QtCore.QSignalBlocker(plan_choice):
-            plan_choice.clear()
-            if preview.choices:
-                plan_choice.addItem("请选择要继续的场次", None)
-                for number in preview.choices:
-                    plan_choice.addItem(f"第 {number} 场", number)
-                if displayed_plan is not None:
-                    plan_choice.setCurrentIndex(plan_choice.findData(displayed_plan))
-        plan_choice.setToolTip(plan_choice.currentText())
-        plan_choice.setVisible(bool(preview.choices))
-        retest.setVisible(next_retest is not None)
-        lines = preview.summary.splitlines()
-        for index, label in enumerate(progress_lines):
-            label.setVisible(index < len(lines))
-            if index < len(lines):
-                label.setText(lines[index])
-        practice.setEnabled(preview.can_practice)
-        start.setEnabled(preview.can_start)
-        # Apply row visibility before the disclosure uses the dialog's size hint.
-        progress_layout.activate()
-        progress_widget.updateGeometry()
+        preview = progress_section.refresh(
+            selected_code,
+            batch or root,
+            formal_root,
+            direction_field.currentData(),
+            needs_batch=collection is not None and batch is None,
+        )
         dialog.fit_content()
-        return preview.progress
+        return preview
 
     def selected_info():
         if selected_code is None:  # pragma: no cover
@@ -745,12 +624,12 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         info = selected_info()
         if info is None:  # pragma: no cover
             return
-        plan = displayed_plan
-        progress = update_preview()
-        if plan is None or plan != displayed_plan or progress is None:
+        plan = progress_section.current.plan
+        preview = update_preview()
+        if plan is None or plan != preview.plan or preview.progress is None:
             set_notice("场次进度已更新。请核对登记页后再启动。")
             return
-        launch_stage(info, "formal", plan, progress, choose_stage)
+        launch_stage(info, "formal", plan, preview.progress, choose_stage)
 
     def launch_stage(info, mode, plan, progress, choose_stage):
         code = info["被试编号"]
@@ -779,9 +658,9 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
         info = selected_info()
         if info is None:  # pragma: no cover
             return
-        plan = next_retest
-        update_preview()
-        if plan is None or plan != next_retest:
+        plan = progress_section.current.next_retest
+        preview = update_preview()
+        if plan is None or plan != preview.next_retest:
             set_notice("场次进度已更新。请先核对登记页，再安排复测。")
             return
         code = info["被试编号"]
@@ -828,14 +707,14 @@ def run_operator_panel(root, *, start_session, check_devices, version, collectio
     rehearsal.status_changed.connect(dialog.fit_content)
     new_code.clicked.connect(lambda: open_registration())
     view_profile.clicked.connect(lambda: open_registration(view_current=True))
-    plan_choice.currentIndexChanged.connect(update_preview)
+    progress_section.plan_choice.currentIndexChanged.connect(update_preview)
     direction_field.currentIndexChanged.connect(update_preview)
     history.clicked.connect(show_history)
     devices.clicked.connect(show_device_check)
     folder.clicked.connect(lambda: open_folder(last_path, dialog))
-    start.clicked.connect(lambda: launch_formal())
-    practice.clicked.connect(lambda: launch_formal(choose_stage=True))
-    retest.clicked.connect(launch_retest)
+    progress_section.start.clicked.connect(lambda: launch_formal())
+    progress_section.practice.clicked.connect(lambda: launch_formal(choose_stage=True))
+    progress_section.retest.clicked.connect(launch_retest)
     dev_start.clicked.connect(launch_quick)
     if collection is not None:
         config.clicked.connect(show_collection)

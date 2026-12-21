@@ -13,7 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from stroop_efficacy.archive import ArchiveEntry  # noqa: E402
 from stroop_efficacy.formal_progress import FormalProgress, ParticipantProgress  # noqa: E402
 from stroop_efficacy.registration import RegistrationError  # noqa: E402
-from ui import common, operator, rehearsal, session_browser, session_result  # noqa: E402
+from ui import (
+    common,
+    operator,
+    operator_progress,
+    rehearsal,
+    session_browser,
+    session_result,
+)  # noqa: E402
 
 
 class FormalPreviewTests(unittest.TestCase):
@@ -21,7 +28,7 @@ class FormalPreviewTests(unittest.TestCase):
 
     @staticmethod
     def preview(plans, *, selected=None, direction="自动"):
-        return operator.formal_preview(
+        return operator_progress.formal_preview(
             ParticipantProgress(plans),
             "S002",
             direction,
@@ -482,7 +489,7 @@ class OperatorResilienceTests(unittest.TestCase):
                 operator, "request_registration", return_value=("S001", False)
             ),
             patch.object(
-                operator,
+                operator_progress,
                 "require_registered_code",
                 side_effect=RegistrationError("登记不可用"),
             ),
@@ -505,9 +512,11 @@ class OperatorResilienceTests(unittest.TestCase):
             patch.object(
                 operator, "request_registration", return_value=("S001", False)
             ),
-            patch.object(operator, "require_registered_code"),
+            patch.object(operator_progress, "require_registered_code"),
             patch.object(
-                operator, "participant_progress", side_effect=OSError("cannot read")
+                operator_progress,
+                "participant_progress",
+                side_effect=OSError("cannot read"),
             ),
         ):
             self.run_panel(interact)
@@ -529,8 +538,8 @@ class OperatorResilienceTests(unittest.TestCase):
             patch.object(
                 operator, "request_registration", return_value=("S001", False)
             ),
-            patch.object(operator, "require_registered_code"),
-            patch.object(operator, "participant_progress", **progress_result),
+            patch.object(operator_progress, "require_registered_code"),
+            patch.object(operator_progress, "participant_progress", **progress_result),
         ):
             self.run_panel(interact, start_session=start)
         start.assert_not_called()
@@ -571,8 +580,10 @@ class OperatorResilienceTests(unittest.TestCase):
             patch.object(
                 operator, "request_registration", return_value=("S001", False)
             ),
-            patch.object(operator, "require_registered_code"),
-            patch.object(operator, "participant_progress", return_value=participant),
+            patch.object(operator_progress, "require_registered_code"),
+            patch.object(
+                operator_progress, "participant_progress", return_value=participant
+            ),
             patch.object(operator, "confirm_action", return_value=False) as confirm,
         ):
             self.run_panel(interact, start_session=start)
@@ -628,9 +639,9 @@ class OperatorResilienceTests(unittest.TestCase):
                 patch.object(
                     operator, "request_registration", return_value=("S001", False)
                 ),
-                patch.object(operator, "require_registered_code"),
+                patch.object(operator_progress, "require_registered_code"),
                 patch.object(
-                    operator, "participant_progress", return_value=participant
+                    operator_progress, "participant_progress", return_value=participant
                 ),
                 patch.object(
                     operator, "choose_practice", side_effect=choose_practice
@@ -679,8 +690,10 @@ class OperatorResilienceTests(unittest.TestCase):
             patch.object(
                 operator, "request_registration", return_value=("S001", False)
             ),
-            patch.object(operator, "require_registered_code"),
-            patch.object(operator, "participant_progress", return_value=participant),
+            patch.object(operator_progress, "require_registered_code"),
+            patch.object(
+                operator_progress, "participant_progress", return_value=participant
+            ),
             patch.object(operator, "confirm_action", side_effect=[False, True]),
         ):
             self.run_panel(interact, start_session=start)
