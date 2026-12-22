@@ -12,7 +12,9 @@ import sysconfig
 import tarfile
 import tempfile
 import zipfile
+from contextlib import suppress
 from pathlib import Path
+from time import sleep
 from urllib.request import urlopen
 
 from release_common import (
@@ -272,31 +274,80 @@ def check_appimage_notices(artifact, work):
             raise RuntimeError(f"AppImage 内的许可文件不一致：{name}")
 
 
+def detach_disk_image(mount):
+    command = ["hdiutil", "detach", str(mount)]
+    # Retry only the observed transient busy error, without forcing an eject.
+    retry_delays = iter((1, 2, 4))
+    while True:
+        try:
+            subprocess.run(
+                command,
+                check=True,
+                timeout=60,
+                stderr=subprocess.PIPE,
+                encoding="utf-8",
+                errors="replace",
+                env={**os.environ, "LC_ALL": "C"},
+            )
+            return
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or "").strip()
+            delay = next(retry_delays, None)
+            if delay is None or not (
+                exc.returncode == 16 and detail.lower().endswith("resource busy")
+            ):
+                raise RuntimeError(
+                    f"hdiutil detach failed at {mount} (exit {exc.returncode}): {detail}"
+                ) from exc
+            sleep(delay)
+
+
 def check_artifact(artifact, info, work):
     if sys.platform == "linux":
         check_appimage_notices(artifact, work)
     if sys.platform != "darwin":
         return check_application(artifact, info, work)
-    mount = work / "解压的程序"
-    mount.mkdir()
-    subprocess.run(
-        [
-            "hdiutil",
-            "attach",
-            str(artifact),
-            "-readonly",
-            "-nobrowse",
-            "-mountpoint",
-            str(mount),
-        ],
-        check=True,
-        timeout=90,
-    )
+    # The build's TemporaryDirectory must never recurse into a mounted image.
+    mount = Path(tempfile.mkdtemp(prefix="解压的程序-", dir=work.parent))
+    try:
+        subprocess.run(
+            [
+                "hdiutil",
+                "attach",
+                str(artifact),
+                "-readonly",
+                "-nobrowse",
+                "-mountpoint",
+                str(mount),
+            ],
+            check=True,
+            timeout=90,
+        )
+    except BaseException as attach_error:
+        try:
+            mount.rmdir()
+        except OSError as remove_error:
+            attach_error.add_note(f"Mount point retained at {mount}: {remove_error}")
+        raise
+
+    def unmount():
+        detach_disk_image(mount)
+        with suppress(FileNotFoundError):
+            mount.rmdir()
+
     try:
         launcher = mount / f"{APP_NAME}.app" / "Contents" / "MacOS" / LAUNCHER_NAME
-        return check_application(launcher, info, work)
-    finally:
-        subprocess.run(["hdiutil", "detach", str(mount)], check=True, timeout=60)
+        result = check_application(launcher, info, work)
+    except BaseException as check_error:
+        try:
+            unmount()
+        except Exception as cleanup_error:
+            check_error.add_note(
+                f"Disk image cleanup at {mount} also failed: {cleanup_error}"
+            )
+        raise
+    unmount()
+    return result
 
 
 def runtime_matrix(info):
