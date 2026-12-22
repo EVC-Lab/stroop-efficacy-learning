@@ -619,7 +619,9 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
         self.assertEqual(
             [call.args[0] for call in command.call_args_list[1:]], [detach] * 4
         )
-        self.assertEqual([call.args for call in wait.call_args_list], [(1,), (2,), (4,)])
+        self.assertEqual(
+            [call.args for call in wait.call_args_list], [(1,), (2,), (4,)]
+        )
 
     def test_macos_busy_detach_stops_after_four_attempts(self):
         mount = self.root / "disk"
@@ -648,19 +650,24 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
                 wait.assert_not_called()
 
     def test_macos_detach_failure_keeps_original_check_error(self):
-        check_error = RuntimeError("invalid package")
+        original_cause = ValueError("environment report mismatch")
+
+        def reject_package(*_):
+            raise RuntimeError("invalid package") from original_cause
+
         detach_error = subprocess.CalledProcessError(
             1, "detach", stderr="Permission denied"
         )
         with (
             patch.object(sys, "platform", "darwin"),
             patch.object(builder.subprocess, "run", side_effect=[None, detach_error]),
-            patch.object(builder, "check_application", side_effect=check_error),
+            patch.object(builder, "check_application", side_effect=reject_package),
         ):
             with self.assertRaises(RuntimeError) as raised:
                 builder.check_artifact(self.root / "package.dmg", {}, self.root)
-        self.assertIs(raised.exception, check_error)
-        self.assertIn("Permission denied", str(check_error.__cause__))
+        self.assertEqual(str(raised.exception), "invalid package")
+        self.assertIs(raised.exception.__cause__, original_cause)
+        self.assertIn("Permission denied", raised.exception.__notes__[0])
 
     def test_linux_artifact_checks_notices_before_launcher(self):
         artifact = self.root / "package.AppImage"

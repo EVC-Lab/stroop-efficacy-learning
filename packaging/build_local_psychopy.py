@@ -328,7 +328,7 @@ def check_artifact(artifact, info, work):
         try:
             detach_disk_image(mount)
         except Exception as detach_error:
-            raise check_error from detach_error
+            check_error.add_note(f"Disk image cleanup also failed: {detach_error}")
         raise
     detach_disk_image(mount)
     return result
