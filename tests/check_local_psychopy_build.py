@@ -586,6 +586,8 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
 
     def test_macos_disk_image_is_detached_after_failure(self):
         artifact = self.root / "package.dmg"
+        work = self.root / "build"
+        work.mkdir()
         with (
             patch.object(sys, "platform", "darwin"),
             patch.object(builder.subprocess, "run") as command,
@@ -596,15 +598,19 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "invalid package"):
-                builder.check_artifact(artifact, {}, self.root)
+                builder.check_artifact(artifact, {}, work)
         self.assertEqual(command.call_count, 2)
-        self.assertEqual(command.call_args.args[0][:2], ["hdiutil", "detach"])
+        attach = command.call_args_list[0].args[0]
+        mount = Path(attach[-1])
+        self.assertEqual(mount.parent, self.root)
+        self.assertEqual(command.call_args.args[0], ["hdiutil", "detach", str(mount)])
+        self.assertFalse(mount.exists())
 
     def test_macos_artifact_retries_busy_detach_and_keeps_report(self):
-        mount = self.root / "解压的程序"
-        detach = ["hdiutil", "detach", str(mount)]
+        work = self.root / "build"
+        work.mkdir()
         busy = subprocess.CalledProcessError(
-            16, detach, stderr="hdiutil: detach failed - Resource busy\n"
+            16, "detach", stderr="hdiutil: detach failed - Resource busy\n"
         )
         with (
             patch.object(sys, "platform", "darwin"),
@@ -614,7 +620,10 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
             patch.object(builder, "sleep") as wait,
             patch.object(builder, "check_application", return_value={"verified": True}),
         ):
-            result = builder.check_artifact(self.root / "package.dmg", {}, self.root)
+            result = builder.check_artifact(self.root / "package.dmg", {}, work)
+        mount = Path(command.call_args_list[0].args[0][-1])
+        detach = ["hdiutil", "detach", str(mount)]
+        self.assertFalse(mount.exists())
         self.assertEqual(result, {"verified": True})
         self.assertEqual(
             [call.args[0] for call in command.call_args_list[1:]], [detach] * 4
@@ -652,7 +661,8 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
     def test_macos_detach_failure_keeps_original_check_error(self):
         original_cause = ValueError("environment report mismatch")
 
-        def reject_package(*_):
+        def reject_package(launcher, *_):
+            (launcher.parents[3] / "mounted-content").touch()
             raise RuntimeError("invalid package") from original_cause
 
         detach_error = subprocess.CalledProcessError(
@@ -660,14 +670,46 @@ class LocalPsychoPyBuildTests(unittest.TestCase):
         )
         with (
             patch.object(sys, "platform", "darwin"),
-            patch.object(builder.subprocess, "run", side_effect=[None, detach_error]),
+            patch.object(
+                builder.subprocess, "run", side_effect=[None, detach_error]
+            ) as command,
             patch.object(builder, "check_application", side_effect=reject_package),
         ):
             with self.assertRaises(RuntimeError) as raised:
-                builder.check_artifact(self.root / "package.dmg", {}, self.root)
+                with TemporaryDirectory(dir=self.root) as directory:
+                    work = Path(directory)
+                    builder.check_artifact(work / "package.dmg", {}, work)
+        mount = Path(command.call_args.args[0][-1])
+        self.assertFalse(work.exists())
+        self.assertEqual(mount.parent, self.root)
+        self.assertTrue((mount / "mounted-content").exists())
         self.assertEqual(str(raised.exception), "invalid package")
         self.assertIs(raised.exception.__cause__, original_cause)
         self.assertIn("Permission denied", raised.exception.__notes__[0])
+
+    def test_macos_attach_failure_only_removes_an_empty_mount_point(self):
+        work = self.root / "build"
+        work.mkdir()
+        for mounted in (False, True):
+
+            def fail_attach(command, **_):
+                mount = Path(command[-1])
+                if mounted:
+                    (mount / "mounted-content").touch()
+                raise subprocess.TimeoutExpired(command, 90)
+
+            with (
+                self.subTest(mounted=mounted),
+                patch.object(sys, "platform", "darwin"),
+                patch.object(builder.subprocess, "run", side_effect=fail_attach),
+                self.assertRaises(subprocess.TimeoutExpired) as raised,
+            ):
+                builder.check_artifact(work / "package.dmg", {}, work)
+            mount = Path(raised.exception.cmd[-1])
+            self.assertEqual(mount.exists(), mounted)
+            if mounted:
+                self.assertTrue((mount / "mounted-content").exists())
+                self.assertIn(str(mount), raised.exception.__notes__[0])
 
     def test_linux_artifact_checks_notices_before_launcher(self):
         artifact = self.root / "package.AppImage"

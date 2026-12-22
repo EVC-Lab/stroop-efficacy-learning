@@ -12,6 +12,7 @@ import sysconfig
 import tarfile
 import tempfile
 import zipfile
+from contextlib import suppress
 from pathlib import Path
 from time import sleep
 from urllib.request import urlopen
@@ -296,7 +297,7 @@ def detach_disk_image(mount):
                 exc.returncode == 16 and detail.lower().endswith("resource busy")
             ):
                 raise RuntimeError(
-                    f"hdiutil detach failed (exit {exc.returncode}): {detail or mount}"
+                    f"hdiutil detach failed at {mount} (exit {exc.returncode}): {detail}"
                 ) from exc
             sleep(delay)
 
@@ -306,31 +307,46 @@ def check_artifact(artifact, info, work):
         check_appimage_notices(artifact, work)
     if sys.platform != "darwin":
         return check_application(artifact, info, work)
-    mount = work / "解压的程序"
-    mount.mkdir()
-    subprocess.run(
-        [
-            "hdiutil",
-            "attach",
-            str(artifact),
-            "-readonly",
-            "-nobrowse",
-            "-mountpoint",
-            str(mount),
-        ],
-        check=True,
-        timeout=90,
-    )
+    # The build's TemporaryDirectory must never recurse into a mounted image.
+    mount = Path(tempfile.mkdtemp(prefix="解压的程序-", dir=work.parent))
+    try:
+        subprocess.run(
+            [
+                "hdiutil",
+                "attach",
+                str(artifact),
+                "-readonly",
+                "-nobrowse",
+                "-mountpoint",
+                str(mount),
+            ],
+            check=True,
+            timeout=90,
+        )
+    except BaseException as attach_error:
+        try:
+            mount.rmdir()
+        except OSError as remove_error:
+            attach_error.add_note(f"Mount point retained at {mount}: {remove_error}")
+        raise
+
+    def unmount():
+        detach_disk_image(mount)
+        with suppress(FileNotFoundError):
+            mount.rmdir()
+
     try:
         launcher = mount / f"{APP_NAME}.app" / "Contents" / "MacOS" / LAUNCHER_NAME
         result = check_application(launcher, info, work)
     except BaseException as check_error:
         try:
-            detach_disk_image(mount)
-        except Exception as detach_error:
-            check_error.add_note(f"Disk image cleanup also failed: {detach_error}")
+            unmount()
+        except Exception as cleanup_error:
+            check_error.add_note(
+                f"Disk image cleanup at {mount} also failed: {cleanup_error}"
+            )
         raise
-    detach_disk_image(mount)
+    unmount()
     return result
 
 
